@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+release/
+*.tsbuildinfo
+.DS_Store
+.vite/
+coverage/
+test-results/
+playwright-report/
+.env
+.env.*
+# local dev data (daemon data dir in dev)
+.dev-data/

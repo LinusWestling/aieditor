@@ -1,0 +1,56 @@
+/**
+ * Daemon → client events. Clients subscribe by topic (`events.subscribe`).
+ * Topics in DESKTOP_ONLY_TOPICS are never sent to paired devices.
+ */
+import type { ChatItem, SessionSummary, ToolCall } from './domain/agents.ts';
+import type {
+  HubMessage,
+  PermissionRequest,
+  PermissionResolution,
+  SpawnRequest,
+  SpawnResolution,
+} from './domain/approvals.ts';
+import type { GitStatus, RepoInfo } from './domain/git.ts';
+import type { DevServerState, PreviewItem, RemoteStatus, Settings, TerminalInfo } from './domain/system.ts';
+import type { ProviderUsage } from './domain/usage.ts';
+
+export interface EventMap {
+  'repo.updated': RepoInfo;
+  'git.changed': GitStatus;
+  'fs.changed': { repoId: string; paths: string[] };
+
+  'session.created': SessionSummary;
+  'session.updated': SessionSummary;
+  'session.removed': { sessionId: string };
+  /** `append` a new item or `replace` one with the same id (streaming text, tool status). */
+  'session.item': { sessionId: string; op: 'append' | 'replace'; item: ChatItem };
+  'toolcall.updated': ToolCall;
+
+  'permission.requested': PermissionRequest;
+  'permission.resolved': PermissionResolution;
+
+  'hub.spawnRequested': SpawnRequest;
+  'hub.spawnResolved': SpawnResolution;
+  'hub.message': HubMessage;
+
+  'usage.updated': ProviderUsage;
+
+  'preview.output': PreviewItem;
+  'devserver.state': DevServerState;
+  'devserver.log': { repoId: string; configId: string; chunk: string };
+
+  'terminal.opened': TerminalInfo;
+  'terminal.data': { terminalId: string; data: string };
+  'terminal.exit': { terminalId: string; exitCode: number | null };
+
+  'remote.status': RemoteStatus;
+  'settings.changed': Settings;
+}
+
+export type EventTopic = keyof EventMap;
+
+export const DESKTOP_ONLY_TOPICS: ReadonlySet<EventTopic> = new Set<EventTopic>([
+  'terminal.opened',
+  'terminal.data',
+  'terminal.exit',
+]);

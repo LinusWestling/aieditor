@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { RecentRepo, RepoInfo } from '@aieditor/shared';
+import { fail } from '../../core/errors.ts';
+import { readJson, writeJson } from '../../core/jsonFile.ts';
+import { GitError, git } from '../git/runner.ts';
+import { readHead } from '../git/status.ts';
+
+const MAX_RECENT = 30;
+
+/** Stable id for a checkout: hash of its real path, so it survives restarts. */
+export const repoIdFor = (realPath: string): string =>
+  createHash('sha256').update(realPath).digest('base64url').slice(0, 12);
+
+/**
+ * Known repositories. Clients refer to repos only by id; the path is looked up here,
+ * so a paired device can never point the daemon at an arbitrary folder (repo.open is desktop-only).
+ */
+export class RepoRegistry {
+  #file: string;
+  #recent: RecentRepo[] = [];
+
+  constructor(dataDir: string) {
+    this.#file = path.join(dataDir, 'repos.json');
+  }
+
+  async load(): Promise<void> {
+    this.#recent = await readJson<RecentRepo[]>(this.#file, []);
+  }
+
+  recent(): RecentRepo[] {
+    return [...this.#recent].sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+  }
+
+  /** Inspect a folder and remember it. Throws not_found if it is not inside a git work tree. */
+  async open(inputPath: string): Promise<RepoInfo> {
+    const abs = path.resolve(inputPath);
+    try {
+      if (!(await stat(abs)).isDirectory()) fail('bad_request', 'not a folder');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') fail('not_found', 'folder does not exist');
+      throw e;
+    }
+    const info = await this.inspect(abs);
+    const entry: RecentRepo = {
+      id: info.id,
+      path: info.path,
+      name: info.name,
+      lastOpenedAt: new Date().toISOString(),
+    };
+    this.#recent = [entry, ...this.#recent.filter((r) => r.id !== info.id)].slice(0, MAX_RECENT);
+    await writeJson(this.#file, this.#recent);
+    return info;
+  }
+
+  async forget(repoId: string): Promise<void> {
+    this.#recent = this.#recent.filter((r) => r.id !== repoId);
+    await writeJson(this.#file, this.#recent);
+  }
+
+  /** Repo by id with fresh head info; not_found if unknown. */
+  async require(repoId: string): Promise<RepoInfo> {
+    const r = this.#recent.find((x) => x.id === repoId);
+    if (!r) return fail('not_found', 'unknown repository');
+    return this.inspect(r.path);
+  }
+
+  async inspect(dir: string): Promise<RepoInfo> {
+    let out: string;
+    try {
+      out = await git(dir, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--show-toplevel',
+        '--git-dir',
+        '--git-common-dir',
+      ]);
+    } catch (e) {
+      if (e instanceof GitError) return fail('not_found', 'not a git repository');
+      throw e;
+    }
+    const [top = dir, gitDir = '', commonDir = ''] = out.trim().split('\n');
+    const real = await realpath(top);
+    const isWorktree = path.resolve(gitDir) !== path.resolve(commonDir);
+    const mainPath = isWorktree ? path.dirname(commonDir) : real;
+    return {
+      id: repoIdFor(real),
+      path: real,
+      name: path.basename(real),
+      isWorktree,
+      mainPath,
+      head: await readHead(real),
+    };
+  }
+}

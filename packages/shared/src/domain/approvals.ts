@@ -1,0 +1,69 @@
+import type { ProviderId } from './agents.ts';
+
+/** Permission requests from ACP `session/request_permission`, Claude `PermissionRequest` hooks, or hub spawns. */
+export type PermissionKind = 'shell' | 'network' | 'outside-repo' | 'edit' | 'mcp' | 'spawn' | 'other';
+
+export interface PermissionOption {
+  id: string;
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
+  label: string;
+}
+
+export interface PermissionRequest {
+  id: string;
+  sessionId: string;
+  toolCallId?: string;
+  /** Claude sub-agent id when a sub-agent asked (hook `agent_id`). */
+  agentId?: string;
+  title: string;
+  kind: PermissionKind;
+  detail: { command?: string; cwd?: string; url?: string; paths?: string[]; tool?: string };
+  options: PermissionOption[];
+  source: 'acp' | 'claude-hook' | 'hub';
+  createdAt: string;
+}
+
+export interface PermissionResolution {
+  requestId: string;
+  sessionId: string;
+  /** `answered-elsewhere`: the terminal or the CLI itself answered first (native mode race). */
+  outcome: 'selected' | 'cancelled' | 'answered-elsewhere' | 'expired';
+  optionId?: string;
+  by: 'desktop' | 'device' | 'terminal' | 'agent' | 'daemon';
+}
+
+/** Hub spawn request (D23, D24). Approval is enforced in the daemon, never by agent prompts. */
+export interface SpawnRequest {
+  id: string;
+  parentSessionId: string;
+  provider: ProviderId;
+  model?: string;
+  title: string;
+  /** Task text written by the parent agent: untrusted. */
+  task: string;
+  worktree: 'new' | 'parent';
+  depth: number;
+  /** Whether auto-delegate may approve it (false for Kimi, D33, or over limits). */
+  autoApprovable: boolean;
+  /** Why it needs a human, e.g. "Kimi membership: interactive use only". */
+  reason?: string;
+  createdAt: string;
+}
+
+export interface SpawnResolution {
+  requestId: string;
+  approved: boolean;
+  childSessionId?: string;
+  by: 'desktop' | 'device' | 'auto-delegate';
+}
+
+export interface HubMessage {
+  id: string;
+  fromSessionId: string;
+  toSessionId: string;
+  kind: 'task' | 'message' | 'report';
+  text: string;
+  at: string;
+}
+
+export const HUB_LIMITS = { maxDepth: 2, maxRunningChildren: 4 } as const;

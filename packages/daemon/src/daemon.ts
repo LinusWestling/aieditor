@@ -1,0 +1,81 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import { APP_NAME, PROTOCOL_VERSION } from '@aieditor/shared';
+import type { DaemonConfig } from './core/config.ts';
+import type { DaemonContext } from './core/context.ts';
+import { EventBus } from './core/events.ts';
+import { createLogger } from './core/log.ts';
+import { Router } from './core/router.ts';
+import { registerModules } from './modules/index.ts';
+import { RepoRegistry } from './modules/repos/registry.ts';
+import { SettingsStore } from './modules/settings/store.ts';
+import { noDevices, OriginPolicy } from './server/auth.ts';
+import { createHttpHandler } from './server/http.ts';
+import { WsServer } from './server/ws.ts';
+
+export interface RunningDaemon {
+  port: number;
+  url: string;
+  ctx: DaemonContext;
+  stop(): Promise<void>;
+}
+
+/** Start the daemon: one loopback HTTP server carrying the UI, the API WebSocket and module routes. */
+export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> {
+  const log = createLogger('daemon', config.quiet);
+  const bus = new EventBus();
+  const settings = new SettingsStore(config.dataDir);
+  const repos = new RepoRegistry(config.dataDir);
+  await Promise.all([settings.load(), repos.load()]);
+  const ctx: DaemonContext = { config, bus, log, repos, settings };
+
+  const router = new Router(log.child('rpc'));
+  router.register('app.info', (_p, caller) => appInfo(caller.role));
+  registerModules(router, ctx);
+
+  const appInfo = (role: 'desktop' | 'device') => ({
+    name: APP_NAME,
+    version: config.version,
+    protocol: PROTOCOL_VERSION,
+    platform: process.platform,
+    role,
+    hostname: os.hostname(),
+    dev: config.dev,
+  });
+
+  const policy = new OriginPolicy();
+  for (const o of config.allowedOrigins) policy.allowOrigin(o);
+  const ws = new WsServer({
+    router,
+    bus,
+    log: log.child('ws'),
+    policy,
+    desktopToken: config.desktopToken,
+    devices: noDevices,
+    appInfo,
+  });
+  const server: Server = createServer(createHttpHandler({ uiDir: config.uiDir, policy, routes: [] }));
+  server.on('upgrade', (req, socket, head) => ws.handleUpgrade(req, socket, head));
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(config.port, config.host, () => resolve());
+  });
+  const port = (server.address() as AddressInfo).port;
+  policy.allowLoopback(port);
+  const url = `http://127.0.0.1:${port}`;
+  log.info('listening', { url });
+
+  return {
+    port,
+    url,
+    ctx,
+    stop: () =>
+      new Promise<void>((resolve) => {
+        ws.close();
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}

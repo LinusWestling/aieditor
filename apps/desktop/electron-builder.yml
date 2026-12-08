@@ -1,0 +1,30 @@
+# Packaging placeholder (D19). Not installed yet: the packaging workstream (W7) adds
+# electron-builder, a bundling step for the daemon, icons and signing secrets via CI env.
+# appId / productName must be generated from APP_NAME (packages/shared/src/app.ts), D20.
+appId: app.aieditor.desktop
+productName: aieditor
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+extraResources:
+  - from: ../../packages/ui/dist
+    to: ui
+asarUnpack:
+  - "**/*.node" # node-pty (W3)
+mac:
+  target: [dmg, zip] # zip is needed for auto-update
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  notarize: true # Developer ID + notarization (D19); Mac App Store is not viable
+win:
+  target: [appx] # Microsoft Store MSIX (D19); the Store signs and updates it
+appx:
+  identityName: aieditor
+  publisher: CN=TBD
+  publisherDisplayName: TBD
+linux:
+  target: [AppImage] # Flathub later
+  category: Development
+publish: null # auto-update feed decided in W7

@@ -1,0 +1,31 @@
+{
+  "name": "aieditor-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/daemon",
+    "packages/ui",
+    "apps/desktop"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w packages/shared && npm run build -w packages/daemon && npm run build -w packages/ui && npm run build -w apps/desktop",
+    "start": "npm run start -w apps/desktop",
+    "serve": "node packages/daemon/dist/main.js --port=4871 --open-url",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

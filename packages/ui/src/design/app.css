@@ -1,0 +1,40 @@
+/* App-level layout on top of the wireframe components: the .win frame fills the window. */
+#root{height:100%}
+html{background:var(--page)}
+body{background:var(--page)}
+.win.app{width:100%;height:100%;border-radius:0;box-shadow:none}
+/* macOS hidden-inset title bar: keep clear of the real traffic lights, and let the bar drag the window. */
+.top{-webkit-app-region:drag}
+.top .pill,.top .btn,.top .tabs,.top .me-btn,.top .chip,.top .pop{-webkit-app-region:no-drag}
+html[data-shell=mac] .top .l{padding-left:72px}
+button.pill,button.btn,button.it,button.me-btn{border:0;text-align:left}
+button.pill{border:var(--btn-bd)}
+button.pill.ghost{border-color:transparent}
+.tabs>button{all:unset;height:30px;display:flex;align-items:center;gap:7px;padding:0 var(--s4);border-radius:9px;font-weight:600;font-size:var(--t-md);color:var(--text-2);white-space:nowrap;cursor:pointer}
+html[data-theme=light] .tabs>button{border-radius:999px}
+.tabs>button.on{background:var(--tab-on);color:var(--tab-on-tx);box-shadow:var(--tab-on-sh)}
+.tabs>button:focus-visible,.pill:focus-visible,.btn:focus-visible,.it:focus-visible{outline:2px solid var(--ac-line);outline-offset:1px}
+.seg>button{all:unset;height:22px;display:flex;align-items:center;gap:5px;padding:0 10px;border-radius:calc(var(--r1) - 2px);font-size:var(--t-xs);font-weight:550;color:var(--text-2);white-space:nowrap;cursor:pointer}
+html[data-theme=light] .seg>button{border-radius:999px}
+.seg>button.on{background:var(--tab-on);color:var(--tab-on-tx);box-shadow:var(--tab-on-sh)}
+.cmp textarea{all:unset;display:block;width:100%;min-height:22px;max-height:200px;color:var(--text);font-size:var(--t-md);white-space:pre-wrap;overflow:auto}
+.cmp textarea::placeholder{color:var(--text-3)}
+.in input{all:unset;flex:1;min-width:0}
+.conn{position:absolute;left:50%;top:60px;transform:translateX(-50%);z-index:30}
+.toast.app{width:auto;max-width:440px;padding:var(--s3) var(--s4)}
+.toast.app.error{border-color:var(--bad-line)}
+.scroll{overflow:auto;height:100%}
+.flist .frow{justify-content:flex-start}
+.flist .frow .ell{flex:1}
+/* Phone (≤700 px): companion layout (D6). Tabs move to a bottom bar; side panels collapse. */
+@media (max-width:700px){
+  .top{grid-template-columns:1fr auto;padding:0 var(--s3);padding-top:env(safe-area-inset-top)}
+  html[data-shell=mac] .top .l{padding-left:0}
+  .top .tabs{position:fixed;left:var(--s3);right:var(--s3);bottom:calc(var(--s3) + env(safe-area-inset-bottom));justify-content:space-around;z-index:10}
+  .top .tabs>button{flex:1;justify-content:center;padding:0 var(--s2)}
+  .top .desk{display:none!important}
+  .body{padding:0 var(--s2) 72px}
+  .side{display:none}
+  .cmp{margin:var(--s2)}
+  .top .pop{position:fixed;left:var(--s2)!important;right:var(--s2)!important;top:calc(52px + env(safe-area-inset-top))!important;width:auto!important;max-height:calc(100vh - 140px);overflow:auto}
+}

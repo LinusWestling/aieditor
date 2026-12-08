@@ -1,0 +1,152 @@
+import type { ApprovalMode, BackendId, ProviderId } from './agents.ts';
+
+/* ---------------- preview + dev server (D11, D16) ---------------- */
+
+export type PreviewKind =
+  | 'pdf'
+  | 'image'
+  | 'markdown'
+  | 'csv'
+  | 'office'
+  | 'video'
+  | 'audio'
+  | 'svg'
+  | 'html'
+  | 'text'
+  | 'unknown';
+
+export interface PreviewItem {
+  id: string;
+  repoId: string;
+  path: string;
+  kind: PreviewKind;
+  size: number;
+  mtimeMs: number;
+  /** Set when an agent produced it (pv-outputs: agent outputs auto-surface). */
+  sessionId?: string;
+  origin: 'agent-output' | 'file';
+}
+
+/** One entry of `.{{APP_NAME}}/run.json`. */
+export interface DevServerConfig {
+  id: string;
+  name: string;
+  command: string;
+  cwd?: string;
+  port: number;
+  env?: Record<string, string>;
+}
+
+export interface DevServerState {
+  repoId: string;
+  configId: string;
+  status: 'stopped' | 'starting' | 'running' | 'crashed';
+  pid?: number;
+  /** Local URL, desktop only. */
+  localUrl?: string;
+  /** Proxied URL on the isolated preview origin (desktop + phone). */
+  previewUrl?: string;
+  exitCode?: number;
+}
+
+/* ---------------- terminal drawer (D15, desktop only) ---------------- */
+
+export interface TerminalInfo {
+  id: string;
+  repoId: string;
+  cwd: string;
+  title: string;
+  cols: number;
+  rows: number;
+  alive: boolean;
+}
+
+/* ---------------- remote + pairing + push (D2, D7, D17, D27) ---------------- */
+
+export type RemoteProviderId = 'tailscale' | 'cloudflare';
+
+export interface RemoteStatus {
+  provider: RemoteProviderId | null;
+  state: 'off' | 'starting' | 'on' | 'error';
+  /** Public app origin, e.g. https://studio-mac.tailnet.ts.net */
+  appUrl?: string;
+  /** Separate origin for dev-server preview (origin isolation). */
+  previewUrl?: string;
+  error?: string;
+  connectedDevices: number;
+}
+
+export interface PairingCode {
+  /** One-time code typed or scanned inside the installed PWA. */
+  code: string;
+  /** Install page URL for the QR. Carries no token (research: iOS storage split). */
+  installUrl: string;
+  expiresAt: string;
+}
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  kind: 'installed-app' | 'browser';
+  createdAt: string;
+  lastSeenAt?: string;
+  push: boolean;
+  connected: boolean;
+}
+
+export interface WebPushSubscription {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: { p256dh: string; auth: string };
+}
+
+/* ---------------- skills (D26) ---------------- */
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: 'user' | 'repo';
+  path: string;
+  /** Repo skill declaring `allowed-tools` pre-approves tools in Claude: flag it (st-skills). */
+  allowedTools?: string[];
+  linkedInto: string[];
+}
+
+/* ---------------- settings ---------------- */
+
+export type ThemePref = 'system' | 'dark' | 'light';
+
+export interface AgentBackendSettings {
+  enabled: boolean;
+  /** Override the launch command (else found on PATH). */
+  command?: string;
+  defaultMode?: ApprovalMode;
+}
+
+export interface Settings {
+  theme: ThemePref;
+  /** App default approval mode (D34). */
+  defaultMode: ApprovalMode;
+  perProviderMode: Partial<Record<ProviderId, ApprovalMode>>;
+  backends: Partial<Record<BackendId, AgentBackendSettings>>;
+  /** Usage warn threshold in percent (NOTES §5 q8). */
+  usageWarnPct: number;
+  hub: { maxDepth: number; maxRunningChildren: number };
+  /** Where new worktrees go: sibling folder `../<repo>.wt/` by default (NOTES §5 q12). */
+  worktreeRoot: 'sibling' | string;
+  remote: { provider: RemoteProviderId | null; hostname?: string };
+}
+
+/* ---------------- app ---------------- */
+
+export type ClientRole = 'desktop' | 'device';
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  protocol: number;
+  platform: 'darwin' | 'win32' | 'linux' | string;
+  role: ClientRole;
+  hostname: string;
+  dev: boolean;
+}
