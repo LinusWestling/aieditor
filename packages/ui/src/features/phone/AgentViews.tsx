@@ -944,21 +944,23 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
   const { api, repo, toast } = useApp();
   const agents = useRpc('agents.list', {});
   const usage = useUsage();
-  const providers = (Object.keys(PROVIDERS) as ProviderId[]).filter(
-    (p) => agents.data?.some((a) => a.provider === p && a.installed) ?? true,
-  );
+  // Every provider stays pickable: the daemon says why a start fails (not installed, signed out).
+  const providers = Object.keys(PROVIDERS) as ProviderId[];
   const [prov, setProv] = useState<ProviderId | null>(null);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const [wt, setWt] = useState(true);
   const [busy, setBusy] = useState(false);
   const pick = prov ?? providers[0] ?? 'claude';
   const sub = (p: ProviderId) => {
-    const a = agents.data?.find((x) => x.provider === p && x.installed);
+    const a =
+      agents.data?.find((x) => x.provider === p && x.installed) ?? agents.data?.find((x) => x.provider === p);
     const u = usage.find((x) => x.provider === p);
     const w = u?.windows[0];
     if (a?.backend === 'claude-native') return 'native';
     if (w?.usedPct != null) return `${Math.round(w.usedPct)}% used`;
-    return a?.login.method === 'api-key' ? 'API key' : (a?.login.plan ?? (a ? 'signed in' : 'not installed'));
+    if (a?.mock) return 'mock';
+    if (a && !a.installed) return 'not found on this computer';
+    return a?.login.method === 'api-key' ? 'API key' : (a?.login.plan ?? (a ? 'signed in' : ''));
   };
   const start = async () => {
     if (!repo) return;
