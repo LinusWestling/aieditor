@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,6 +175,25 @@ function createWindow(): void {
 ipcMain.handle('desktop:pickFolder', async () => {
   const r = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
   return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+// Open / reveal a file the UI shows (W6 preview). Only existing regular files, never anything that would run.
+const RUNNABLE =
+  /\.(app|command|sh|bash|zsh|bat|cmd|exe|msi|scr|ps1|jar|scpt|workflow|appimage|desktop|lnk|vbs)$/i;
+async function usableFile(p: unknown): Promise<string | null> {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  try {
+    return (await stat(p)).isFile() ? p : null;
+  } catch {
+    return null;
+  }
+}
+ipcMain.handle('desktop:openPath', async (_e, p: unknown) => {
+  const f = await usableFile(p);
+  if (f && !RUNNABLE.test(f)) await shell.openPath(f);
+});
+ipcMain.handle('desktop:revealPath', async (_e, p: unknown) => {
+  const f = await usableFile(p);
+  if (f) shell.showItemInFolder(f);
 });
 ipcMain.on('desktop:quit', quitNow);
 ipcMain.on('desktop:appVersion', (e) => {

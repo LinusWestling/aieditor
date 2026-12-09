@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('desktop:pickFolder'),
   /** The real quit. Call it only after the UI's own confirm; main asks the UI first via `onMenu({action:'quit'})`. */
   quit: (): void => ipcRenderer.send('desktop:quit'),
+  openPath: (p: string): Promise<void> => ipcRenderer.invoke('desktop:openPath', p),
+  revealPath: (p: string): Promise<void> => ipcRenderer.invoke('desktop:revealPath', p),
   checkForUpdates: (): Promise<void> => ipcRenderer.invoke('desktop:checkForUpdates'),
   restartForUpdate: (): void => ipcRenderer.send('desktop:restartForUpdate'),
   /** Replays the current state once, then every change. Returns the unsubscribe function. */

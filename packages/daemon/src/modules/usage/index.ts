@@ -57,6 +57,8 @@ export function registerUsage(router: Router, ctx: DaemonContext, opts: { clock?
     store.dispose();
   });
 
+  ctx.onStop.push(stopUsage);
+
   router.register('usage.snapshot', () => store.snapshot());
   router.register('usage.refresh', async () => {
     // A CLI cannot be asked to report more: re-read what is on disk and re-probe login.

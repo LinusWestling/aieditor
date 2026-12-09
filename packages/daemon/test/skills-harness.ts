@@ -12,11 +12,13 @@ import type { DaemonConfig } from '../src/core/config.ts';
 import type { DaemonContext } from '../src/core/context.ts';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
+import { RemoteLink } from '../src/core/remoteLink.ts';
 import { Router } from '../src/core/router.ts';
 import { registerModules } from '../src/modules/index.ts';
 import { RepoRegistry } from '../src/modules/repos/registry.ts';
 import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
+import { ServerAuth } from '../src/server/auth.ts';
 
 export interface Harness {
   ctx: DaemonContext;
@@ -64,6 +66,11 @@ export async function makeHarness(): Promise<Harness> {
     repos,
     settings,
     sessions: new FakeSessionRegistry(),
+    httpRoutes: [],
+    onStop: [],
+    onStart: [],
+    auth: new ServerAuth(),
+    remote: new RemoteLink(),
   };
   const router = new Router(log);
   registerModules(router, ctx);
