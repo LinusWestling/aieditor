@@ -39,7 +39,7 @@ export function SettingsPage() {
     );
   return (
     <>
-      <aside className="panel side" data-testid="settings-nav">
+      <aside className="panel side sets" data-testid="settings-nav">
         <div className="ph">
           <button type="button" className="btn icon sm ghost" title="Back" onClick={overlays.closeSettings}>
             <Icon name="cl" size="s" />
@@ -53,6 +53,7 @@ export function SettingsPage() {
               key={id}
               className={`snav${settings === id ? ' on' : ''}`}
               aria-current={settings === id}
+              title={label}
               onClick={() => overlays.openSettings(id)}
             >
               <Icon name={icon} size="s" />
@@ -61,7 +62,7 @@ export function SettingsPage() {
           ))}
         </div>
         <span className="sp" />
-        <div className="t3 xs" style={{ padding: 'var(--s4)' }}>
+        <div className="t3 xs sets-ver" style={{ padding: 'var(--s4)' }}>
           {APP_NAME} {desktop?.appVersion ?? api.app?.version}
           {update.state === 'downloaded' && (
             <>

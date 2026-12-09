@@ -95,7 +95,9 @@ export function ApprovalsSettings() {
                         })
                       }
                     >
-                      <option value="">App default ({MODE_LABEL[effective].label})</option>
+                      <option value="" title={`App default: ${MODE_LABEL[effective].label}`}>
+                        App default
+                      </option>
                       {MODES.filter((m) => nativeOf(m)?.native !== null).map((m) => (
                         <option key={m} value={m}>
                           {MODE_LABEL[m].label}
@@ -111,7 +113,7 @@ export function ApprovalsSettings() {
                         className={`mono xs ${x?.native ? '' : 't3'} ${m === 'yolo' && x?.native ? 'bad-t' : ''}`}
                         title={x?.note}
                       >
-                        {x?.native ?? '—'}
+                        {x?.native ? x.native.replace(/([a-z])([A-Z])/g, '$1\u200b$2') : '—'}
                         {x?.unverified ? ' †' : ''}
                       </td>
                     );
@@ -123,8 +125,8 @@ export function ApprovalsSettings() {
         </table>
       </div>
       <div className="t3 xs">
-        Applied when a session starts. {APP_NAME} never edits{' '}
-        <span className="mono">~/.claude/settings.json</span>,{' '}
+        Applied when a session starts. Each cell is the CLI’s own name for that mode (what {APP_NAME} passes
+        it). {APP_NAME} never edits <span className="mono">~/.claude/settings.json</span>,{' '}
         <span className="mono">~/.codex/config.toml</span> or any other CLI config; allow and deny rules in
         those files still apply on top. † not yet confirmed over ACP (research). “—” means the CLI has no such
         mode, so it is greyed out in sessions with that agent.

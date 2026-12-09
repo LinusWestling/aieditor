@@ -46,7 +46,7 @@ function useFirstRun(): { show: boolean; done: () => void } {
 
 /** App frame: top bar + the active tab's body (or settings), plus the shell's overlays. */
 export function Shell() {
-  const { api, conn, repo, tab, toastMsg } = useApp();
+  const { api, conn, repo, restoring, tab, toastMsg } = useApp();
   const { settings: settingsPage, onboarding } = useOverlays();
   const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
@@ -87,11 +87,12 @@ export function Shell() {
       )}
       <div className="body">
         {settingsPage && <SettingsPage />}
-        {!settingsPage && tab === 'agent' && <AgentTab status={status} />}
-        {!settingsPage && tab === 'review' && (
+        {!settingsPage && restoring && <div data-testid="restoring" />}
+        {!settingsPage && !restoring && tab === 'agent' && <AgentTab status={status} />}
+        {!settingsPage && !restoring && tab === 'review' && (
           <ReviewTab status={status} error={statusRpc.error} reload={statusRpc.reload} />
         )}
-        {!settingsPage && tab === 'preview' && <PreviewTab />}
+        {!settingsPage && !restoring && tab === 'preview' && <PreviewTab />}
       </div>
       <TerminalDrawer />
       {api.role === 'desktop' && <RemoteOverlay />}

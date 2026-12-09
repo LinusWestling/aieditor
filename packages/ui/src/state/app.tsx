@@ -9,6 +9,8 @@ interface AppState {
   api: ApiClient;
   conn: ConnState;
   repo: RepoInfo | null;
+  /** True until the last repository has been looked up, so screens do not flash "No repository open". */
+  restoring: boolean;
   setRepo: (r: RepoInfo | null) => void;
   tab: TabId;
   setTab: (t: TabId) => void;
@@ -26,6 +28,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => new ApiClient(readToken()), []);
   const [conn, setConn] = useState<ConnState>(api.state);
   const [repo, setRepoState] = useState<RepoInfo | null>(null);
+  const [restoring, setRestoring] = useState(true);
   const [tab, setTabState] = useState<TabId>(() => (localStorage.getItem(LAST_TAB) as TabId) || 'agent');
   const [theme, setThemeState] = useState<ThemePref>(getThemePref);
   const [toastMsg, setToast] = useState<AppState['toastMsg']>(null);
@@ -41,6 +44,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Restore the last repo once connected.
   useEffect(() => {
+    if (conn === 'unauthorized') setRestoring(false);
     if (conn !== 'open' || repo) return;
     const last = localStorage.getItem(LAST_REPO);
     api
@@ -50,7 +54,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return pick ? api.call('repo.get', { repoId: pick.id }) : null;
       })
       .then((r) => r && setRepoState(r))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setRestoring(false));
   }, [api, conn, repo]);
 
   const setRepo = useCallback((r: RepoInfo | null) => {
@@ -72,7 +77,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), ms);
   }, []);
 
-  const value: AppState = { api, conn, repo, setRepo, tab, setTab, theme, setTheme, toast, toastMsg };
+  const value: AppState = {
+    api,
+    conn,
+    repo,
+    restoring: restoring && !repo,
+    setRepo,
+    tab,
+    setTab,
+    theme,
+    setTheme,
+    toast,
+    toastMsg,
+  };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

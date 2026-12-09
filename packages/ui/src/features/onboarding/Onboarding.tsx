@@ -10,6 +10,7 @@ import { ApiError } from '../../api/client.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
+import { useRemoteStatus } from '../remote/useRemote.ts';
 import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
@@ -114,15 +115,22 @@ function RepoStep({ onNext }: { onNext: () => void }) {
       title="Open a repository"
       sub={`${APP_NAME} works on folders already on this computer.`}
       footer={
-        <button
-          type="button"
-          className="btn pri lg"
-          disabled={!path || busy}
-          onClick={() => open(needsInit)}
-          data-testid="ob-continue"
-        >
-          {needsInit ? 'Run git init and continue' : 'Continue'}
-        </button>
+        <>
+          {!path && (
+            <span className="t3 sm" data-testid="ob-need-folder">
+              Choose a folder first
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn pri lg"
+            disabled={!path || busy}
+            onClick={() => open(needsInit)}
+            data-testid="ob-continue"
+          >
+            {needsInit ? 'Run git init and continue' : 'Continue'}
+          </button>
+        </>
       }
     >
       <button
@@ -300,6 +308,8 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
 
 /* ---------------- ob-remote, ob-pair (W5's RemoteOnboardingRemote and RemoteOnboardingPair) ---------------- */
 function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remote' | 'pair' }) {
+  const remote = useRemoteStatus();
+  const on = remote.state === 'on';
   const Body = kind === 'remote' ? RemoteOnboardingRemote : RemoteOnboardingPair;
   return (
     <Frame
@@ -317,8 +327,14 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
           </button>
           {/* Enabling remote access is optional, so Continue always advances. */}
           {kind === 'remote' ? (
-            <button type="button" className="btn pri lg" onClick={onNext} data-testid="ob-continue">
-              Continue
+            // Pairing a phone needs remote access, so without it this is the last step.
+            <button
+              type="button"
+              className="btn pri lg"
+              onClick={on ? onNext : onSkip}
+              data-testid="ob-continue"
+            >
+              {on ? 'Continue' : 'Finish'}
             </button>
           ) : (
             <button type="button" className="btn pri lg" onClick={onSkip} data-testid="ob-finish">
@@ -328,7 +344,12 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
         </>
       }
     >
-      {Body ? (
+      {kind === 'pair' && !on ? (
+        <div className="note-k" data-testid="ob-pair-needs-remote">
+          <Icon name="warn" size="s" />
+          Turn on remote access first. A phone can only reach this computer through Tailscale or Cloudflare.
+        </div>
+      ) : Body ? (
         <Body onBack={onBack} onNext={onNext} onSkip={onSkip} />
       ) : (
         <div className="note-k">

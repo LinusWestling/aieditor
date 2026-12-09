@@ -14,7 +14,7 @@ import { usePopover } from './usePopover.ts';
 
 /** The shell's top bar (sh-* screens): repo + branch, the 3 tabs, palette, terminal, remote, profile. */
 export function TopBar({ status }: { status: GitStatus | undefined }) {
-  const { repo, tab, setTab } = useApp();
+  const { repo, restoring, tab, setTab } = useApp();
   const { settings } = useOverlays();
   const { pct, warn } = useHighestUsage();
   const switcher = usePopover();
@@ -38,7 +38,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             title={repo?.name}
           >
             <b className="ell" style={{ maxWidth: 160 }}>
-              {repo?.name ?? 'Open a repository'}
+              {repo?.name ?? (restoring ? '\u00a0' : 'Open a repository')}
             </b>
             <Icon name="cd" size="s" />
           </button>

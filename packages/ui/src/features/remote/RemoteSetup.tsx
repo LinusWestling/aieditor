@@ -56,7 +56,9 @@ export function RemoteSetup({
   const providers = useProviders();
   const ts = providers.info.tailscale;
   const cf = providers.info.cloudflare;
-  const [choice, setChoice] = useState<Choice>(status.provider ?? 'tailscale');
+  // Until the person picks, follow what is on this computer: a ready Tailscale, else "Not now".
+  const [picked, setChoice] = useState<Choice | null>(null);
+  const choice: Choice = picked ?? status.provider ?? (ts?.ready && ts.httpsReady ? 'tailscale' : 'none');
   const [cfView, setCfView] = useState(false);
   const [host, setHost] = useState('');
   const [email, setEmail] = useState('');
@@ -308,15 +310,18 @@ export function RemoteSetup({
           {choice === 'tailscale' && tsOn ? (
             <span className="chip ok">Remote access is on</span>
           ) : choice === 'tailscale' ? (
-            <button
-              type="button"
-              className="btn pri"
-              disabled={!ts?.ready || !ts.httpsReady || starting}
-              onClick={() => enable('tailscale')}
-              data-testid="remote-enable-ts"
-            >
-              {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
-            </button>
+            // Nothing to turn on until Tailscale is there; the card above says what to install.
+            ts?.installed && (
+              <button
+                type="button"
+                className="btn pri"
+                disabled={!ts.ready || !ts.httpsReady || starting}
+                onClick={() => enable('tailscale')}
+                data-testid="remote-enable-ts"
+              >
+                {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
+              </button>
+            )
           ) : choice === 'cloudflare' ? (
             <button type="button" className="btn pri" onClick={() => setCfView(true)}>
               Set up Cloudflare…

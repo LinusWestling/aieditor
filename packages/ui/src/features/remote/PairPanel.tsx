@@ -127,7 +127,9 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <span className="badge">3</span>
             <div className="stack sm" style={{ gap: 'var(--s2)' }}>
-              Check both screens show the same words
+              {p
+                ? 'Check this computer and the phone show the same words'
+                : 'After you type the code, this screen and the phone show the same words. Check they match.'}
               {p ? (
                 <>
                   <div className="t3 xs">
