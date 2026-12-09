@@ -1,25 +1,231 @@
+import type { TerminalInfo, WorktreeInfo } from '@aieditor/shared';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import './terminal.css';
+import { XtermView } from './XtermView.tsx';
 
 /**
- * Terminal drawer (D15, desktop only). W3 owns this folder: xterm.js drawer per repo/worktree
- * (sh-terminal), ⌃` toggle, terminal.* methods. The Shell already mounts both components.
+ * Terminal drawer (D15, sh-terminal): slides up under any tab, one shell per repo or worktree,
+ * ⌃` toggles it. Desktop only: the phone build never shows it and the daemon refuses
+ * `terminal.*` for device clients.
  */
+
+/* Open/closed state shared by the top-bar button and the drawer (mounted in different places). */
+let drawerOpen = false;
+const subs = new Set<() => void>();
+const drawer = {
+  get: () => drawerOpen,
+  set(v: boolean) {
+    drawerOpen = v;
+    for (const s of subs) s();
+  },
+  subscribe(fn: () => void) {
+    subs.add(fn);
+    return () => subs.delete(fn);
+  },
+};
+const useDrawerOpen = () => useSyncExternalStore(drawer.subscribe, drawer.get);
+
 export function TerminalButton() {
-  const { api, toast } = useApp();
+  const { api } = useApp();
+  const open = useDrawerOpen();
   if (api.role !== 'desktop') return null;
   return (
     <button
       type="button"
-      className="btn icon ghost desk"
+      className={`btn icon ghost desk${open ? ' on' : ''}`}
       title="Terminal (⌃`)"
-      onClick={() => toast('Terminal drawer arrives with workstream W3')}
+      aria-pressed={open}
+      data-testid="terminal-button"
+      onClick={() => drawer.set(!drawer.get())}
     >
       <Icon name="term" />
     </button>
   );
 }
 
+interface Checkout {
+  path: string;
+  label: string;
+}
+
 export function TerminalDrawer() {
-  return null;
+  const { api, repo, toast, conn } = useApp();
+  const open = useDrawerOpen();
+  const [shells, setShells] = useState<TerminalInfo[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [checkouts, setCheckouts] = useState<Checkout[]>([]);
+  const [picking, setPicking] = useState(false);
+  const desktop = api.role === 'desktop';
+
+  // ⌃` (Ctrl+backquote) toggles the drawer on every platform, like VS Code.
+  useEffect(() => {
+    if (!desktop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Backquote' || e.key === '`')) {
+        e.preventDefault();
+        drawer.set(!drawer.get());
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [desktop]);
+
+  const refresh = useCallback(async () => {
+    if (!repo || !desktop || conn !== 'open') return [];
+    const list = (await api.call('terminal.list', { repoId: repo.id })).filter(
+      (t) => !t.sessionId && t.alive,
+    );
+    setShells(list);
+    return list;
+  }, [api, repo, desktop, conn]);
+
+  // Checkouts of this repo: the main checkout plus linked worktrees (worktree.list, W4) when available.
+  useEffect(() => {
+    if (!repo || !desktop || conn !== 'open') return;
+    const main: Checkout = { path: repo.mainPath || repo.path, label: 'main checkout' };
+    api
+      .call('worktree.list', { repoId: repo.id })
+      .then((wts: WorktreeInfo[]) =>
+        setCheckouts([
+          main,
+          ...wts
+            .filter((w) => !w.isMain)
+            .map((w) => ({ path: w.path, label: `wt/${w.branch ?? basename(w.path)}` })),
+        ]),
+      )
+      .catch(() => setCheckouts([main]));
+  }, [api, repo, desktop, conn]);
+
+  const openShell = useCallback(
+    async (cwd?: string) => {
+      if (!repo) return;
+      try {
+        const t = await api.call('terminal.open', { repoId: repo.id, cwd, cols: 120, rows: 12 });
+        setShells((s) => [...s.filter((x) => x.id !== t.id), t]);
+        setActive(t.id);
+      } catch (e) {
+        toast((e as Error).message, 'error');
+      }
+    },
+    [api, repo, toast],
+  );
+
+  // First open: show the existing shells, or start one in the main checkout.
+  useEffect(() => {
+    if (!open || !repo) return;
+    let live = true;
+    refresh().then((list) => {
+      if (!live) return;
+      if (list.length === 0) void openShell();
+      else setActive((a) => (a && list.some((t) => t.id === a) ? a : (list[0]?.id ?? null)));
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, repo, refresh, openShell]);
+
+  useEvent('terminal.exit', (d) => {
+    setShells((s) => {
+      const next = s.filter((t) => t.id !== d.terminalId);
+      setActive((a) => (a === d.terminalId ? (next[0]?.id ?? null) : a));
+      return next;
+    });
+  });
+
+  if (!desktop || !open) return null;
+  const current = shells.find((t) => t.id === active) ?? null;
+  const labelFor = (t: TerminalInfo) => {
+    const c = checkouts.find((x) => x.path === t.cwd);
+    const base = c?.label ?? basename(t.cwd);
+    const same = shells.filter((s) => s.cwd === t.cwd);
+    return same.length > 1 ? `${base} · ${same.indexOf(t) + 1}` : base;
+  };
+
+  return (
+    <div className="panel drawer term-drawer" data-testid="terminal-drawer">
+      <div className="ph" style={{ height: 40 }}>
+        <span className="seg" role="tablist">
+          {shells.map((t) => (
+            <span
+              key={t.id}
+              role="tab"
+              tabIndex={0}
+              aria-selected={t.id === active}
+              className={t.id === active ? 'on' : ''}
+              onClick={() => setActive(t.id)}
+              onKeyDown={(e) => e.key === 'Enter' && setActive(t.id)}
+            >
+              {labelFor(t)}
+            </span>
+          ))}
+        </span>
+        <span style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className="btn icon sm ghost"
+            title="New shell"
+            data-testid="terminal-new"
+            onClick={() => (checkouts.length > 1 ? setPicking((p) => !p) : openShell(current?.cwd))}
+          >
+            <Icon name="plus" size="s" />
+          </button>
+          {picking && (
+            <div className="pop term-pick" role="menu">
+              {checkouts.map((c) => (
+                <div
+                  key={c.path}
+                  className="it"
+                  role="menuitem"
+                  tabIndex={0}
+                  onClick={() => {
+                    setPicking(false);
+                    void openShell(c.path);
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && openShell(c.path)}
+                >
+                  <Icon name="term" size="s" />
+                  <span>{c.label}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </span>
+        {current && (
+          <button
+            type="button"
+            className="btn icon sm ghost"
+            title="Close this shell"
+            onClick={() => api.call('terminal.close', { terminalId: current.id }).catch(() => {})}
+          >
+            <Icon name="x" size="s" />
+          </button>
+        )}
+        <span className="sp" />
+        <span className="chip plain">
+          <Icon name="monitor" size="s" />
+          desktop only
+        </span>
+        <button
+          type="button"
+          className="btn icon sm ghost"
+          title="Hide (⌃`)"
+          onClick={() => drawer.set(false)}
+        >
+          <Icon name="cd" size="s" />
+        </button>
+      </div>
+      {current ? (
+        <XtermView key={current.id} terminalId={current.id} autoFocus />
+      ) : (
+        <div className="empty t3 sm">Starting a shell…</div>
+      )}
+    </div>
+  );
+}
+
+function basename(p: string): string {
+  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }

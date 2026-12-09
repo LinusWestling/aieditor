@@ -1,0 +1,18 @@
+/* Claude native mode (ag-native, ag-native-perm, ag-native-hide). */
+.native-main{position:relative;display:flex;flex-direction:column;min-width:0}
+.native-main>.ph .ttl{max-width:40%}
+.native-term{display:flex;min-height:0;position:relative}
+.native-term .empty{gap:var(--s3)}
+.native-usage{padding-bottom:var(--s4)}
+.native-rail .fill{overflow:auto}
+.native-rail.wide{width:auto;flex:1}
+.native-cap{padding:var(--s3) var(--s2) 2px}
+.native-rail .list>.native-cap:first-child{padding-top:var(--s2)}
+.native-ask{margin-bottom:var(--s2)}
+.native-ask .cmd{white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
+.native-none{padding:var(--s1) var(--s2)}
+.native-sl{max-width:45%}
+.native-tool .kind{flex:none}
+.native-irail{width:44px;padding-top:var(--s3);border:0;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center}
+.native-vert{writing-mode:vertical-rl;margin-top:var(--s2)}
+.native-btn{border:0;background:transparent;width:100%;text-align:left;font:inherit;color:inherit}

@@ -1,0 +1,13 @@
+/* Terminal drawer (sh-terminal) and the xterm host shared with Claude native mode (ag-native). */
+.xterm-host{flex:1;min-height:0;min-width:0;position:relative;padding:var(--s2) var(--s3) var(--s2) var(--s4)}
+.xterm-host .xterm{height:100%}
+.xterm-host .xterm-viewport{background:transparent!important;scrollbar-width:thin}
+.xterm-host .xterm-screen canvas{border-radius:var(--r1, 4px)}
+.term-drawer{position:relative;min-height:0}
+.term-drawer .ph .seg{max-width:60%;overflow-x:auto;scrollbar-width:none}
+.term-drawer .ph .seg>*{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.term-drawer .ph .seg .x{opacity:.55;cursor:pointer;display:inline-flex}
+.term-drawer .ph .seg .x:hover{opacity:1}
+.term-drawer .empty{position:static;flex:1}
+.term-pick{top:36px;left:0;min-width:240px}
+.term-new{position:relative;display:inline-flex}
