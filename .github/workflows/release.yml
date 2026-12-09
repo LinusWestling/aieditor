@@ -1,0 +1,112 @@
+# Builds the installers and publishes them to a GitHub Release.
+#   push a tag  vX.Y.Z   -> build Windows, macOS, Linux, then create/update the Release for that tag
+#   workflow_dispatch    -> build only; the installers are kept as run artifacts (no Release)
+# Unsigned for now (the Microsoft Store build, `npm run package:win:store`, is a separate path).
+# Only the built-in GITHUB_TOKEN is used; no other secret exists or is needed.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            script: package:win
+            files: |
+              apps/desktop/release/*-Setup-*.exe
+              apps/desktop/release/*-Setup-*.exe.blockmap
+              apps/desktop/release/latest.yml
+          - name: macos
+            os: macos-latest
+            script: package:mac
+            files: |
+              apps/desktop/release/*.dmg
+              apps/desktop/release/*.dmg.blockmap
+              apps/desktop/release/*.zip
+              apps/desktop/release/*.zip.blockmap
+              apps/desktop/release/latest-mac.yml
+          - name: linux
+            os: ubuntu-latest
+            script: package:linux
+            files: |
+              apps/desktop/release/*.AppImage
+              apps/desktop/release/latest-linux.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # node-pty 1.1 ships N-API prebuilds for macOS and Windows (they load in Electron as they are);
+      # Linux compiles it here with the runner's compiler. Nothing is rebuilt for Electron's ABI.
+      - run: npm ci
+
+      # A tag builds that version, whatever apps/desktop/package.json says. Scoped to the build step only.
+      - name: Package
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            export AIEDITOR_BUILD_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          npm run ${{ matrix.script }}
+
+      - name: List what was built
+        shell: bash
+        run: ls -la apps/desktop/release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: installers-*
+          merge-multiple: true
+
+      - name: Create or update the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la dist
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag "${prerelease[@]}"
+          fi

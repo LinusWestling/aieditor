@@ -113,6 +113,32 @@ describe('electron-builder config', () => {
     ).toBeNull();
   });
 
+  it('GitHub Releases feed: from the repo name only, no token; a generic URL still wins', () => {
+    const gh = buildConfig(zebra, { env: {}, githubRepo: 'someone/zebra-app' });
+    expect(gh.publish).toEqual([
+      { provider: 'github', owner: 'someone', repo: 'zebra-app', releaseType: 'release' },
+    ]);
+    expect(gh.extraMetadata.homepage).toBe('https://github.com/someone/zebra-app/releases');
+    expect(JSON.stringify(gh)).not.toMatch(/token/i);
+    const generic = buildConfig(zebra, {
+      env: { ZEBRA_TEST_UPDATE_URL: 'https://updates.example.test/app' },
+      githubRepo: 'someone/zebra-app',
+    });
+    expect(generic.publish).toEqual([{ provider: 'generic', url: 'https://updates.example.test/app' }]);
+    expect(buildConfig(zebra, { env: {} }).extraMetadata).not.toHaveProperty('homepage');
+  });
+
+  it('Windows: NSIS installer by default (per-user wizard, data kept), appx for the Store; node-pty ships', () => {
+    const cfg = buildConfig(zebra, { env: {}, version: '1.2.3' });
+    expect(cfg.win.target).toEqual([{ target: 'nsis', arch: ['x64'] }]);
+    expect(cfg.nsis).toMatchObject({ oneClick: false, perMachine: false, deleteAppDataOnUninstall: false });
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder macro
+    expect(cfg.nsis.artifactName).toBe('${productName}-Setup-${version}.${ext}');
+    expect(cfg.extraResources.some((r: { to: string }) => r.to === 'daemon/node_modules/node-pty')).toBe(
+      true,
+    );
+  });
+
   it('Windows Store identity: placeholders are marked, real values come from env', () => {
     expect(missingStoreEnv(zebra, {})).toEqual([
       'ZEBRA_TEST_WIN_STORE_IDENTITY_NAME',

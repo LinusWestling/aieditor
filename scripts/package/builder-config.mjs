@@ -8,7 +8,9 @@
  *   macOS notarization APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID, or APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER
  *                      (skipped when absent or `<PREFIX>_SKIP_NOTARIZE=1`)
  *   Windows Store      <PREFIX>_WIN_STORE_IDENTITY_NAME / _PUBLISHER / _PUBLISHER_DISPLAY_NAME
- *   Auto-update feed   <PREFIX>_UPDATE_URL (generic provider; unset = the build has no update feed)
+ *   Auto-update feed   `githubRepo` ("owner/name", GitHub provider; no token is ever baked in, so a private repo
+ *                      just fails the check calmly) or <PREFIX>_UPDATE_URL (generic provider, wins when set);
+ *                      neither = the build has no update feed
  */
 
 /** @typedef {{ APP_NAME: string, APP_ID: string, envVar: (name: string) => string }} AppConstants */
@@ -46,9 +48,9 @@ export function missingStoreEnv(app, env = process.env) {
 
 /**
  * @param {AppConstants} app
- * @param {{ env?: NodeJS.ProcessEnv, version?: string, electronVersion?: string }} [opts]
+ * @param {{ env?: NodeJS.ProcessEnv, version?: string, electronVersion?: string, githubRepo?: string }} [opts]
  */
-export function buildConfig(app, { env = process.env, version, electronVersion } = {}) {
+export function buildConfig(app, { env = process.env, version, electronVersion, githubRepo } = {}) {
   const { APP_NAME: appName, APP_ID: appId, envVar } = app;
   const slug = slugOf(appName);
 
@@ -68,6 +70,8 @@ export function buildConfig(app, { env = process.env, version, electronVersion }
 
   // --- auto-update feed (generic provider; none when the env var is unset: no phoning home) --
   const updateUrl = env[envVar('UPDATE_URL')];
+  const [ghOwner, ghRepo] = present(githubRepo) ? /** @type {string} */ (githubRepo).split('/') : [];
+  const github = ghOwner && ghRepo ? { owner: ghOwner, repo: ghRepo } : null;
 
   return {
     appId,
@@ -79,6 +83,8 @@ export function buildConfig(app, { env = process.env, version, electronVersion }
       productName: appName,
       description: appName,
       main: 'build/app/main.mjs',
+      // Where "Check for updates" sends people when the feed can't be read (private repo, offline).
+      ...(github ? { homepage: `https://github.com/${github.owner}/${github.repo}/releases` } : {}),
       ...(version ? { version } : {}),
     },
     directories: { output: 'release', buildResources: 'resources' },
@@ -87,6 +93,22 @@ export function buildConfig(app, { env = process.env, version, electronVersion }
       { from: '../../packages/ui/dist', to: 'ui', filter: ['**/*', '!**/*.map'] },
       // The bundled daemon (utilityProcess entry). Mock agents are deliberately NOT shipped.
       { from: 'build/daemon', to: 'daemon' },
+      // node-pty is external to the daemon bundle: it must sit next to daemon.mjs as node_modules/node-pty.
+      // N-API prebuilds (macOS, Windows) load in Electron's utility process as they are; Linux has the
+      // build/Release binary compiled at install time. Tests, sources and debug symbols stay out.
+      {
+        from: '../../node_modules/node-pty',
+        to: 'daemon/node_modules/node-pty',
+        filter: [
+          'package.json',
+          'lib/**/*',
+          'prebuilds/**/*',
+          'build/Release/*.node',
+          '!**/*.test.js*',
+          '!**/*.map',
+          '!**/*.pdb',
+        ],
+      },
     ],
     asar: true,
     asarUnpack: ['**/*.node'], // node-pty (W3 adds it)
@@ -94,7 +116,13 @@ export function buildConfig(app, { env = process.env, version, electronVersion }
     npmRebuild: false,
     // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder macro
     artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
-    ...(present(updateUrl) ? { publish: [{ provider: 'generic', url: updateUrl }] } : { publish: null }),
+    ...(present(updateUrl)
+      ? { publish: [{ provider: 'generic', url: updateUrl }] }
+      : github
+        ? {
+            publish: [{ provider: 'github', owner: github.owner, repo: github.repo, releaseType: 'release' }],
+          }
+        : { publish: null }),
     mac: {
       target: [{ target: 'dmg' }, { target: 'zip' }], // zip is what auto-update downloads
       category: 'public.app-category.developer-tools',
@@ -106,7 +134,19 @@ export function buildConfig(app, { env = process.env, version, electronVersion }
     },
     // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder macro
     dmg: { title: '${productName} ${version}', sign: false },
-    win: { target: [{ target: 'appx', arch: ['x64'] }] }, // Microsoft Store (D19): the Store signs and updates it
+    // The default Windows target is the NSIS installer for GitHub Releases (unsigned for now).
+    // The Microsoft Store package (D19, appx) is `package.mjs win-store`; the Store signs and updates it.
+    win: { target: [{ target: 'nsis', arch: ['x64'] }] },
+    nsis: {
+      oneClick: false, // a normal wizard: pick the folder, desktop and Start menu shortcuts
+      perMachine: false, // per-user install: no administrator prompt
+      allowToChangeInstallationDirectory: true,
+      createDesktopShortcut: true,
+      createStartMenuShortcut: true,
+      deleteAppDataOnUninstall: false, // projects, sessions and settings survive an uninstall
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder macro
+      artifactName: '${productName}-Setup-${version}.${ext}',
+    },
     appx: {
       applicationId: appxId,
       displayName: appName,

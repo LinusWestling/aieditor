@@ -191,14 +191,18 @@ export function UpdatePrompt() {
                 : u.state === 'available'
                   ? `${APP_NAME} ${u.version} is downloading`
                   : u.state === 'error'
-                    ? 'Could not check for updates'
+                    ? u.releasesUrl
+                      ? 'Updates are not checked automatically here'
+                      : 'Could not check for updates'
                     : `${APP_NAME} is up to date`}
           </b>
           <div className="t3 xs">
             {ready
               ? `Downloaded in the background · you’re on ${desktop?.appVersion ?? api.app?.version}`
               : u.state === 'error'
-                ? u.error
+                ? u.releasesUrl
+                  ? `You’re on ${desktop?.appVersion ?? api.app?.version}. Download the latest from GitHub Releases.`
+                  : u.error
                 : `You’re on ${desktop?.appVersion ?? api.app?.version}`}
           </div>
         </div>
@@ -243,14 +247,27 @@ export function UpdatePrompt() {
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => desktop?.checkForUpdates?.()}
-            disabled={u.state === 'checking'}
-          >
-            Check again
-          </button>
+          <>
+            {u.state === 'error' && u.releasesUrl && (
+              <a
+                className="btn pri"
+                href={u.releasesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="update-releases"
+              >
+                Open GitHub Releases
+              </a>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => desktop?.checkForUpdates?.()}
+              disabled={u.state === 'checking'}
+            >
+              Check again
+            </button>
+          </>
         )}
         <span className="sp" />
         <button type="button" className="btn ghost" onClick={close}>

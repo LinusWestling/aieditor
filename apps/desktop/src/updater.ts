@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { envVar } from '@aieditor/shared';
 import { app } from 'electron';
@@ -9,6 +9,8 @@ export interface UpdateEvent {
   version?: string;
   notes?: string[];
   error?: string;
+  /** Where to get the latest build by hand when the feed cannot be read (private repo, offline). */
+  releasesUrl?: string;
 }
 
 export interface UpdateSupport {
@@ -26,8 +28,6 @@ export interface UpdateSupport {
 export function updateSupport(): UpdateSupport {
   if (!app.isPackaged) return { enabled: false, reason: 'development build' };
   if (process.windowsStore) return { enabled: false, reason: 'Microsoft Store build (the Store updates it)' };
-  if (process.platform === 'win32')
-    return { enabled: false, reason: 'only the Store build ships on Windows' };
   if (process.platform === 'linux' && !process.env.APPIMAGE)
     return { enabled: false, reason: 'not an AppImage' };
   const feedUrl = process.env[envVar('UPDATE_URL')]?.trim() || undefined;
@@ -36,6 +36,24 @@ export function updateSupport(): UpdateSupport {
   }
   return { enabled: true, feedUrl };
 }
+
+/** The releases page baked into the packaged package.json (`homepage`) when the build has a GitHub feed. */
+function releasesUrl(): string | undefined {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as {
+      homepage?: unknown;
+    };
+    return typeof pkg.homepage === 'string' && /^https:\/\//.test(pkg.homepage) ? pkg.homepage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The feed answered "no / not for you" (a private repo asked without a token): retrying won't change that. */
+const isAccessError = (err: unknown) => {
+  const e = err as { statusCode?: number; message?: string };
+  return [401, 403, 404].includes(e?.statusCode ?? 0) || /\b(401|403|404)\b/.test(String(e?.message ?? ''));
+};
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
@@ -88,7 +106,13 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     u.on('update-downloaded', (i) =>
       set({ state: 'downloaded', version: i.version, notes: notesOf(i.releaseNotes) }),
     );
-    u.on('error', (err) => set({ state: 'error', error: String(err?.message ?? err) }));
+    u.on('error', (err) => {
+      set({ state: 'error', error: String(err?.message ?? err), releasesUrl: releasesUrl() });
+      if (isAccessError(err) && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    });
     updater = u;
     return u;
   }
@@ -100,7 +124,7 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
       if (!u) return set({ state: 'none' });
       await u.checkForUpdates();
     } catch (e) {
-      set({ state: 'error', error: (e as Error).message });
+      set({ state: 'error', error: (e as Error).message, releasesUrl: releasesUrl() });
     }
   }
 

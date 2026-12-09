@@ -49,6 +49,19 @@ exports[`electron-builder config > matches the snapshot for each platform (fixed
       "from": "build/daemon",
       "to": "daemon",
     },
+    {
+      "filter": [
+        "package.json",
+        "lib/**/*",
+        "prebuilds/**/*",
+        "build/Release/*.node",
+        "!**/*.test.js*",
+        "!**/*.map",
+        "!**/*.pdb",
+      ],
+      "from": "../../node_modules/node-pty",
+      "to": "daemon/node_modules/node-pty",
+    },
   ],
   "files": [
     "build/app/**",
@@ -87,6 +100,15 @@ exports[`electron-builder config > matches the snapshot for each platform (fixed
     ],
   },
   "npmRebuild": false,
+  "nsis": {
+    "allowToChangeInstallationDirectory": true,
+    "artifactName": "\${productName}-Setup-\${version}.\${ext}",
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "deleteAppDataOnUninstall": false,
+    "oneClick": false,
+    "perMachine": false,
+  },
   "productName": "Snapshot App",
   "publish": null,
   "win": {
@@ -95,7 +117,7 @@ exports[`electron-builder config > matches the snapshot for each platform (fixed
         "arch": [
           "x64",
         ],
-        "target": "appx",
+        "target": "nsis",
       },
     ],
   },

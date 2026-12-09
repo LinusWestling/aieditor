@@ -4,7 +4,8 @@
  *
  *   node scripts/package/package.mjs dir            unpacked app for this OS + CPU, unsigned (fast)
  *   node scripts/package/package.mjs mac            dmg + zip (signed/notarized only when the env has the secrets)
- *   node scripts/package/package.mjs win [--store-release]   appx (needs the Store identity env for --store-release)
+ *   node scripts/package/package.mjs win            NSIS installer (.exe, unsigned unless the env has a certificate)
+ *   node scripts/package/package.mjs win-store [--store-release]   appx for the Microsoft Store (needs the Store identity env for --store-release)
  *   node scripts/package/package.mjs linux          AppImage
  * Extra flags after the target go to electron-builder (e.g. `mac --universal`).
  */
@@ -29,7 +30,8 @@ const TARGETS = {
     `--${process.arch}`,
   ],
   mac: () => ['--mac'],
-  win: () => ['--win'],
+  win: () => ['--win', 'nsis'],
+  'win-store': () => ['--win', 'appx'],
   linux: () => ['--linux'],
 };
 if (!target || !(target in TARGETS)) {
@@ -39,7 +41,7 @@ if (!target || !(target in TARGETS)) {
   process.exit(2);
 }
 
-if (target === 'win') {
+if (target === 'win-store') {
   const missing = missingStoreEnv(app);
   if (missing.length) {
     const msg = `Windows Store identity not set: ${missing.join(', ')}. The package would carry placeholder values.`;
@@ -50,28 +52,26 @@ if (target === 'win') {
     console.warn(`warning: ${msg} Fine for a local test package, never upload it.`);
   }
 } else if (storeRelease) {
-  console.error('--store-release only applies to the win target');
+  console.error('--store-release only applies to the win-store target');
   process.exit(2);
 }
 
-/** @param {string} cmd @param {string[]} args @param {string} cwd */
-function run(cmd, args, cwd) {
-  const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: process.env });
+/** @param {string} cmd @param {string[]} args @param {string} cwd @param {boolean} [shell] */
+function run(cmd, args, cwd, shell = false) {
+  const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: process.env, shell });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-run(npm, ['run', 'build'], root); // shared, daemon, ui, desktop: incremental (tsc) / vite
+// `npm` is npm.cmd on Windows, which Node only spawns through a shell (EINVAL otherwise).
+run('npm', ['run', 'build'], root, process.platform === 'win32'); // shared, daemon, ui, desktop: incremental (tsc) / vite
 await bundleDaemon();
 await bundleShell();
-const builder = path.join(
-  root,
-  'node_modules/.bin',
-  process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder',
-);
+// electron-builder's own CLI script, run by this Node: no .cmd shim, so no shell and no quoting on any OS.
+const builder = path.join(root, 'node_modules/electron-builder/cli.js');
 run(
-  builder,
+  process.execPath,
   [
+    builder,
     '--config',
     'electron-builder.config.mjs',
     '--publish',

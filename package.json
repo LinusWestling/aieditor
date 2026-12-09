@@ -1,6 +1,8 @@
 {
   "name": "aieditor-workspace",
   "private": true,
+  "version": "0.1.0",
+  "repository": "github:LinusWestling/aieditor",
   "type": "module",
   "workspaces": [
     "packages/shared",
@@ -28,6 +30,7 @@
     "package:dir": "node scripts/package/package.mjs dir",
     "package:mac": "node scripts/package/package.mjs mac",
     "package:win": "node scripts/package/package.mjs win",
+    "package:win:store": "node scripts/package/package.mjs win-store",
     "package:linux": "node scripts/package/package.mjs linux"
   },
   "devDependencies": {

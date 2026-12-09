@@ -3,6 +3,8 @@ export interface UpdateEvent {
   version?: string;
   notes?: string[];
   error?: string;
+  /** Set on an error: the page to download the latest build from by hand. */
+  releasesUrl?: string;
 }
 
 /** Bridge exposed by the Electron preload (apps/desktop/src/preload.cts). Absent in a browser or on the phone. */

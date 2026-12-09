@@ -12,7 +12,7 @@ export type ConnectState = 'ok' | 'missing' | 'signed-out' | 'expired' | 'unknow
 export const INSTALL_BACKEND: Record<BackendId, string> = {
   'claude-native': 'npm install -g @anthropic-ai/claude-code',
   'claude-acp': 'npm install -g @agentclientprotocol/claude-agent-acp',
-  'codex-acp': 'npm install -g @agentclientprotocol/codex-acp',
+  'codex-acp': 'npm install -g @openai/codex @agentclientprotocol/codex-acp',
   'antigravity-acp': 'https://antigravity.google (download Antigravity CLI)',
   'gemini-cli-acp': 'npm install -g @google/gemini-cli',
   'kimi-acp': 'npm install -g @moonshot-ai/kimi-code',

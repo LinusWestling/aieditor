@@ -7,6 +7,8 @@ interface UpdateEvent {
   version?: string;
   notes?: string[];
   error?: string;
+  /** Set on an error: the page to download the latest build from by hand. */
+  releasesUrl?: string;
 }
 /** `quit`: the user asked to quit (Quit item, window close): show the confirm modal, then call `quit()`. */
 interface MenuEvent {
