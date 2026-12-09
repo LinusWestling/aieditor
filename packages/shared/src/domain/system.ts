@@ -61,6 +61,8 @@ export interface TerminalInfo {
   cols: number;
   rows: number;
   alive: boolean;
+  /** Set when this PTY runs a Claude native session (W3) instead of a drawer shell. */
+  sessionId?: string;
 }
 
 /* ---------------- remote + pairing + push (D2, D7, D17, D27) ---------------- */

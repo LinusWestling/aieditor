@@ -368,6 +368,11 @@ export const METHODS = {
     'desktop',
   ),
   'terminal.close': def<null>()(z.object({ terminalId: z.string() }).strict(), 'desktop'),
+  /** Recent output (bounded scrollback) so a re-mounted view can repaint before live `terminal.data`. */
+  'terminal.snapshot': def<{ info: TerminalInfo; data: string }>()(
+    z.object({ terminalId: z.string() }).strict(),
+    'desktop',
+  ),
 
   /* ---------------- remote + devices + push (D2, D7, D17, D27) ---------------- */
   'remote.status': def<RemoteStatus>()(empty, 'device'),
