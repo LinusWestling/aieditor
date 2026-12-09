@@ -10,10 +10,12 @@
     "start": "electron ."
   },
   "dependencies": {
-    "@aieditor/daemon": "0.1.0",
-    "@aieditor/shared": "0.1.0"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^45.6.1"
+    "@aieditor/daemon": "0.1.0",
+    "@aieditor/shared": "0.1.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
   }
 }

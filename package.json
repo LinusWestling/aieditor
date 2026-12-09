@@ -24,11 +24,16 @@
     "format": "biome check --write .",
     "qa:seed": "node scripts/qa-seed.mjs",
     "qa:serve": "node scripts/qa-serve.mjs",
-    "qa:desktop": "node scripts/qa-serve.mjs --desktop"
+    "qa:desktop": "node scripts/qa-serve.mjs --desktop",
+    "package:dir": "node scripts/package/package.mjs dir",
+    "package:mac": "node scripts/package/package.mjs mac",
+    "package:win": "node scripts/package/package.mjs win",
+    "package:linux": "node scripts/package/package.mjs linux"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@types/node": "^24.19.4",
+    "rolldown": "^1.4.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
