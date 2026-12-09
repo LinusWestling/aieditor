@@ -345,7 +345,13 @@ function AskCard({ p }: { p: PermissionRequest }) {
             className={`btn lg block${o.kind.startsWith('reject') ? ' ghost' : i === 0 ? ' pri' : ''}`}
             onClick={() => answer(o.id)}
           >
-            {o.label}
+            {o.kind === 'allow_once'
+              ? 'Allow once'
+              : o.kind === 'allow_always' && p.detail.command
+                ? `Allow “${p.detail.command.split(/\s+/).slice(0, 2).join(' ')}” this session`
+                : o.kind === 'reject_once'
+                  ? 'Deny'
+                  : o.label}
           </button>
         ))}
       </div>
