@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import { Markdown } from '../../tabs/agent/timeline/Markdown.tsx';
 import { MODES, stateDot, useSession, useSpawns, useUsage } from './data.ts';
 import type { PhoneNav } from './PhoneMain.tsx';
 
@@ -213,7 +214,11 @@ function Item({
     case 'user':
       return <div className="msg me">{it.text}</div>;
     case 'agent':
-      return <div className="msg">{it.text}</div>;
+      return (
+        <div className="msg">
+          <Markdown text={it.text} />
+        </div>
+      );
     case 'thought':
       return (
         <div className="t3 xs" style={{ fontStyle: 'italic' }}>
