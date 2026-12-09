@@ -25,3 +25,5 @@
 .native-ask-opts{gap:var(--s2);flex-wrap:wrap}
 .native-queued{border-top:1px solid var(--line)}
 .native-ask-cur::before{content:'❯';margin-right:6px;opacity:.6}
+/* The composer's model pill (Chat ModelControl place="composer"): its menu opens upward. */
+.ag-model-pop.above{right:0;left:auto;top:auto;bottom:calc(100% + 6px);z-index:30}

@@ -561,6 +561,42 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('setModel restarts claude with --resume --model (never /model, which saves a user default); mid-turn it waits', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'work' }, signal());
+    const sw = r.session.setModel('haiku');
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.pty.killed).toBe(false);
+    expect(r.pty.spawned?.args).not.toContain('--model');
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
+    await sw;
+    expect(r.pty.written.some((w) => w.includes('/model'))).toBe(false);
+    expect(r.pty.killed).toBe(true);
+    const args = r.pty.spawned?.args ?? [];
+    expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku']);
+    expect(args).toContain('--resume');
+    await expect(r.session.setModel('opus; rm -rf /')).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('a model switched in the terminal is followed from the transcript', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'w3-model-'));
+    const file = path.join(dir, 't.jsonl');
+    writeFileSync(file, '');
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+      signal(),
+    );
+    appendFileSync(
+      file,
+      `${JSON.stringify({ type: 'assistant', uuid: 'm1', timestamp: new Date().toISOString(), message: { role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'hi' }] } })}\n`,
+    );
+    await until(() => r.sinkLog.info.some((i) => (i as { model?: string }).model === 'haiku'));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('a mode cycled in the terminal (⇧⇥) reaches the app through permission_mode', async () => {
     const r = await rig();
     await start(r.session);

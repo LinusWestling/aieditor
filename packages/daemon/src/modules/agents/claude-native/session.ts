@@ -4,6 +4,7 @@ import {
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
+  CLAUDE_MODEL_ALIASES,
   type NativeAttention,
   type SessionState,
   type ToolCall,
@@ -157,6 +158,9 @@ export class NativeSession implements BackendSession, HookTarget {
   #files: SessionFiles | null = null;
   #state: SessionState = 'starting';
   #closed = false;
+  /** The model alias in use: `--model` at launch, then `/model` switches (survives a restart). */
+  #model: string | undefined;
+  readonly #launchedAt = Date.now() - 1000;
   /** The message held until Claude's input box is free (a dialog or startup in the way). */
   #queued: { text: string; dropped: boolean } | null = null;
   #attention = 'null';
@@ -198,7 +202,10 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#cols = deps.cols ?? 120;
     this.#rows = deps.rows ?? 32;
     this.#screen = new HeadlessScreen(this.#cols, this.#rows);
+    this.#model = opts.model;
     this.#transcript = new TranscriptTail((e) => {
+      // Only replies written since this launch (a resume re-reads older ones).
+      if (e.model && Date.parse(e.at) >= this.#launchedAt) this.#noteModel(e.model);
       if (e.kind === 'agent') {
         this.#agentTextThisTurn = true;
         // Already shown from Stop's last_assistant_message (the transcript lagged behind the hook).
@@ -208,7 +215,8 @@ export class NativeSession implements BackendSession, HookTarget {
           return;
         }
       }
-      this.#sink.item('append', e);
+      const { model: _m, ...item } = e;
+      this.#sink.item('append', item);
     });
   }
 
@@ -269,7 +277,7 @@ export class NativeSession implements BackendSession, HookTarget {
       ...(files.mcp ? ['--mcp-config', files.mcp] : []),
       '--permission-mode',
       NATIVE_MODE_FLAG[this.#mode],
-      ...(this.#opts.model ? ['--model', this.#opts.model] : []),
+      ...(this.#model ? ['--model', this.#model] : []),
     ];
   }
 
@@ -497,6 +505,71 @@ export class NativeSession implements BackendSession, HookTarget {
   }
 
   /**
+   * Switch model mid-session. Not `/model`: in Claude 2.1.337 it also saves the model as the
+   * user's default for new sessions (their CLI config, which we never change) and asks to confirm.
+   * Instead claude restarts with `--resume --model <alias>` once idle (queued meanwhile, Stop drops
+   * it), like a mode change. A draft in Claude's input box refuses (it would be lost).
+   */
+  async setModel(model: string): Promise<void> {
+    if (!/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new RpcFailure('bad_request', 'Not a model name');
+    if (model === this.#model) return;
+    await this.#waitIdle(`switch to ${model}`);
+    if (this.gate.injecting || this.#perms.size)
+      throw new RpcFailure('conflict', 'Wait until Claude is idle to switch model');
+    if (this.#pty && !this.gate.exited && (await this.#screen.state()).input.draft)
+      throw new RpcFailure('conflict', BLOCK_MESSAGES.draft, { gate: 'draft' });
+    this.#model = model;
+    this.#restart(`restarting on ${model}`);
+  }
+
+  #restart(statusLine: string): void {
+    if (!this.#pty || this.#closed) return;
+    const old = this.#pty;
+    this.#generation += 1; // ignore the old process's exit
+    old.kill();
+    // The old process's rows (its dialogs included) must not outlive it in the gate's screen.
+    this.#screen.write('\x1bc');
+    this.#resume = true;
+    this.gate.ready = false;
+    this.#setState('starting', statusLine);
+    this.#spawn();
+  }
+
+  /** Waits for the current turn to end before a command that must not land mid-turn (queued, cancellable). */
+  async #waitIdle(text: string): Promise<void> {
+    if (this.#state !== 'running' && this.#state !== 'waiting') return;
+    const q = { text, dropped: false };
+    this.#queued = q;
+    this.#emitAttention();
+    const end = Date.now() + this.#timing.queueMs;
+    try {
+      while ((this.#state === 'running' || this.#state === 'waiting') && !this.#closed) {
+        if (q.dropped) throw new RpcFailure('conflict', 'The queued model switch was cancelled');
+        if (Date.now() > end)
+          throw new RpcFailure('conflict', 'Claude is still working: switch the model when it is done');
+        await sleep(150);
+      }
+      if (q.dropped) throw new RpcFailure('conflict', 'The queued model switch was cancelled');
+    } finally {
+      if (this.#queued === q) {
+        this.#queued = null;
+        this.#emitAttention();
+      }
+    }
+  }
+
+  /** The transcript names the model behind each reply: follows a `/model` typed in the terminal. */
+  #noteModel(id: string): void {
+    // opusplan switches between Opus and Sonnet by itself: nothing to follow.
+    if (this.#model === 'opusplan') return;
+    const alias = CLAUDE_MODEL_ALIASES.find((a) => a.id !== 'opusplan' && id.includes(`-${a.id}-`))?.id ?? id;
+    const cur = this.#model;
+    if (alias === cur || (cur && id.includes(cur))) return;
+    this.#model = alias;
+    this.#sink.info({ model: alias });
+  }
+
+  /**
    * Claude's mode is a launch flag (`--permission-mode`), so a mode change restarts claude with
    * `--resume` while it is idle. The user's own shift+tab in the terminal still works too.
    */
@@ -505,14 +578,7 @@ export class NativeSession implements BackendSession, HookTarget {
     if (this.#state === 'running' || this.#state === 'waiting' || this.gate.injecting || this.#perms.size)
       throw new RpcFailure('conflict', 'Wait until Claude is idle to change its mode');
     this.#mode = mode;
-    if (!this.#pty || this.#closed) return;
-    const old = this.#pty;
-    this.#generation += 1; // ignore the old process's exit
-    old.kill();
-    this.#resume = true;
-    this.gate.ready = false;
-    this.#setState('starting', 'restarting in the new mode');
-    this.#spawn();
+    this.#restart('restarting in the new mode');
   }
 
   async respond(requestId: string, optionId: string): Promise<void> {

@@ -273,6 +273,7 @@ export function Chat({
           {meta.join(' · ')}
         </span>
         <ModelControl s={s} info={info} />
+        {headerExtra}
         {info?.mock && (
           <span className="chip warn" title="Dev/QA mock agent, not the real CLI">
             MOCK
@@ -292,7 +293,6 @@ export function Chat({
             </button>
           )}
           {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
-          {headerExtra}
           {files.n > 0 && (
             <button
               type="button"
@@ -455,6 +455,7 @@ export function Chat({
         model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
         working={working && !isChild}
         disabled={isChild || signedOut || crashed}
+        picker={isChild ? undefined : <ModelControl s={s} info={info} place="composer" />}
         onSend={send}
         onStop={stop}
         onMode={(m) => void setMode(m)}
@@ -570,7 +571,20 @@ function RevertModal({
 export { YoloTag };
 
 /** The session's model in the header: a menu where the backend can switch mid-session, else read-only. */
-function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo | undefined }) {
+/**
+ * The session's model: in the header, and (`place="composer"`) as the composer's agent pill, so the
+ * model can be switched from where the user types. The composer place renders nothing when the
+ * backend cannot switch, leaving the composer's own static pill.
+ */
+function ModelControl({
+  s,
+  info,
+  place = 'header',
+}: {
+  s: SessionSummary;
+  info: AgentBackendInfo | undefined;
+  place?: 'header' | 'composer';
+}) {
   const { api, toast } = useApp();
   const models = useModels(info);
   const [open, setOpen] = useState(false);
@@ -591,6 +605,7 @@ function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo |
   const label = modelLabel(s.model, models ?? undefined);
   const can = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
   if (!can) {
+    if (place === 'composer') return null;
     return (
       <span
         className="chip ag-model-ro"
@@ -603,20 +618,41 @@ function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo |
   }
   return (
     <span ref={ref} className="ag-agentpick">
-      <button
-        type="button"
-        className="chip ag-chipbtn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Switch model"
-        onClick={() => setOpen((o) => !o)}
-        data-testid="model-chip"
-      >
-        {label}
-        <Icon name="cd" size="s" />
-      </button>
+      {place === 'composer' ? (
+        <button
+          type="button"
+          className="pill ghost sm ag-cmp-agent"
+          style={{ height: 26 }}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Switch model"
+          onClick={() => setOpen((o) => !o)}
+          data-testid="composer-model"
+        >
+          <Avatar provider={s.provider} size="s" />
+          <span className="xs t2 ell">{label}</span>
+          <Icon name="cd" size="s" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="chip ag-chipbtn"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title="Switch model"
+          onClick={() => setOpen((o) => !o)}
+          data-testid="model-chip"
+        >
+          {label}
+          <Icon name="cd" size="s" />
+        </button>
+      )}
       {open && (
-        <div className="pop ag-model-pop below" role="menu" data-testid="model-menu">
+        <div
+          className={`pop ag-model-pop ${place === 'composer' ? 'above' : 'below'}`}
+          role="menu"
+          data-testid="model-menu"
+        >
           <div className="cap">Model · this session</div>
           <ModelRows
             models={models}

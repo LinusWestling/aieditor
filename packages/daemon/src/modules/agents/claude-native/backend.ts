@@ -51,6 +51,8 @@ export interface ClaudeNativeOptions {
  * PTY and sign in inside Claude Code itself. The app never sees a token.
  */
 export class ClaudeNativeBackend implements AgentBackend {
+  /** `/model <alias>` through the gate (NativeSession.setModel). */
+  readonly modelSwitch = true;
   readonly id = 'claude-native' as const;
   readonly #o: ClaudeNativeOptions;
   readonly #sessions = new Map<string, NativeSession>();

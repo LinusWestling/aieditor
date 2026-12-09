@@ -11,8 +11,8 @@ import { open } from 'node:fs/promises';
  */
 
 export type TranscriptEntry =
-  | { kind: 'agent'; id: string; at: string; text: string }
-  | { kind: 'thought'; id: string; at: string; text: string };
+  | { kind: 'agent'; id: string; at: string; text: string; model?: string }
+  | { kind: 'thought'; id: string; at: string; text: string; model?: string };
 
 /** Parse one JSONL line. Returns [] for anything we don't understand. */
 export function parseTranscriptLine(line: string): TranscriptEntry[] {
@@ -31,14 +31,16 @@ export function parseTranscriptLine(line: string): TranscriptEntry[] {
   const base = typeof r.uuid === 'string' ? r.uuid : typeof msg?.id === 'string' ? msg.id : null;
   if (!base) return [];
   const at = typeof r.timestamp === 'string' ? r.timestamp : new Date().toISOString();
+  // The model that wrote it (a `/model` typed in the terminal shows up here first).
+  const model = typeof msg?.model === 'string' && /^claude-/.test(msg.model) ? { model: msg.model } : {};
   const out: TranscriptEntry[] = [];
   content.forEach((b, i) => {
     if (!b || typeof b !== 'object') return;
     const block = b as Record<string, unknown>;
     if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-      out.push({ kind: 'agent', id: `${base}:${i}`, at, text: block.text });
+      out.push({ kind: 'agent', id: `${base}:${i}`, at, text: block.text, ...model });
     } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-      out.push({ kind: 'thought', id: `${base}:${i}`, at, text: block.thinking });
+      out.push({ kind: 'thought', id: `${base}:${i}`, at, text: block.thinking, ...model });
     }
   });
   return out;
