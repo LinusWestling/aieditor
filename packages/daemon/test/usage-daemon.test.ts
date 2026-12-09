@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PROTOCOL_VERSION, type ProviderUsage } from '@aieditor/shared';
+import { PROTOCOL_VERSION, type ProviderUsage, type SessionSummary } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
@@ -90,11 +90,13 @@ describe('usage over the daemon WebSocket', () => {
 
     // Session created through the registry; the file arrives as the shim would write it.
     // The live registry needs a real CLI to create a session; the usage store only asks `get(id)`.
-    const s = { id: 'usage-test-session', provider: 'claude', backend: 'claude-native' } as never as {
-      id: string;
-    };
+    const s = {
+      id: 'usage-test-session',
+      provider: 'claude',
+      backend: 'claude-native',
+    } as unknown as SessionSummary;
     const realGet = d.ctx.sessions.get.bind(d.ctx.sessions);
-    d.ctx.sessions.get = (id: string) => (id === s.id ? (s as never) : realGet(id));
+    d.ctx.sessions.get = (id: string) => (id === s.id ? s : realGet(id));
     d.ctx.bus.emit('session.created', s);
     const dir = path.join(dataDir, 'usage', 'claude');
     await mkdir(dir, { recursive: true });
