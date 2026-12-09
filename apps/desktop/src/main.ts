@@ -74,8 +74,10 @@ function startDaemon(): Promise<number> {
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   if (app.isPackaged) {
     // The daemon refuses mock agents when it knows it is packaged (resolveLaunch); never let env undo that.
+    // The fake remote providers (W5) are dev/QA only as well: a release must never pretend Tailscale is on.
     childEnv[envVar('PACKAGED')] = '1';
     delete childEnv[envVar('MOCK_AGENTS')];
+    delete childEnv[envVar('MOCK_REMOTE')];
   }
   daemon = utilityProcess.fork(entry, [], {
     serviceName: `${APP_NAME}-daemon`,

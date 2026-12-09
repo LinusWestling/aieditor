@@ -14,7 +14,7 @@ import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
 
-import { PairPanel, RemoteSetup } from '../settings/remoteSlot.tsx';
+import { RemoteOnboardingPair, RemoteOnboardingRemote } from '../settings/remoteSlot.tsx';
 
 const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
 
@@ -320,11 +320,9 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
   );
 }
 
-/* ---------------- ob-remote, ob-pair (W5's RemoteSetup and PairPanel) ---------------- */
+/* ---------------- ob-remote, ob-pair (W5's RemoteOnboardingRemote and RemoteOnboardingPair) ---------------- */
 function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remote' | 'pair' }) {
-  const Setup = RemoteSetup;
-  const Pair = PairPanel;
-  const missing = kind === 'remote' ? !Setup : !Pair;
+  const Body = kind === 'remote' ? RemoteOnboardingRemote : RemoteOnboardingPair;
   return (
     <Frame
       step={kind === 'remote' ? 2 : 3}
@@ -339,8 +337,8 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
           <button type="button" className="btn lg ghost" onClick={onBack}>
             Back
           </button>
-          {/* RemoteSetup brings its own Skip / Continue; every other case needs one here. */}
-          {kind === 'remote' && !missing ? null : kind === 'remote' ? (
+          {/* Enabling remote access is optional, so Continue always advances. */}
+          {kind === 'remote' ? (
             <button type="button" className="btn pri lg" onClick={onNext} data-testid="ob-continue">
               Continue
             </button>
@@ -352,10 +350,8 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
         </>
       }
     >
-      {kind === 'remote' && Setup ? (
-        <Setup onDone={onNext} onSkip={onSkip} />
-      ) : kind === 'pair' && Pair ? (
-        <Pair />
+      {Body ? (
+        <Body onBack={onBack} onNext={onNext} onSkip={onSkip} />
       ) : (
         <div className="note-k">
           <Icon name="warn" size="s" />
