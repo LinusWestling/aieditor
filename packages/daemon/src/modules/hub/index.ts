@@ -45,6 +45,7 @@ export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
     bus: ctx.bus,
     log,
     limits: () => effectiveLimits(ctx.settings.get().hub),
+    autoArchive: () => ctx.settings.get().hub.autoArchive !== false,
     worktrees,
   });
   const route = createHubRoute({ hub: service, tokens, log });

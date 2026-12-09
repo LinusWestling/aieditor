@@ -8,35 +8,47 @@ import { HUB_LIMITS, type ProviderId, type SessionState, type SessionSummary } f
 
 export interface HubLimits {
   maxDepth: number;
+  /** Running children per parent session. */
   maxRunningChildren: number;
+  /** Running hub sessions under one top-level session, all depths. */
+  maxRunningTotal: number;
 }
 
-/** Settings may lower the limits (ag-auto popover) but never raise depth past D24's 2 or children past 6. */
+/** Settings may lower the limits (ag-auto popover) but never raise them past HUB_LIMITS. */
 export function effectiveLimits(fromSettings: Partial<HubLimits> | undefined): HubLimits {
   const depth = Math.trunc(fromSettings?.maxDepth ?? HUB_LIMITS.maxDepth);
   const kids = Math.trunc(fromSettings?.maxRunningChildren ?? HUB_LIMITS.maxRunningChildren);
+  const total = Math.trunc(fromSettings?.maxRunningTotal ?? HUB_LIMITS.maxRunningTotal);
   return {
     maxDepth: clamp(depth, 1, HUB_LIMITS.maxDepth),
-    maxRunningChildren: clamp(kids, 1, 6),
+    maxRunningChildren: clamp(kids, 1, HUB_LIMITS.maxRunningChildren),
+    maxRunningTotal: clamp(total, 1, HUB_LIMITS.maxRunningTotal),
   };
 }
 const clamp = (n: number, lo: number, hi: number) =>
   Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : hi;
 
-/** States in which a child still counts against the parent's running-children limit. */
+/** States in which a child still counts against the running limits. */
 const LIVE: ReadonlySet<SessionState> = new Set(['starting', 'running', 'waiting', 'idle']);
 
 /**
- * A child counts as running until it stops or sends its final report. An idle child that has not
- * reported yet still holds a CLI and may be prompted again, so it counts.
+ * A hub child counts as running until it stops, sends its final report, finishes its task turn
+ * (the hub marks it finished) or is archived. An idle child that has not finished yet still
+ * holds a CLI and may be prompted again, so it counts.
  */
+export function isRunningChild(c: SessionSummary, finished: ReadonlySet<string>): boolean {
+  return c.origin === 'hub' && LIVE.has(c.state) && !c.archived && !finished.has(c.id);
+}
+
 export function countRunningChildren(children: SessionSummary[], finished: ReadonlySet<string>): number {
-  return children.filter((c) => LIVE.has(c.state) && !finished.has(c.id)).length;
+  return children.filter((c) => isRunningChild(c, finished)).length;
 }
 
 export const KIMI_REASON = 'Kimi membership: interactive use only';
 export const DEPTH_REASON = (max: number) => `Spawn depth limit reached (max depth ${max})`;
 export const LIMIT_REASON = (n: number, max: number) => `Limit reached: ${n} of ${max} children running`;
+export const TREE_LIMIT_REASON = (n: number, max: number) =>
+  `Limit reached: ${n} of ${max} sessions running in this tree`;
 export const NO_AUTO_REASON = 'Auto-delegate is off for this session';
 
 export interface SpawnCheckInput {
@@ -44,6 +56,8 @@ export interface SpawnCheckInput {
   provider: ProviderId;
   /** Parent's running children right now, including approved spawns still starting. */
   runningChildren: number;
+  /** Running hub sessions in the parent's whole tree, including spawns still starting. Default 0. */
+  treeRunning?: number;
   limits: HubLimits;
 }
 
@@ -59,9 +73,25 @@ export interface SpawnDecision {
   depth: number;
 }
 
+function limitReason(i: SpawnCheckInput): string | null {
+  if (i.runningChildren >= i.limits.maxRunningChildren)
+    return LIMIT_REASON(i.runningChildren, i.limits.maxRunningChildren);
+  const tree = i.treeRunning ?? 0;
+  if (tree >= i.limits.maxRunningTotal) return TREE_LIMIT_REASON(tree, i.limits.maxRunningTotal);
+  return null;
+}
+
+/** True when a new child of this parent would have to wait for a free slot. */
+export function atLimit(i: Pick<SpawnCheckInput, 'runningChildren' | 'treeRunning' | 'limits'>): boolean {
+  return (
+    i.runningChildren >= i.limits.maxRunningChildren || (i.treeRunning ?? 0) >= i.limits.maxRunningTotal
+  );
+}
+
 export function checkSpawn(i: SpawnCheckInput): SpawnDecision {
   const depth = i.parent.depth + 1;
-  const limitReached = i.runningChildren >= i.limits.maxRunningChildren;
+  const limit = limitReason(i);
+  const limitReached = limit !== null;
   if (depth > i.limits.maxDepth) {
     return {
       allowed: false,
@@ -74,18 +104,19 @@ export function checkSpawn(i: SpawnCheckInput): SpawnDecision {
   // Order matters for the reason shown on the card: Kimi first (D33), then the limit, then the toggle.
   if (i.provider === 'kimi')
     return { allowed: true, autoApprovable: false, reason: KIMI_REASON, limitReached, depth };
-  if (limitReached) {
-    return {
-      allowed: true,
-      autoApprovable: false,
-      reason: LIMIT_REASON(i.runningChildren, i.limits.maxRunningChildren),
-      limitReached,
-      depth,
-    };
-  }
+  if (limit !== null) return { allowed: true, autoApprovable: false, reason: limit, limitReached, depth };
   if (!i.parent.autoDelegate)
     return { allowed: true, autoApprovable: false, reason: NO_AUTO_REASON, limitReached, depth };
   return { allowed: true, autoApprovable: true, limitReached, depth };
+}
+
+/**
+ * Auto-delegate on and the only thing in the way is a full slot: the hub queues the spawn by
+ * itself (it starts as soon as a child finishes) instead of asking. Never for Kimi (D33).
+ */
+export function autoQueueable(i: SpawnCheckInput): boolean {
+  const d = checkSpawn(i);
+  return d.allowed && d.limitReached && i.parent.autoDelegate && i.provider !== 'kimi';
 }
 
 export interface ApprovalCheckInput extends SpawnCheckInput {
@@ -94,9 +125,9 @@ export interface ApprovalCheckInput extends SpawnCheckInput {
 }
 
 /**
- * Re-check after a human approves (§4.4). Depth is always enforced. The running-children limit
- * may only be passed when the human saw it on the card; if the limit was reached in the meantime,
- * the approval is refused so the card can update and ask again.
+ * Re-check after a human approves (§4.4). Depth is always enforced. The running limits may only
+ * be passed when the human saw them on the card; if a limit was reached in the meantime, the
+ * approval is refused so the card can update and ask again.
  */
 export function checkApproval(
   i: ApprovalCheckInput,
@@ -104,11 +135,7 @@ export function checkApproval(
   const d = checkSpawn(i);
   if (!d.allowed) return { ok: false, reason: d.reason ?? 'refused', limitReached: d.limitReached };
   if (d.limitReached && !i.sawLimit) {
-    return {
-      ok: false,
-      reason: LIMIT_REASON(i.runningChildren, i.limits.maxRunningChildren),
-      limitReached: true,
-    };
+    return { ok: false, reason: limitReason(i) ?? 'Limit reached', limitReached: true };
   }
   return { ok: true };
 }

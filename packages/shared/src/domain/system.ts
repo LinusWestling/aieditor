@@ -218,7 +218,15 @@ export interface Settings {
   backends: Partial<Record<BackendId, AgentBackendSettings>>;
   /** Usage warn threshold in percent (NOTES §5 q8). */
   usageWarnPct: number;
-  hub: { maxDepth: number; maxRunningChildren: number };
+  hub: {
+    maxDepth: number;
+    /** Running children per parent session. */
+    maxRunningChildren: number;
+    /** Running hub sessions under one top-level session, all depths. */
+    maxRunningTotal: number;
+    /** Archive a hub child (stop its CLI, list it under Archived) once it has finished its task. */
+    autoArchive: boolean;
+  };
   /** Where new worktrees go: sibling folder `../<repo>.wt/` by default (NOTES §5 q12). */
   worktreeRoot: 'sibling' | string;
   remote: { provider: RemoteProviderId | null; hostname?: string; accessEmail?: string };

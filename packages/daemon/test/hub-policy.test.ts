@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  autoQueueable,
   checkApproval,
   checkSpawn,
   countRunningChildren,
   effectiveLimits,
   KIMI_REASON,
   NO_AUTO_REASON,
+  TREE_LIMIT_REASON,
 } from '../src/modules/hub/policy.ts';
 import { HubTokens } from '../src/modules/hub/tokens.ts';
 
-const limits = { maxDepth: 2, maxRunningChildren: 4 };
+const limits = { maxDepth: 2, maxRunningChildren: 4, maxRunningTotal: 20 };
 const root = { depth: 0, autoDelegate: true };
 
 describe('hub spawn policy (ARCHITECTURE §4.4)', () => {
@@ -84,22 +86,49 @@ describe('hub spawn policy (ARCHITECTURE §4.4)', () => {
     ).toMatchObject({ ok: false });
   });
 
-  it('settings can lower limits but never raise depth past 2 or children past 6', () => {
-    expect(effectiveLimits({ maxDepth: 5, maxRunningChildren: 99 })).toEqual({
-      maxDepth: 2,
-      maxRunningChildren: 6,
-    });
-    expect(effectiveLimits({ maxDepth: 1, maxRunningChildren: 2 })).toEqual({
-      maxDepth: 1,
-      maxRunningChildren: 2,
-    });
-    expect(effectiveLimits(undefined)).toEqual({ maxDepth: 2, maxRunningChildren: 4 });
+  it('the tree limit counts every running hub session under one top-level session', () => {
+    const d = checkSpawn({ parent: root, provider: 'gemini', runningChildren: 1, treeRunning: 20, limits });
+    expect(d).toMatchObject({ allowed: true, autoApprovable: false, limitReached: true });
+    expect(d.reason).toBe(TREE_LIMIT_REASON(20, 20));
+    const ok = checkSpawn({ parent: root, provider: 'gemini', runningChildren: 1, treeRunning: 19, limits });
+    expect(ok.autoApprovable).toBe(true);
   });
 
-  it('counts live children that have not sent a final report', () => {
-    const c = (id: string, state: 'running' | 'idle' | 'done' | 'stopped') =>
-      ({ id, state }) as Parameters<typeof countRunningChildren>[0][number];
-    const kids = [c('a', 'running'), c('b', 'idle'), c('c', 'done'), c('d', 'stopped'), c('e', 'idle')];
+  it('auto-delegate queues by itself when only a slot is missing (never Kimi, never with it off)', () => {
+    const at = { runningChildren: 4, limits };
+    expect(autoQueueable({ parent: root, provider: 'codex', ...at })).toBe(true);
+    expect(autoQueueable({ parent: root, provider: 'codex', runningChildren: 3, limits })).toBe(false);
+    expect(autoQueueable({ parent: root, provider: 'kimi', ...at })).toBe(false);
+    expect(autoQueueable({ parent: { depth: 0, autoDelegate: false }, provider: 'codex', ...at })).toBe(false);
+    expect(autoQueueable({ parent: { depth: 2, autoDelegate: true }, provider: 'codex', ...at })).toBe(false);
+  });
+
+  it('settings can lower limits but never raise them past the ceilings (depth 2, 10 children, 20 per tree)', () => {
+    expect(effectiveLimits({ maxDepth: 5, maxRunningChildren: 99, maxRunningTotal: 99 })).toEqual({
+      maxDepth: 2,
+      maxRunningChildren: 10,
+      maxRunningTotal: 20,
+    });
+    expect(effectiveLimits({ maxDepth: 1, maxRunningChildren: 2, maxRunningTotal: 3 })).toEqual({
+      maxDepth: 1,
+      maxRunningChildren: 2,
+      maxRunningTotal: 3,
+    });
+    expect(effectiveLimits(undefined)).toEqual({ maxDepth: 2, maxRunningChildren: 10, maxRunningTotal: 20 });
+  });
+
+  it('counts live hub children that have not finished and are not archived', () => {
+    const c = (id: string, state: 'running' | 'idle' | 'done' | 'stopped', extra: object = {}) =>
+      ({ id, state, origin: 'hub', ...extra }) as Parameters<typeof countRunningChildren>[0][number];
+    const kids = [
+      c('a', 'running'),
+      c('b', 'idle'),
+      c('c', 'done'),
+      c('d', 'stopped'),
+      c('e', 'idle'),
+      c('f', 'idle', { archived: true }),
+      c('g', 'running', { origin: 'subagent' }),
+    ];
     expect(countRunningChildren(kids, new Set(['e']))).toBe(2);
   });
 });

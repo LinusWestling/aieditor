@@ -79,7 +79,7 @@ backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with differen
 | `hub-spawn` | Parent spawns a Gemini "Verify curve" child (own worktree), waits for approval, then for its report | ag-spawn, ag-spawned, ag-auto, ag-child, ag-report, ph-spawn, ph-push |
 | `hub-report` | Child side: read, chart edit, typecheck, `report_to_parent` | ag-child, ag-report, ph-report, cr-worktree |
 | `hub-spawn-kimi` | Spawns Kimi: always `pending` first (D33), then `wait({request_id})` | ag-spawn-kimi |
-| `hub-fanout` | Five spawns in a row: four start, the fifth hits the children limit | ag-auto |
+| `hub-fanout` | Five spawns in a row: four start, the fifth hits the children limit (4) and is queued | ag-auto |
 | `hub-read` | `list_sessions`, then `read_session` of another session | ag-handoff |
 | `handoff` | Picked by a handoff prompt: reads the earlier chat, continues with a README edit | ag-handoff |
 | `hub-message` | `list_sessions`, then `send_message` to another session | ag-report |
@@ -183,7 +183,7 @@ settings by W7.
 | ag-revert | `default` or `revert` |
 | ag-spawn | `hub-spawn` [codex], `hub-deep` (depth refusal) |
 | ag-spawned | `hub-spawn` (approve the card) |
-| ag-auto | `hub-spawn` with auto-delegate on; `hub-fanout` (limit card) |
+| ag-auto | `hub-spawn` with auto-delegate on; `hub-fanout` (queued at the limit) |
 | ag-spawn-kimi | `hub-spawn-kimi` |
 | ag-report | `hub-spawn` (parent gets the report); child side `hub-report`; `hub-message` |
 | ag-child | the child of `hub-spawn` (runs `hub-report`) |

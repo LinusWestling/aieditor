@@ -11,7 +11,12 @@ export const DEFAULT_SETTINGS: Settings = {
   perProviderMode: {},
   backends: {},
   usageWarnPct: 90,
-  hub: { maxDepth: HUB_LIMITS.maxDepth, maxRunningChildren: HUB_LIMITS.maxRunningChildren },
+  hub: {
+    maxDepth: HUB_LIMITS.maxDepth,
+    maxRunningChildren: HUB_LIMITS.maxRunningChildren,
+    maxRunningTotal: HUB_LIMITS.maxRunningTotal,
+    autoArchive: true,
+  },
   worktreeRoot: 'sibling',
   remote: { provider: null },
 };
