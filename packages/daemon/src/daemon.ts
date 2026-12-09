@@ -10,7 +10,7 @@ import { RemoteLink } from './core/remoteLink.ts';
 import { Router } from './core/router.ts';
 import { registerModules } from './modules/index.ts';
 import { RepoRegistry } from './modules/repos/registry.ts';
-import { FakeSessionRegistry } from './modules/sessions/registry.ts';
+import { LiveSessionRegistry } from './modules/sessions/live.ts';
 import { SettingsStore } from './modules/settings/store.ts';
 import { ServerAuth } from './server/auth.ts';
 import { createHttpHandler } from './server/http.ts';
@@ -30,8 +30,13 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
   const settings = new SettingsStore(config.dataDir);
   const repos = new RepoRegistry(config.dataDir);
   await Promise.all([settings.load(), repos.load()]);
-  // W2 swaps in the live registry once the ACP backends land.
-  const sessions = new FakeSessionRegistry();
+  const sessions = new LiveSessionRegistry({
+    dataDir: config.dataDir,
+    bus,
+    log: log.child('sessions'),
+    settings,
+  });
+  await sessions.load();
   const auth = new ServerAuth();
   const ctx: DaemonContext = {
     config,

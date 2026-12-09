@@ -208,7 +208,8 @@ export const METHODS = {
   ),
 
   /* ---------------- agents + sessions (D4, D5, D22, D34) ---------------- */
-  'agents.list': def<AgentBackendInfo[]>()(empty, 'device'),
+  /** `refresh` re-probes the CLIs instead of answering from the short cache. */
+  'agents.list': def<AgentBackendInfo[]>()(z.object({ refresh: z.boolean().optional() }).strict(), 'device'),
   'session.list': def<SessionSummary[]>()(z.object({ repoId: repoId.optional() }).strict(), 'device'),
   'session.get': def<{ summary: SessionSummary; items: ChatItem[] }>()(
     z.object({ sessionId }).strict(),
@@ -235,6 +236,11 @@ export const METHODS = {
     'device',
   ),
   'session.cancel': def<null>()(z.object({ sessionId }).strict(), 'device'),
+  /**
+   * Restart a stopped, crashed or signed-out session (resumes the CLI session where supported) and
+   * resend the prompt that failed or was queued (ag-crash, ag-login, ag-rate "Retry now").
+   */
+  'session.retry': def<SessionSummary>()(z.object({ sessionId }).strict(), 'device'),
   'session.close': def<null>()(z.object({ sessionId }).strict(), 'device'),
   'session.setMode': def<SessionSummary>()(
     /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */

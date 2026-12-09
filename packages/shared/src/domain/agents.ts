@@ -63,6 +63,12 @@ export interface AgentBackendInfo {
     fork: boolean;
     hub: boolean;
   };
+  /** The CLI's own login command, run in the terminal drawer (ag-login-term). Absent: no CLI login (API key). */
+  loginCommand?: string[];
+  /** Dev/QA mock agent (ARCHITECTURE §7.3): the UI shows a MOCK chip. */
+  mock?: boolean;
+  /** Installed but the probe failed (shown in st-agents / ag-new). */
+  error?: string;
 }
 
 export type SessionState = 'starting' | 'running' | 'waiting' | 'idle' | 'done' | 'error' | 'stopped';

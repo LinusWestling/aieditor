@@ -54,6 +54,8 @@ export interface BackendStartOptions {
   model?: string;
   /** Resume this CLI-side session instead of starting a new one. */
   resumeExternalId?: string;
+  /** With resumeExternalId: replay the CLI's history into the transcript (resuming a past CLI session). */
+  replayHistory?: boolean;
   /**
    * Hub MCP server launch spec (stdio shim for ACP, --mcp-config for native), from W4's hub
    * launcher. Null until W4 lands or when the hub is unavailable for this session.
@@ -70,6 +72,8 @@ export interface BackendSession {
   setMode(mode: ApprovalMode): Promise<void>;
   /** Answer a permission request this backend raised. */
   respond(requestId: string, optionId: string): Promise<void>;
+  /** Cancel one of the CLI's own sub-agents, if the CLI allows it (ACP subagent `cancel`). */
+  cancelChild?(childExternalId: string): boolean;
   /** Deliver an untrusted hub message (native: asyncRewake hook, never the keyboard). */
   deliverHubMessage(text: string, fromSessionId: string): Promise<void>;
   close(): Promise<void>;

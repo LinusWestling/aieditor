@@ -118,7 +118,10 @@ describe('daemon over WebSocket', () => {
       error: { code: 'not_found' },
     });
     expect(await c.call('git.nope')).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    expect(await c.call('session.list', {})).toMatchObject({ ok: false, error: { code: 'not_implemented' } });
+    expect(await c.call('hub.spawn.list', {})).toMatchObject({
+      ok: false,
+      error: { code: 'not_implemented' },
+    });
     expect(await c.call('repo.open', { path: dataDir })).toMatchObject({
       ok: false,
       error: { code: 'not_found' },

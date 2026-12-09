@@ -6,6 +6,7 @@ import {
   type BackendId,
   type ChatItem,
   DEFAULT_APPROVAL_MODE,
+  type GitOpResult,
   type PermissionRequest,
   type ProviderId,
   type SessionOrigin,
@@ -46,6 +47,10 @@ export interface SessionRegistry {
   /** Switching to yolo throws `forbidden` unless `confirmYolo` (ag-yolo-confirm, D34). */
   setMode(sessionId: string, mode: ApprovalMode, opts?: { confirmYolo?: boolean }): Promise<SessionSummary>;
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary;
+  /** Restart a stopped / crashed / signed-out session and resend its pending prompt (session.retry). */
+  retry(sessionId: string): Promise<SessionSummary>;
+  /** Undo one agent edit from its inline diff card (ag-revert). Conflicts answer `conflict`. */
+  revertEdit(sessionId: string, toolCallId: string): Promise<GitOpResult>;
   /** Resolve when the session reaches one of `states` (hub `wait`). Rejects on timeout or abort. */
   waitFor(
     sessionId: string,
@@ -63,6 +68,8 @@ export interface SessionRegistry {
   setHubLauncher(fn: (session: SessionSummary) => HubLaunch | null): void;
   /** W4 sets this once: create a worktree for `worktree: 'new'`. Until then 'new' answers `unsupported`. */
   setWorktreeCreator(fn: (repoId: string, branchHint: string) => Promise<string>): void;
+  /** Create a worktree through W4's creator (session.create `worktree: 'new'`). */
+  createWorktree(repoId: string, branchHint: string): Promise<string>;
   /** W7 sets this once: raw usage reports from backends (§6). */
   setUsageListener(fn: (session: SessionSummary, raw: unknown) => void): void;
 
@@ -197,6 +204,17 @@ export class FakeSessionRegistry implements SessionRegistry {
     const e = this.#entry(sessionId);
     e.summary = { ...e.summary, autoDelegate: enabled };
     return e.summary;
+  }
+  async retry(sessionId: string): Promise<SessionSummary> {
+    this.#touch(this.#entry(sessionId).summary, 'idle');
+    return this.#entry(sessionId).summary;
+  }
+  async revertEdit(): Promise<GitOpResult> {
+    return { ok: true, command: 'revert', stdout: '', stderr: '', exitCode: 0 };
+  }
+  async createWorktree(repoId: string, hint: string): Promise<string> {
+    if (!this.#worktree) return fail('unsupported', 'no worktree creator');
+    return this.#worktree(repoId, hint);
   }
   waitFor(
     sessionId: string,
