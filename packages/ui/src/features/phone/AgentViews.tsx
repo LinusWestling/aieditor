@@ -692,7 +692,7 @@ export function ProviderRows({ usage, compact }: { usage: ProviderUsage[]; compa
             <div className="grow stack" style={{ gap: 3, minWidth: 0 }}>
               <div className="row">
                 <b className="sm">{PROVIDERS[p].label}</b>
-                <span className="t3 xs ell">{u?.login.plan ?? (u ? '' : 'not set up')}</span>
+                <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
               </div>
               {u ? (
                 <ProvUsage u={u} compact={compact} />
@@ -742,7 +742,11 @@ function UsageSheet({
   current?: ProviderUsage;
   onClose: () => void;
 }) {
-  const upd = usage.map((u) => u.updatedAt).sort().pop() ?? '';
+  const upd =
+    usage
+      .map((u) => u.updatedAt)
+      .sort()
+      .pop() ?? '';
   return (
     <Sheet onClose={onClose} gap="var(--s2)" testid="ph-usage">
       <div className="row">
@@ -936,7 +940,7 @@ function SpawnSheet({ r, onClose }: { r: SpawnRequest; onClose: () => void }) {
 
 /* ---------------- ph-new ---------------- */
 
-export function NewSession({ nav }: { nav: PhoneNav }) {
+export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPrompt?: string }) {
   const { api, repo, toast } = useApp();
   const agents = useRpc('agents.list', {});
   const usage = useUsage();
@@ -944,7 +948,7 @@ export function NewSession({ nav }: { nav: PhoneNav }) {
     (p) => agents.data?.some((a) => a.provider === p && a.installed) ?? true,
   );
   const [prov, setProv] = useState<ProviderId | null>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const [wt, setWt] = useState(true);
   const [busy, setBusy] = useState(false);
   const pick = prov ?? providers[0] ?? 'claude';

@@ -159,7 +159,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
           nav={nav}
         />
       );
-    else if (route.v === 'new') page = <NewSession nav={nav} />;
+    else if (route.v === 'new') page = <NewSession nav={nav} initialPrompt={route.prompt} />;
     else
       page = (
         <>

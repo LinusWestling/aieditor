@@ -83,7 +83,7 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
         <span className={`radio${s.provider === 'tailscale' ? ' on' : ''}`} />
         <div className="grow" style={{ minWidth: 0 }}>
           <b>Tailscale</b>
-          <div className="mono xs t2 ell">
+          <div className={`xs ell ${s.provider === 'tailscale' && s.appUrl ? 'mono t2' : 't3'}`}>
             {s.provider === 'tailscale' && s.appUrl ? s.appUrl : 'Private network · no domain needed'}
           </div>
         </div>

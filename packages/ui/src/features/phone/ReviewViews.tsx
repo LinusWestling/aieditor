@@ -17,6 +17,20 @@ const LETTER: Record<string, string> = {
   conflicted: '!',
 };
 const state = (e: GitStatusEntry) => (e.worktree !== 'unmodified' ? e.worktree : e.index);
+/** The one line of git output worth showing: the ref update, or the rejection. */
+function keyLine(r: GitOpResult): string {
+  const lines = `${r.stderr}\n${r.stdout}`
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return (
+    lines.find((l) => l.startsWith('!') || l.startsWith('error:')) ??
+    lines.find((l) => /\.\.|->/.test(l)) ??
+    lines.slice(-2).join('\n')
+  );
+}
+const newSha = (r: GitOpResult): string | null =>
+  /\.\.([0-9a-f]{7,})/.exec(`${r.stderr}${r.stdout}`)?.[1] ?? null;
 const staged = (e: GitStatusEntry) =>
   e.index !== 'unmodified' && e.index !== 'untracked' && e.index !== 'ignored';
 
@@ -125,7 +139,7 @@ export function ChangesPage({
                 </button>
               </div>
               <div className="out">
-                <em>{(result.stderr || result.stdout).trim().split('\n').slice(-3).join('\n')}</em>
+                <em>{keyLine(result)}</em>
               </div>
               <div className="ft">
                 <button
@@ -150,15 +164,17 @@ export function ChangesPage({
                     <Icon name="check" size="s" />
                   </span>
                 </span>
-                <b className="sm">{/push/.test(result.command) ? 'Pushed' : 'Committed'}</b>
+                <b className="sm">
+                  {/push/.test(result.command)
+                    ? `Pushed${newSha(result) ? ` ${newSha(result)}` : ''}`
+                    : 'Committed'}
+                </b>
                 <span className="sp" />
                 <button type="button" className="btn icon sm ghost" onClick={onDismiss} aria-label="Dismiss">
                   <Icon name="x" size="s" />
                 </button>
               </div>
-              <div className="out">
-                {(result.stderr || result.stdout).trim().split('\n').slice(-2).join('\n')}
-              </div>
+              <div className="out">{keyLine(result)}</div>
             </div>
           ))}
       </div>
@@ -276,6 +292,7 @@ export function CommitPage({
       .map((e) => e.path.split('/').pop())
       .join(', ') + (l.length > 3 ? '…' : '');
   const untracked = all.filter((e) => e.worktree === 'untracked').length;
+  const tracked = all.length - untracked;
 
   const go = async () => {
     if (!repo) return;
@@ -337,10 +354,12 @@ export function CommitPage({
           >
             <span className={`radio${which === 'all' ? ' on' : ''}`} />
             <div>
-              <b className="sm">All changes</b>
+              <b className="sm">All changes to tracked files</b>
               <div className="t3 xs">
-                {all.length} file{all.length === 1 ? '' : 's'}
-                {untracked ? ', including untracked' : ''}
+                {tracked} file{tracked === 1 ? '' : 's'}
+                {untracked
+                  ? ` · ${untracked} new file${untracked === 1 ? '' : 's'} stay out (add them on the desktop)`
+                  : ''}
               </div>
             </div>
           </button>
