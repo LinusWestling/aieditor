@@ -20,6 +20,8 @@ export interface TimelineAgent {
   label: string;
   /** Model label for the turn header ("Opus 5.5"); omitted when the CLI default is used. */
   model?: string | undefined;
+  /** Label for a model id an agent item reports (per-turn model after a switch). */
+  modelLabel?: (id: string) => string;
 }
 
 /** Tool card actions. All optional: a read-only timeline (a transcript viewer, W3's native view) omits them. */
@@ -108,7 +110,11 @@ export function Timeline({
           <UserBubble key={b.item.id} item={b.item} />
         ) : (
           <section key={b.id} className="ag-turn" data-testid="turn">
-            <TurnHeader agent={agent} at={b.at} live={b.last && working} />
+            <TurnHeader
+              agent={b.model ? { ...agent, model: agent.modelLabel?.(b.model) ?? b.model } : agent}
+              at={b.at}
+              live={b.last && working}
+            />
             <div className="ag-turn-bd">
               {b.parts.map(part)}
               {b.last && showTyping && typing}

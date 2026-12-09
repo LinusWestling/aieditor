@@ -422,6 +422,7 @@ export function Chat({
                 provider: s.provider,
                 label,
                 model: s.model ? modelLabel(s.model, models ?? undefined) : undefined,
+                modelLabel: (id) => modelLabel(id, models ?? undefined),
               }}
               rel={rel}
               working={working && myPerms.length === 0 && spawnReqs.length === 0}

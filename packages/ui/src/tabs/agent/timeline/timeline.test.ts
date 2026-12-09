@@ -213,3 +213,17 @@ describe('sameTitleTags', () => {
     ]);
   });
 });
+
+describe('per-turn model', () => {
+  it('a turn takes the model its agent items report', () => {
+    const at = '2026-12-09T10:00:00.000Z';
+    const blocks = groupTimeline([
+      { kind: 'user', id: 'u1', at, text: 'a', source: 'desktop' },
+      { kind: 'agent', id: 'a1', at, text: 'x', model: 'haiku' },
+      { kind: 'user', id: 'u2', at, text: 'b', source: 'desktop' },
+      { kind: 'agent', id: 'a2', at, text: 'y' },
+    ]);
+    const turns = blocks.filter((b) => b.t === 'turn');
+    expect(turns.map((b) => (b.t === 'turn' ? b.model : 'x'))).toEqual(['haiku', undefined]);
+  });
+});

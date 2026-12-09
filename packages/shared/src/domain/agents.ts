@@ -200,7 +200,15 @@ export type ChatItem =
       /** When a queued message was handed to the agent; the chat shows it at that point. */
       sentAt?: string;
     }
-  | { kind: 'agent'; id: string; at: string; text: string; streaming?: boolean }
+  | {
+      kind: 'agent';
+      id: string;
+      at: string;
+      text: string;
+      streaming?: boolean;
+      /** Model id that wrote this reply, when the backend knows it (the turn header shows it). */
+      model?: string;
+    }
   | { kind: 'thought'; id: string; at: string; text: string }
   | { kind: 'tool'; id: string; at: string; toolCall: ToolCall }
   | { kind: 'plan'; id: string; at: string; entries: PlanEntry[] }

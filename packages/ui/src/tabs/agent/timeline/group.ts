@@ -40,7 +40,7 @@ export type Part =
 
 export type Block =
   | { t: 'user'; item: Extract<ChatItem, { kind: 'user' }> }
-  | { t: 'turn'; id: string; at: string; parts: Part[]; last: boolean };
+  | { t: 'turn'; id: string; at: string; parts: Part[]; last: boolean; model?: string };
 
 const DONE = new Set(['completed', 'failed', 'cancelled']);
 export const isFinished = (c: ToolCall) => DONE.has(c.status);
@@ -55,7 +55,17 @@ export function groupTimeline(items: ChatItem[], active = false): Block[] {
   const flush = (last: boolean) => {
     if (!turn.length) return;
     const first = turn[0] as ChatItem;
-    out.push({ t: 'turn', id: first.id, at: first.at, parts: foldTurn(turn, last && active), last });
+    // The model that wrote this turn (agent items may carry it), else the session's current model.
+    let model: string | undefined;
+    for (const it of turn) if (it.kind === 'agent' && it.model) model = it.model;
+    out.push({
+      t: 'turn',
+      id: first.id,
+      at: first.at,
+      parts: foldTurn(turn, last && active),
+      last,
+      ...(model ? { model } : {}),
+    });
     turn = [];
   };
   for (const it of items) {
