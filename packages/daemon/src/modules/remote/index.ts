@@ -3,6 +3,7 @@ import { APP_NAME, envVar, HTTP } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
+import { isPackaged } from '../agents/launch.ts';
 import { CloudflareProvider } from './cloudflare.ts';
 import { Devices } from './devices.ts';
 import { cloudflareScript, FakeRunner, tailscaleScript } from './fake.ts';
@@ -39,8 +40,13 @@ export interface RemoteModuleOptions {
 }
 
 /** Dev/QA only: `<PREFIX>_MOCK_REMOTE=1` fakes both CLIs as installed and ready (see fake.ts). */
-function mockRunner(ctx: DaemonContext): ProcessRunner | null {
-  if (process.env[envVar('MOCK_REMOTE')] !== '1') return null;
+export class MockRemoteRefused extends Error {}
+
+export function mockRunner(ctx: DaemonContext, env: NodeJS.ProcessEnv = process.env): ProcessRunner | null {
+  if (env[envVar('MOCK_REMOTE')] !== '1') return null;
+  // Fake providers report "reachable" without any tunnel: never in a shipped app.
+  if (isPackaged(env))
+    throw new MockRemoteRefused(`${envVar('MOCK_REMOTE')} is not allowed in a packaged build`);
   ctx.log.warn('remote providers are MOCKED (dev/QA only)');
   const home = os.homedir();
   const ts = tailscaleScript();

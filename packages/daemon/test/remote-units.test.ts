@@ -14,7 +14,7 @@ import {
   FakeRunner,
   tailscaleScript,
 } from '../src/modules/remote/fake.ts';
-import { isPushEndpoint } from '../src/modules/remote/index.ts';
+import { isPushEndpoint, MockRemoteRefused, mockRunner } from '../src/modules/remote/index.ts';
 import { approvalNote, PushNotifier } from '../src/modules/remote/notify.ts';
 import { CT_WARNING, TailscaleProvider } from '../src/modules/remote/tailscale.ts';
 import { encryptPayload, loadOrCreateVapid, vapidJwt, WebPushSender } from '../src/modules/remote/webpush.ts';
@@ -489,5 +489,16 @@ describe('cloudflare provider (fake CLI)', () => {
     await expect(
       p.start({ appPort: 1, previewPort: null, hostname: 'http://x', onStep: noop, onFailure: noop }),
     ).rejects.toThrow(/hostname/);
+  });
+});
+
+describe('mock remote providers', () => {
+  const ctx = { log: createLogger('test') } as unknown as Parameters<typeof mockRunner>[0];
+  it('are off unless asked for, and refused in a packaged build', () => {
+    expect(mockRunner(ctx, {})).toBeNull();
+    expect(mockRunner(ctx, { AIEDITOR_MOCK_REMOTE: '1' })).not.toBeNull();
+    expect(() => mockRunner(ctx, { AIEDITOR_MOCK_REMOTE: '1', AIEDITOR_PACKAGED: '1' })).toThrow(
+      MockRemoteRefused,
+    );
   });
 });
