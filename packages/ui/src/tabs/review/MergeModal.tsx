@@ -4,7 +4,7 @@ import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
 import { useApp } from '../../state/app.tsx';
 import { pushToast } from './gitToast.tsx';
-import { Modal } from './Modal.tsx';
+import { Chk, Modal } from './Modal.tsx';
 import type { useGit } from './useGit.ts';
 
 /** Pick a branch, see what a merge would do (and which files would conflict) before starting (cr-merge). */
@@ -165,17 +165,10 @@ export function MergeModal({
         </div>
       )}
       {chosen?.worktreePath && (
-        <label className="row sm" style={{ cursor: 'pointer' }}>
-          <span
-            role="checkbox"
-            aria-checked={removeWt}
-            tabIndex={0}
-            className={`chk${removeWt ? ' on' : ''}`}
-            onClick={() => setRemoveWt(!removeWt)}
-            onKeyDown={(e) => e.key === ' ' && setRemoveWt(!removeWt)}
-          />
+        <div className="row sm">
+          <Chk on={removeWt} onChange={setRemoveWt} label="Remove the worktree after a clean merge" />
           Remove the worktree after a clean merge
-        </label>
+        </div>
       )}
       <div className="t3 xs">
         Uncommitted changes stay where they are. If they touch the same files, Git stops and tells you.

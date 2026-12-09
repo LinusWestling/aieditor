@@ -7,7 +7,7 @@ import { cleanupAll, newRepo, withRemote } from './git-env.ts';
 
 afterAll(cleanupAll);
 
-const FIVE = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+const FIVE = `${Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')}\n`;
 
 /** Change line 2 and line 28 so the diff has two separate hunks. */
 const twoHunks = FIVE.replace('line 2\n', 'line 2 changed\n').replace('line 28\n', 'line 28 changed\n');

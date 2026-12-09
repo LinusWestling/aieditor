@@ -1,5 +1,21 @@
+// biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import { type ReactNode, useEffect } from 'react';
 import { Icon } from '../../design/Icon.tsx';
+
+/** Checkbox in the wireframe look (`.chk`), keyboard operable. */
+export function Chk({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      aria-label={label}
+      className={`chk${on ? ' on' : ''}`}
+      style={{ background: on ? undefined : 'transparent' }}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
 
 /** Centered dialog on the veil (cr-discard, cr-stash, cr-merge). Escape or a click outside closes it. */
 export function Modal({

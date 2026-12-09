@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { DiffView } from './DiffView.tsx';
-import { Modal } from './Modal.tsx';
+import { Chk, Modal } from './Modal.tsx';
 import type { useGit } from './useGit.ts';
 import { relTime } from './util.ts';
 
@@ -81,17 +81,10 @@ export function StashModal({
           Stash {changedCount} file{changedCount === 1 ? '' : 's'}
         </button>
       </div>
-      <label className="row sm" style={{ cursor: 'pointer' }}>
-        <span
-          role="checkbox"
-          aria-checked={untracked}
-          tabIndex={0}
-          className={`chk${untracked ? ' on' : ''}`}
-          onClick={() => setUntracked(!untracked)}
-          onKeyDown={(e) => e.key === ' ' && setUntracked(!untracked)}
-        />
+      <div className="row sm">
+        <Chk on={untracked} onChange={setUntracked} label="Include untracked files" />
         Include untracked files
-      </label>
+      </div>
       <div className="cap" style={{ marginTop: 'var(--s2)' }}>
         Saved
       </div>

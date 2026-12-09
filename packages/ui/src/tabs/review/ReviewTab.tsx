@@ -511,7 +511,11 @@ export function ReviewTab({
               <button
                 type="button"
                 className={sidebar === 'base' ? 'on' : ''}
-                onClick={() => (baseRef ? (setSidebar('base'), setSel(null)) : sendReviewCmd('base'))}
+                onClick={() => {
+                  if (!baseRef) return sendReviewCmd('base');
+                  setSidebar('base');
+                  setSel(null);
+                }}
                 data-testid="tab-base"
                 title={baseRef ? `Everything since ${baseRef}` : 'Choose a base branch'}
               >

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { FileEntry } from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
@@ -54,6 +55,7 @@ export function FileBrowser({
             style={{ paddingLeft: 8 + depth * 12 }}
             onClick={() => toggle(e.path)}
             onKeyDown={(ev) => ev.key === 'Enter' && toggle(e.path)}
+            role="button"
             tabIndex={0}
           >
             <Icon name={open.has(e.path) ? 'cd' : 'cr'} size="s" />
@@ -69,6 +71,7 @@ export function FileBrowser({
           style={{ paddingLeft: 8 + depth * 12 + 18 }}
           onClick={() => e.type === 'file' && onOpen(e.path)}
           onKeyDown={(ev) => ev.key === 'Enter' && e.type === 'file' && onOpen(e.path)}
+          role="button"
           tabIndex={0}
           data-testid="browse-file"
         >

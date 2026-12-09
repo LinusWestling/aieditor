@@ -238,10 +238,12 @@ export function CodeEditor({
     };
   }, [docKey, path, readOnly]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: docKey re-applies marks to a rebuilt editor
   useEffect(() => {
     view.current?.dispatch({ effects: setMarks.of(marks ?? new Map()) });
   }, [marks, docKey]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: docKey re-applies the scroll to a rebuilt editor
   useEffect(() => {
     const v = view.current;
     if (!v || !scrollToLine) return;

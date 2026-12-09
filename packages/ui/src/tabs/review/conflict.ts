@@ -39,7 +39,8 @@ export function parseConflicts(text: string): ConflictBlock[] {
         hasBase = true;
       } else if (part !== 'theirs' && MID.test(l)) {
         part = 'theirs';
-      } else if (part === 'theirs' && (closed = CLOSE.exec(l))) {
+      } else if (part === 'theirs' && CLOSE.test(l)) {
+        closed = CLOSE.exec(l);
         break;
       } else if (part === 'ours') ours.push(l);
       else if (part === 'base') base.push(l);

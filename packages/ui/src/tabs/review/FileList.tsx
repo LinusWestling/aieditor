@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { GitDiffFile, GitStatus, GitStatusEntry } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
 import { baseName, dirName, stateClass, stateLetter } from './util.ts';
@@ -54,12 +55,12 @@ function Row({
       className={`frow${on ? ' on' : ''}`}
       onClick={onSelect}
       onKeyDown={(e) => e.key === 'Enter' && onSelect()}
+      role="button"
       tabIndex={0}
       title={title}
       data-testid="file-row"
     >
       {check !== undefined && (
-        // biome-ignore lint/a11y/useSemanticElements: wireframe checkbox look
         <span
           role="checkbox"
           aria-checked={check}

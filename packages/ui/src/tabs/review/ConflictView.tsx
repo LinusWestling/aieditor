@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { ConflictFile, GitStatus } from '@aieditor/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
@@ -188,6 +189,7 @@ export function ConflictView({
                   className={`frow${f.path === selPath ? ' on' : ''}`}
                   onClick={() => setSelPath(f.path)}
                   onKeyDown={(e) => e.key === 'Enter' && setSelPath(f.path)}
+                  role="button"
                   tabIndex={0}
                   title={f.path}
                   data-testid="conflict-row"

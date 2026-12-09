@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { GitCommit, GitDiffFile } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
@@ -119,6 +120,7 @@ export function LogView({
                   style={{ height: 44, gap: 'var(--s3)' }}
                   onClick={() => setSel(c.oid)}
                   onKeyDown={(e) => e.key === 'Enter' && setSel(c.oid)}
+                  role="button"
                   tabIndex={0}
                   data-testid="commit-row"
                 >
@@ -189,6 +191,7 @@ export function LogView({
                           onKeyDown={(e) =>
                             e.key === 'Enter' && setOpenFile(openFile === f.path ? null : f.path)
                           }
+                          role="button"
                           tabIndex={0}
                           title={f.path}
                         >
