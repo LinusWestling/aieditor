@@ -38,7 +38,19 @@ const CF_STEPS: Array<[RemoteSetupStep, string]> = [
  * ob-remote + ob-remote-cf: pick a provider; shows what was found on this computer. Never
  * installs anything: missing CLIs get a link-free, plain instruction. W7's onboarding mounts it.
  */
-export function RemoteSetup({ onDone, onSkip }: { onDone: () => void; onSkip?: () => void }) {
+/**
+ * ob-remote / ob-remote-cf. `bare`: body only, for a host that renders its own title and
+ * Back/Continue footer (onboarding); the provider actions (Turn on, Set up) stay in the body.
+ */
+export function RemoteSetup({
+  onDone,
+  onSkip,
+  bare = false,
+}: {
+  onDone: () => void;
+  onSkip?: () => void;
+  bare?: boolean;
+}) {
   const { api, toast } = useApp();
   const status = useRemoteStatus();
   const providers = useProviders();
@@ -85,7 +97,7 @@ export function RemoteSetup({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         data-testid="remote-setup-cf"
       >
         <div>
-          <div className="xxl">Cloudflare Tunnel + Access</div>
+          <div className={bare ? 'lg' : 'xxl'}>Cloudflare Tunnel + Access</div>
           <div className="t2" style={{ marginTop: 4 }}>
             Needs a domain whose DNS is on Cloudflare.
           </div>
@@ -156,18 +168,22 @@ export function RemoteSetup({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           </div>
         )}
         <div className="t3 sm">The tunnel stays closed until the Access test passes.</div>
-        <div className="ft">
-          <button type="button" className="btn lg ghost" onClick={() => setCfView(false)}>
+        <div className={bare ? 'row' : 'ft'} style={bare ? { justifyContent: 'flex-end' } : undefined}>
+          <button type="button" className={`btn ghost${bare ? '' : ' lg'}`} onClick={() => setCfView(false)}>
             Back
           </button>
           {cfOn ? (
-            <button type="button" className="btn pri lg" onClick={onDone}>
-              Continue
-            </button>
+            bare ? (
+              <span className="chip ok">Remote access is on</span>
+            ) : (
+              <button type="button" className="btn pri lg" onClick={onDone}>
+                Continue
+              </button>
+            )
           ) : (
             <button
               type="button"
-              className="btn pri lg"
+              className={`btn pri${bare ? '' : ' lg'}`}
               disabled={!cf?.installed || !host.trim() || starting}
               onClick={() => enable('cloudflare')}
             >
@@ -178,15 +194,16 @@ export function RemoteSetup({ onDone, onSkip }: { onDone: () => void; onSkip?: (
       </div>
     );
   }
-
   return (
     <div className="stack" style={{ gap: 'var(--s3)', flex: 1, minHeight: 0 }} data-testid="remote-setup">
-      <div>
-        <div className="xxl">Reach it from your phone</div>
-        <div className="t2" style={{ marginTop: 4 }}>
-          Optional. Works only while {APP_NAME} is open on this computer.
+      {!bare && (
+        <div>
+          <div className="xxl">Reach it from your phone</div>
+          <div className="t2" style={{ marginTop: 4 }}>
+            Optional. Works only while {APP_NAME} is open on this computer.
+          </div>
         </div>
-      </div>
+      )}
       <div className="stack" style={{ gap: 'var(--s3)', flex: 1, minHeight: 0 }}>
         {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
         <div
@@ -286,36 +303,58 @@ export function RemoteSetup({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           </div>
         </div>
       </div>
-      <div className="ft">
-        {onSkip && (
-          <button type="button" className="btn lg ghost" onClick={onSkip}>
-            Back
-          </button>
-        )}
-        {choice === 'tailscale' && tsOn ? (
-          <button type="button" className="btn pri lg" onClick={onDone}>
-            Continue
-          </button>
-        ) : choice === 'tailscale' ? (
-          <button
-            type="button"
-            className="btn pri lg"
-            disabled={!ts?.ready || !ts.httpsReady || starting}
-            onClick={() => enable('tailscale')}
-            data-testid="remote-enable-ts"
-          >
-            {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on'}
-          </button>
-        ) : choice === 'cloudflare' ? (
-          <button type="button" className="btn pri lg" onClick={() => setCfView(true)}>
-            Continue
-          </button>
-        ) : (
-          <button type="button" className="btn pri lg" onClick={onSkip ?? onDone}>
-            Continue
-          </button>
-        )}
-      </div>
+      {bare ? (
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          {choice === 'tailscale' && tsOn ? (
+            <span className="chip ok">Remote access is on</span>
+          ) : choice === 'tailscale' ? (
+            <button
+              type="button"
+              className="btn pri"
+              disabled={!ts?.ready || !ts.httpsReady || starting}
+              onClick={() => enable('tailscale')}
+              data-testid="remote-enable-ts"
+            >
+              {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
+            </button>
+          ) : choice === 'cloudflare' ? (
+            <button type="button" className="btn pri" onClick={() => setCfView(true)}>
+              Set up Cloudflare…
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="ft">
+          {onSkip && (
+            <button type="button" className="btn lg ghost" onClick={onSkip}>
+              Back
+            </button>
+          )}
+          {choice === 'tailscale' && tsOn ? (
+            <button type="button" className="btn pri lg" onClick={onDone}>
+              Continue
+            </button>
+          ) : choice === 'tailscale' ? (
+            <button
+              type="button"
+              className="btn pri lg"
+              disabled={!ts?.ready || !ts.httpsReady || starting}
+              onClick={() => enable('tailscale')}
+              data-testid="remote-enable-ts"
+            >
+              {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on'}
+            </button>
+          ) : choice === 'cloudflare' ? (
+            <button type="button" className="btn pri lg" onClick={() => setCfView(true)}>
+              Continue
+            </button>
+          ) : (
+            <button type="button" className="btn pri lg" onClick={onSkip ?? onDone}>
+              Continue
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
