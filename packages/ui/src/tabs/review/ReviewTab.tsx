@@ -730,7 +730,10 @@ export function ReviewTab({
           style={{ width: 'clamp(208px, 25vw, 268px)', position: 'relative' }}
           data-testid="review-files"
         >
-          <div className="ph" style={{ gap: 6 }}>
+          <div
+            className="ph"
+            style={{ gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 48, paddingBlock: 6 }}
+          >
             <span className="seg">
               <button
                 type="button"

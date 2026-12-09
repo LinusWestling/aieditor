@@ -47,3 +47,5 @@ button.frow:hover:not(:disabled) {
 
 .ffilter{width:100%;height:var(--ctl-sm);margin:0 0 var(--s2);padding:0 var(--s2);border-radius:var(--r1);border:1px solid var(--line);background:transparent;color:var(--text);font-size:var(--t-xs);box-sizing:border-box}
 .ffilter:focus{outline:none;border-color:var(--ac)}
+.grp .cap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.grp .btn.sm{padding:0 6px}

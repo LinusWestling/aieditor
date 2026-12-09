@@ -77,7 +77,7 @@ export function ReviewBar({
           Wrap
         </button>
       )}
-      <span className="row" style={{ gap: 2, marginLeft: 'var(--s2)' }}>
+      <span className="row" style={{ gap: 2, marginLeft: 'var(--s2)', flex: 'none' }}>
         <button
           type="button"
           className="btn sm ghost"

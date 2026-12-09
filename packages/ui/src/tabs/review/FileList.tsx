@@ -109,7 +109,7 @@ function Group({
         </span>
         <span className="sp" />
         {actionLabel && (
-          <button type="button" className="btn sm ghost hov" style={{ height: 20 }} onClick={onAction}>
+          <button type="button" className="btn sm ghost" style={{ height: 20 }} onClick={onAction}>
             {actionLabel}
           </button>
         )}
