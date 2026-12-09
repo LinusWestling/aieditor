@@ -1,5 +1,5 @@
 import { APP_NAME, PROVIDERS, type ProviderId, type ProviderUsage } from '@aieditor/shared';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
@@ -55,6 +55,14 @@ export function Meter({
   );
 }
 
+/** "Max plan · signed in"; the method is dropped when the plan label already says it ("Gemini CLI · API key"). */
+function loginLine(u?: ProviderUsage): string {
+  const label = loginLabel(u);
+  const plan = u?.login.plan;
+  if (plan && label && plan.toLowerCase().includes(label.toLowerCase())) return plan;
+  return [plan, label].filter(Boolean).join(' · ');
+}
+
 function ProviderCard({
   provider,
   u,
@@ -93,7 +101,7 @@ function ProviderCard({
               </span>
             )}
           </div>
-          <div className="t3 xs ell">{[u?.login.plan, loginLabel(u)].filter(Boolean).join(' · ')}</div>
+          <div className="t3 xs ell">{loginLine(u)}</div>
         </div>
       </div>
       {reported.map((w) => (
@@ -188,10 +196,31 @@ export function UsagePanel({
       toast((e as Error).message, 'error');
     }
   };
+  // The panel opens upward from the strip: never taller than the room above it.
+  const ref = useRef<HTMLDivElement>(null);
+  const [maxH, setMaxH] = useState<number | undefined>();
+  useLayoutEffect(() => {
+    const fit = () => {
+      const parent = ref.current?.parentElement;
+      if (parent) setMaxH(Math.max(200, parent.getBoundingClientRect().top - 64));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
   return (
     <div
+      ref={ref}
       className="pop"
-      style={{ left: 16, right: 16, bottom: 'calc(100% + 8px)', padding: 'var(--s4)', gap: 'var(--s3)' }}
+      style={{
+        left: 16,
+        right: 16,
+        bottom: 'calc(100% + 8px)',
+        padding: 'var(--s4)',
+        gap: 'var(--s3)',
+        maxHeight: maxH,
+        overflowY: 'auto',
+      }}
       data-testid="usage-panel"
     >
       <div className="row">

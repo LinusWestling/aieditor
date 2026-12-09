@@ -60,8 +60,8 @@ export function otherChip(u: ProviderUsage | undefined, provider: ProviderId, wa
     text = `${roundPct(w.usedPct)}%`;
     if (u?.limitHit) tone = ' bad';
     else if (w.usedPct >= warnPct) tone = ' warn';
-  } else if (u?.spend && (u.spend.today ?? u.spend.month) !== undefined) {
-    text = fmtMoney((u.spend.today ?? u.spend.month) as number, u.spend.currency);
+  } else if (u?.spend && (u.spend.today ?? u.spend.session ?? u.spend.month) !== undefined) {
+    text = fmtMoney((u.spend.today ?? u.spend.session ?? u.spend.month) as number, u.spend.currency);
   }
   return (
     <span key={provider} className={`pchip${tone}`} title={`${PROVIDERS[provider].label}: ${text}`}>
@@ -209,11 +209,8 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
               {u.limitHit.message}
             </div>
           )}
-          <div className="row">
-            <span className="t2 sm">
-              Never automatic: hand off to another provider, which reads this chat.
-            </span>
-            <span className="sp" />
+          <div className="t2 sm">Never automatic: hand off to another provider, which reads this chat.</div>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
             {targets.length === 0 && <span className="t3 xs">No other provider is signed in</span>}
             {targets.map((p, i) => (
               <button

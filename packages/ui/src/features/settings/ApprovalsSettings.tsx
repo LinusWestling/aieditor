@@ -38,7 +38,7 @@ export function ApprovalsSettings() {
         </span>
       </div>
       <div className="sh3">Per agent</div>
-      <div className="card" style={{ overflow: 'hidden' }}>
+      <div className="card" style={{ overflowX: 'auto' }}>
         <table className="tbl" data-testid="approvals-table">
           <thead>
             <tr>

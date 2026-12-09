@@ -351,7 +351,7 @@ html[data-theme=light] .note{background:#ffffffa6;color:#171a2b}
 .meter.na{background:repeating-linear-gradient(90deg,var(--track) 0 4px,transparent 4px 7px)}
 .provrow{display:grid;grid-template-columns:28px 1fr;gap:var(--s3);padding:var(--s3);border-radius:var(--r2);min-width:0}
 .provrow:hover{background:var(--hover)}
-.mline{display:grid;grid-template-columns:64px 1fr 44px 72px;gap:var(--s2);align-items:center;font-size:var(--t-xs);color:var(--text-2);min-height:20px}
+.mline{display:grid;grid-template-columns:56px minmax(0,1fr) 40px 64px;gap:var(--s2);align-items:center;font-size:var(--t-xs);color:var(--text-2);min-height:20px}.mline .meter{min-width:0}
 .mline b{color:var(--text);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
 .mline .rs{color:var(--text-3);text-align:right}
 .irail{width:56px;flex:none;align-items:center;padding:var(--s2) 0;gap:var(--s2)}

@@ -8,6 +8,8 @@ body{background:var(--page)}
 .top .pill,.top .btn,.top .tabs,.top .me-btn,.top .chip,.top .pop{-webkit-app-region:no-drag}
 html[data-shell=mac] .top .l{padding-left:72px}
 button.pill,button.btn,button.it,button.me-btn{border:0;text-align:left}
+button.it{background:transparent;color:inherit;font:inherit;width:100%}
+button.it:hover{background:var(--hover)}
 button.pill{border:var(--btn-bd)}
 button.pill.ghost{border-color:transparent}
 .tabs>button{all:unset;height:30px;display:flex;align-items:center;gap:7px;padding:0 var(--s4);border-radius:9px;font-weight:600;font-size:var(--t-md);color:var(--text-2);white-space:nowrap;cursor:pointer}

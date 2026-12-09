@@ -65,8 +65,10 @@ export function QuitModal() {
   };
   // Nothing would stop: quit without asking.
   useEffect(() => {
-    if (quit && running && !running.sessions && !running.devServers.length && !running.remote && desktop)
+    if (quit && running && !running.sessions && !running.devServers.length && !running.remote && desktop) {
+      close();
       doQuit();
+    }
   });
   if (!quit || !running) return null;
   const items: string[] = [];
