@@ -2,7 +2,7 @@ import type { ChatItem, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared'
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { foldSummary, groupTimeline, makeRel } from './group.ts';
+import { elapsed, foldSummary, groupTimeline, makeRel } from './group.ts';
 import { Markdown, safeHref } from './Markdown.tsx';
 
 let n = 0;
@@ -117,5 +117,14 @@ describe('Markdown', () => {
     expect(out).not.toContain('javascript:');
     expect(safeHref('https://example.com')).toBe('https://example.com');
     expect(safeHref('file:///etc/passwd')).toBeNull();
+  });
+});
+
+describe('elapsed', () => {
+  it('formats the working timer', () => {
+    expect(elapsed(12_400)).toBe('12s');
+    expect(elapsed(125_000)).toBe('2m 05s');
+    expect(elapsed(3_780_000)).toBe('1h 03m');
+    expect(elapsed(-5)).toBe('0s');
   });
 });

@@ -1,8 +1,8 @@
 import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/shared';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { ToolCard } from '../ToolCard.tsx';
-import { foldSummary, groupTimeline, type Part, timeLabel } from './group.ts';
+import { elapsed, foldSummary, groupTimeline, type Part, timeLabel } from './group.ts';
 import { Markdown } from './Markdown.tsx';
 
 /** Who speaks in the agent turns. */
@@ -62,12 +62,15 @@ export function Timeline({
     });
   const lastItem = items[items.length - 1];
   const streaming = lastItem?.kind === 'agent' && Boolean(lastItem.streaming);
-  // The typing row: busy, and the newest thing is not already visibly moving (streaming text / live tool).
-  const liveTool =
-    lastItem?.kind === 'tool' &&
-    ['running', 'pending', 'awaiting-permission'].includes(lastItem.toolCall.status);
-  const showTyping = working && !streaming && !liveTool;
+  // The working row with its timer, whenever the agent is busy and not visibly streaming text, so the chat
+  // never looks frozen between transcript writes. Counted from the user message that started the turn.
+  const showTyping = working && !streaming;
   const lastBlock = blocks[blocks.length - 1];
+  const since = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i]?.kind === 'user') return items[i]?.at;
+    return lastBlock?.t === 'turn' ? lastBlock.at : undefined;
+  }, [items, lastBlock]);
+  const typing = <Typing line={statusLine} who={agent.label} since={since} />;
 
   const one = (it: ChatItem): ReactNode => {
     const custom = renderItem?.(it);
@@ -93,7 +96,7 @@ export function Timeline({
             <TurnHeader agent={agent} at={b.at} live={b.last && working} />
             <div className="ag-turn-bd">
               {b.parts.map(part)}
-              {b.last && showTyping && <Typing line={statusLine} />}
+              {b.last && showTyping && typing}
             </div>
           </section>
         ),
@@ -101,9 +104,7 @@ export function Timeline({
       {showTyping && lastBlock?.t !== 'turn' && (
         <section className="ag-turn">
           <TurnHeader agent={agent} at={new Date().toISOString()} live />
-          <div className="ag-turn-bd">
-            <Typing line={statusLine} />
-          </div>
+          <div className="ag-turn-bd">{typing}</div>
         </section>
       )}
       {children}
@@ -141,15 +142,30 @@ function TurnHeader({ agent, at, live }: { agent: TimelineAgent; at: string; liv
   );
 }
 
-function Typing({ line }: { line: string | undefined }) {
+/** "Claude Code is working · 12s" (or the live status line), ticking every second. */
+function Typing({ line, who, since }: { line: string | undefined; who: string; since: string | undefined }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const start = since ? Date.parse(since) : Number.NaN;
+  const el = Number.isNaN(start) ? '' : elapsed(now - start);
   return (
-    <div className="ag-typing t3 sm" data-testid="typing" aria-live="polite">
+    <div className="ag-typing t3 sm" data-testid="typing">
       <span className="ag-dots" aria-hidden>
         <i />
         <i />
         <i />
       </span>
-      <span className="ell">{line && line !== 'running' ? line : 'Working…'}</span>
+      <span className="ell" aria-live="polite">
+        {line && line !== 'running' && line !== 'working' ? line : `${who} is working`}
+      </span>
+      {el && (
+        <span className="ag-elapsed" aria-hidden>
+          {`· ${el}`}
+        </span>
+      )}
     </div>
   );
 }

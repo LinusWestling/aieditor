@@ -735,3 +735,8 @@ button.ag-picker > span {
   min-width: 0;
   max-width: 100%;
 }
+
+.ag-elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
