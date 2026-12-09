@@ -1,0 +1,53 @@
+/**
+ * Bundles the daemon into ONE ESM file for the packaged app (no npm workspaces at runtime).
+ * `ws`, `zod` and the shared package are inlined. Not shipped: packages/mock-agent (nothing imports it).
+ * External: node builtins, `electron`, and the native `node-pty` (W3 adds it; it must be unpacked
+ * next to daemon.mjs as `node_modules/node-pty` with its `.node` files, see electron-builder asarUnpack).
+ *
+ *   node scripts/package/bundle-daemon.mjs [--out <file>]
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { rolldown } from 'rolldown';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+
+export const EXTERNAL = ['electron', 'node-pty'];
+
+/**
+ * @param {{ outFile?: string, sharedEntry?: string, daemonEntry?: string, write?: boolean, minify?: boolean }} [opts]
+ *   `sharedEntry` lets tests alias `@aieditor/shared` to a copy whose app.ts has another APP_NAME.
+ * @returns {Promise<string>} the bundled code
+ */
+export async function bundleDaemon({
+  outFile = path.join(root, 'apps/desktop/build/daemon/daemon.mjs'),
+  sharedEntry = path.join(root, 'packages/shared/src/index.ts'),
+  daemonEntry = path.join(root, 'packages/daemon/src/main.ts'),
+  write = true,
+  minify = false,
+} = {}) {
+  const build = await rolldown({
+    input: daemonEntry,
+    platform: 'node',
+    external: [...EXTERNAL, /^node:/],
+    resolve: { alias: { '@aieditor/shared': sharedEntry }, conditionNames: ['node', 'import', 'default'] },
+    logLevel: 'warn',
+  });
+  const { output } = await build.generate({ format: 'esm', sourcemap: false, codeSplitting: false, minify });
+  await build.close();
+  const chunk = output.find((o) => o.type === 'chunk');
+  if (chunk?.type !== 'chunk') throw new Error('daemon bundle produced no chunk');
+  if (write) {
+    mkdirSync(path.dirname(outFile), { recursive: true });
+    writeFileSync(outFile, chunk.code);
+  }
+  return chunk.code;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const i = process.argv.indexOf('--out');
+  const outFile = i > 0 ? path.resolve(/** @type {string} */ (process.argv[i + 1])) : undefined;
+  const code = await bundleDaemon({ outFile });
+  console.log(`daemon bundled (${(code.length / 1024).toFixed(0)} KiB)`);
+}

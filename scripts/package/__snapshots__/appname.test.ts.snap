@@ -1,0 +1,103 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`electron-builder config > matches the snapshot for each platform (fixed fake name, no env) 1`] = `
+{
+  "appId": "test.snapshot.desktop",
+  "appImage": {
+    "artifactName": "\${productName}-\${version}-\${arch}.\${ext}",
+  },
+  "appx": {
+    "applicationId": "SnapshotApp",
+    "displayName": "Snapshot App",
+    "identityName": "SnapshotApp.UNSET-PLACEHOLDER",
+    "languages": [
+      "en-US",
+    ],
+    "publisher": "CN=UNSET-PLACEHOLDER",
+    "publisherDisplayName": "Snapshot App (UNSET PLACEHOLDER)",
+  },
+  "artifactName": "\${productName}-\${version}-\${os}-\${arch}.\${ext}",
+  "asar": true,
+  "asarUnpack": [
+    "**/*.node",
+  ],
+  "directories": {
+    "buildResources": "resources",
+    "output": "release",
+  },
+  "dmg": {
+    "sign": false,
+    "title": "\${productName} \${version}",
+  },
+  "extraMetadata": {
+    "description": "Snapshot App",
+    "main": "build/app/main.mjs",
+    "name": "snapshot-app",
+    "productName": "Snapshot App",
+    "version": "1.2.3",
+  },
+  "extraResources": [
+    {
+      "filter": [
+        "**/*",
+        "!**/*.map",
+      ],
+      "from": "../../packages/ui/dist",
+      "to": "ui",
+    },
+    {
+      "from": "build/daemon",
+      "to": "daemon",
+    },
+  ],
+  "files": [
+    "build/app/**",
+    "package.json",
+  ],
+  "linux": {
+    "category": "Development",
+    "desktop": {
+      "entry": {
+        "Categories": "Development;",
+        "Name": "Snapshot App",
+        "StartupWMClass": "Snapshot App",
+      },
+    },
+    "executableName": "snapshot-app",
+    "synopsis": "Snapshot App",
+    "target": [
+      {
+        "target": "AppImage",
+      },
+    ],
+  },
+  "mac": {
+    "category": "public.app-category.developer-tools",
+    "gatekeeperAssess": false,
+    "hardenedRuntime": false,
+    "identity": null,
+    "notarize": false,
+    "target": [
+      {
+        "target": "dmg",
+      },
+      {
+        "target": "zip",
+      },
+    ],
+  },
+  "npmRebuild": false,
+  "productName": "Snapshot App",
+  "publish": null,
+  "win": {
+    "target": [
+      {
+        "arch": [
+          "x64",
+        ],
+        "target": "appx",
+      },
+    ],
+  },
+}
+`;

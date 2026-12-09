@@ -1,0 +1,2 @@
+# bundled daemon + shell for packaging (scripts/package/bundle-*.mjs)
+build/

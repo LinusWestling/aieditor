@@ -3,7 +3,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_ID, APP_NAME, envVar } from '@aieditor/shared';
-import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell, utilityProcess } from 'electron';
+import { installMenu } from './menu.ts';
+import { createUpdater, type UpdateEvent } from './updater.ts';
 
 /**
  * Electron shell. Owns no product logic: it starts the daemon as a utility process,
@@ -22,17 +24,63 @@ let daemon: Electron.UtilityProcess | null = null;
 let port = 0;
 let win: BrowserWindow | null = null;
 let quitting = false;
+/** True once the user (or a safety net) confirmed: before-quit and window close then let the quit through. */
+let quitConfirmed = false;
+let uiReady = false;
+let uiUnresponsive = false;
+let menuSubscribers = 0;
+let lastQuitAsk = 0;
+
+const send = (channel: string, payload: unknown) => {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+};
+
+/** Real quit: the confirm modal already ran (or a safety net skipped it). */
+function quitNow(): void {
+  quitConfirmed = true;
+  app.quit();
+}
+
+/**
+ * User asked to quit (menu, window close, dock, Cmd+Q). The renderer owns the "Quit?" modal (sh-quit) and
+ * calls `desktopBridge.quit()` on confirm. Safety nets quit at once when the renderer cannot answer
+ * (not loaded, crashed, unresponsive, nobody listening) or when the user asks twice within 3 s.
+ */
+function requestQuit(): void {
+  const now = Date.now();
+  const canAsk = !!win && !win.isDestroyed() && uiReady && !uiUnresponsive && menuSubscribers > 0;
+  const repeated = now - lastQuitAsk < 3000;
+  lastQuitAsk = now;
+  if (quitConfirmed || !canAsk || repeated) {
+    quitNow();
+    return;
+  }
+  send('desktop:menu', { action: 'quit' });
+}
+
+// Daemon entry: the bundled file next to the app resources when packaged, the workspace build in dev.
+function daemonEntry(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'daemon', 'daemon.mjs')
+    : require.resolve('@aieditor/daemon');
+}
 
 function startDaemon(): Promise<number> {
-  const entry = require.resolve('@aieditor/daemon');
+  const entry = daemonEntry();
   const uiDir = app.isPackaged
     ? path.join(process.resourcesPath, 'ui')
     : path.resolve(here, '../../../packages/ui/dist');
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  if (app.isPackaged) {
+    // The daemon refuses mock agents when it knows it is packaged (resolveLaunch); never let env undo that.
+    childEnv[envVar('PACKAGED')] = '1';
+    delete childEnv[envVar('MOCK_AGENTS')];
+  }
   daemon = utilityProcess.fork(entry, [], {
     serviceName: `${APP_NAME}-daemon`,
     stdio: 'inherit',
     env: {
-      ...process.env,
+      ...childEnv,
       [envVar('DESKTOP_TOKEN')]: token,
       [envVar('DATA_DIR')]: app.getPath('userData'),
       [envVar('UI_DIR')]: uiDir,
@@ -82,6 +130,31 @@ function createWindow(): void {
   // The token rides in the fragment: never sent over HTTP, removed by the UI on load.
   win.loadURL(`${process.env[envVar('UI_URL')] ?? origin}/#token=${token}`);
   win.once('ready-to-show', () => win?.show());
+  uiReady = false;
+  uiUnresponsive = false;
+  menuSubscribers = 0;
+  win.webContents.on('did-start-loading', () => {
+    uiReady = false;
+    menuSubscribers = 0; // the renderer resubscribes after a reload
+  });
+  win.webContents.on('did-finish-load', () => {
+    uiReady = true;
+  });
+  win.webContents.on('render-process-gone', () => {
+    uiReady = false;
+  });
+  win.on('unresponsive', () => {
+    uiUnresponsive = true;
+  });
+  win.on('responsive', () => {
+    uiUnresponsive = false;
+  });
+  // The close button asks the same question as Quit (closing the last window quits, D14).
+  win.on('close', (e) => {
+    if (quitConfirmed) return;
+    e.preventDefault();
+    requestQuit();
+  });
   // Never navigate the app window away from the daemon origin; open links in the browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(origin)) {
@@ -102,9 +175,48 @@ ipcMain.handle('desktop:pickFolder', async () => {
   const r = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
-ipcMain.on('desktop:quit', () => app.quit());
+ipcMain.on('desktop:quit', quitNow);
+ipcMain.on('desktop:appVersion', (e) => {
+  e.returnValue = app.getVersion();
+});
+ipcMain.on('desktop:menu-subscribe', (_e, delta: number) => {
+  menuSubscribers = Math.max(0, menuSubscribers + (delta > 0 ? 1 : -1));
+});
+
+const updater = createUpdater(
+  (e: UpdateEvent) => send('desktop:update', e),
+  () => {
+    quitConfirmed = true; // the UI already showed its prompt; the installer restart must not be intercepted
+    quitting = true;
+    daemon?.postMessage({ type: 'shutdown' });
+  },
+);
+ipcMain.handle('desktop:checkForUpdates', () => updater.check());
+ipcMain.handle('desktop:updateState', () => updater.state());
+ipcMain.on('desktop:restartForUpdate', () => updater.restart());
+
+const showWindow = () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+};
+
+// SIGTERM / SIGINT and the OS shutting down are not user questions: quit for real, daemon included.
+for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, quitNow);
+powerMonitor.on('shutdown', () => {
+  quitConfirmed = true;
+});
 
 app.whenReady().then(async () => {
+  installMenu({
+    settings: () => {
+      showWindow();
+      send('desktop:menu', { action: 'settings' });
+    },
+    checkForUpdates: () => void updater.check(),
+    quit: requestQuit,
+  });
   try {
     port = await startDaemon();
   } catch (e) {
@@ -113,20 +225,22 @@ app.whenReady().then(async () => {
     return;
   }
   createWindow();
+  updater.start();
   app.on('activate', () => {
     if (!win) createWindow();
   });
 });
 
-app.on('second-instance', () => {
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
-});
+app.on('second-instance', showWindow);
 
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
+  if (!quitConfirmed) {
+    // Quit from the Dock menu or elsewhere: ask first (the window-close path above handles itself).
+    e.preventDefault();
+    requestQuit();
+    return;
+  }
   quitting = true;
 });
 app.on('will-quit', () => {

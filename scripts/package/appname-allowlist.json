@@ -1,0 +1,10 @@
+{
+  "comment": "Justified (or tracked) exceptions to 'the product name only lives in packages/shared/src/app.ts' (D20). Comments are ignored by the guard. `fix: true` marks a real offender reported to its owner; remove the entry when fixed.",
+  "entries": [
+    {
+      "file": "scripts/dev.mjs",
+      "fix": true,
+      "reason": "literal env prefix 'AIEDITOR' (line 6); should use APP_ENV_PREFIX/envVar from shared"
+    }
+  ]
+}

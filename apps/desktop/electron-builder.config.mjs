@@ -1,0 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import * as app from '../../packages/shared/src/app.ts';
+import { buildConfig } from '../../scripts/package/builder-config.mjs';
+
+// Generated from APP_NAME (D20): nothing here names the product. Node 24 strips the types of app.ts.
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+
+// electron-builder wants the exact installed Electron version, not the `^` range in package.json.
+const electronVersion = createRequire(import.meta.url)('electron/package.json').version;
+
+export default buildConfig(app, {
+  version: process.env[app.envVar('BUILD_VERSION')] || version,
+  electronVersion,
+});
