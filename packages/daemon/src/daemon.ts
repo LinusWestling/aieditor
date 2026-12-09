@@ -6,6 +6,7 @@ import type { DaemonConfig } from './core/config.ts';
 import type { DaemonContext } from './core/context.ts';
 import { EventBus } from './core/events.ts';
 import { createLogger } from './core/log.ts';
+import { RemoteLink } from './core/remoteLink.ts';
 import { Router } from './core/router.ts';
 import { registerModules } from './modules/index.ts';
 import { RepoRegistry } from './modules/repos/registry.ts';
@@ -43,6 +44,7 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     onStop: [],
     onStart: [],
     auth,
+    remote: new RemoteLink(),
   };
 
   const router = new Router(log.child('rpc'));

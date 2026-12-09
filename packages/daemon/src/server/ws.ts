@@ -159,10 +159,8 @@ export class WsServer {
       ws.close(code, reason);
       return null;
     };
-    const blocked = () => {
-      const ms = Math.max(auth.limiter.retryAfter(peer.key), auth.globalLimiter.retryAfter('remote'));
-      return ms > 0 ? ms : 0;
-    };
+    const blocked = () =>
+      Math.max(auth.limiter.retryAfter(peer.key), auth.globalLimiter.retryAfter('remote'));
 
     if (token) {
       // The desktop token is only valid from the loopback origin, never through a remote provider.
