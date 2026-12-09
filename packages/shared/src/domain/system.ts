@@ -76,6 +76,43 @@ export interface RemoteStatus {
   previewUrl?: string;
   error?: string;
   connectedDevices: number;
+  /** Provider caveat to keep visible, e.g. the Certificate Transparency note for Tailscale. */
+  warning?: string;
+  /** Current setup step while `starting` (ob-remote-cf checklist), e.g. 'tunnel' | 'access-test'. */
+  step?: RemoteSetupStep;
+  /** Cloudflare: the email the Access policy must allow (display only, set by the owner). */
+  accessEmail?: string;
+  /** A URL the user must open to finish setup (Tailscale consent page, cloudflared login). */
+  actionUrl?: string;
+}
+
+export type RemoteSetupStep = 'detect' | 'login' | 'tunnel' | 'dns' | 'access-test' | 'serve';
+
+/** What `remote.providers` found on this computer (ob-remote, st-remote). Never installs anything. */
+export interface RemoteProviderInfo {
+  id: RemoteProviderId;
+  installed: boolean;
+  /** Absolute path of the CLI that was found. */
+  command?: string;
+  version?: string;
+  /** Tailscale: logged in and connected. Cloudflare: `cloudflared tunnel login` was done. */
+  ready: boolean;
+  /** Tailscale: MagicDNS name of this machine, e.g. studio-mac.tail1234.ts.net. */
+  hostname?: string;
+  /** Tailscale: HTTPS certificates enabled for the tailnet (needed for the PWA + push). */
+  httpsReady?: boolean;
+  /** Plain-language problem, e.g. "Tailscale is stopped". */
+  problem?: string;
+}
+
+/** A phone that sent a valid code and waits for the desktop to compare words (ob-pair step 3). */
+export interface PendingPairing {
+  pairingId: string;
+  deviceName: string;
+  kind: 'installed-app' | 'browser';
+  /** Three words shown on both screens. */
+  words: string[];
+  expiresAt: string;
 }
 
 export interface PairingCode {
@@ -136,7 +173,7 @@ export interface Settings {
   hub: { maxDepth: number; maxRunningChildren: number };
   /** Where new worktrees go: sibling folder `../<repo>.wt/` by default (NOTES §5 q12). */
   worktreeRoot: 'sibling' | string;
-  remote: { provider: RemoteProviderId | null; hostname?: string };
+  remote: { provider: RemoteProviderId | null; hostname?: string; accessEmail?: string };
 }
 
 /* ---------------- app ---------------- */

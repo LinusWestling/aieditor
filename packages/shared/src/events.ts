@@ -11,7 +11,15 @@ import type {
   SpawnResolution,
 } from './domain/approvals.ts';
 import type { GitStatus, RepoInfo } from './domain/git.ts';
-import type { DevServerState, PreviewItem, RemoteStatus, Settings, TerminalInfo } from './domain/system.ts';
+import type {
+  DevServerState,
+  PairedDevice,
+  PendingPairing,
+  PreviewItem,
+  RemoteStatus,
+  Settings,
+  TerminalInfo,
+} from './domain/system.ts';
 import type { ProviderUsage } from './domain/usage.ts';
 
 export interface EventMap {
@@ -44,6 +52,11 @@ export interface EventMap {
   'terminal.exit': { terminalId: string; exitCode: number | null };
 
   'remote.status': RemoteStatus;
+  /** Desktop only: a phone entered a valid code; compare words and confirm (ob-pair). */
+  'pairing.pending': PendingPairing;
+  'pairing.resolved': { pairingId: string; outcome: 'paired' | 'rejected' | 'expired' | 'cancelled' };
+  /** Desktop only: device list changed (paired, revoked, connected, push on/off). */
+  'devices.changed': PairedDevice[];
   'settings.changed': Settings;
 }
 
@@ -53,4 +66,7 @@ export const DESKTOP_ONLY_TOPICS: ReadonlySet<EventTopic> = new Set<EventTopic>(
   'terminal.opened',
   'terminal.data',
   'terminal.exit',
+  'pairing.pending',
+  'pairing.resolved',
+  'devices.changed',
 ]);

@@ -52,6 +52,18 @@ export interface ServerWelcome {
   deviceToken?: string;
 }
 
+/**
+ * Sent to a pairing phone after a valid code, before `welcome`: the desktop must confirm that
+ * both screens show the same words (ob-pair, ph-confirm). `welcome` follows on confirm; a reject
+ * closes with 4403.
+ */
+export interface ServerPairing {
+  type: 'pairing';
+  pairingId: string;
+  words: string[];
+  expiresAt: string;
+}
+
 export interface RpcRequest {
   type: 'req';
   id: number;
@@ -71,7 +83,7 @@ export interface EventFrame<T extends EventTopic = EventTopic> {
 }
 
 export type ClientFrame = ClientHello | RpcRequest;
-export type ServerFrame = ServerWelcome | RpcResponse | EventFrame;
+export type ServerFrame = ServerWelcome | ServerPairing | RpcResponse | EventFrame;
 
 /** WebSocket close codes used by the daemon. */
 export const CLOSE = {
@@ -79,6 +91,8 @@ export const CLOSE = {
   forbidden: 4403,
   protocol: 4400,
   revoked: 4410,
+  /** Too many failed hellos from this client; retry later (the reason says when). */
+  rateLimited: 4429,
 } as const;
 
 /** HTTP routes besides the UI's static files. */
@@ -90,4 +104,6 @@ export const HTTP = {
   claudeHooks: '/hooks/claude/',
   /** PWA install page reached from the pairing QR. */
   install: '/install',
+  /** Web app manifest (name from APP_NAME, no token in start_url). */
+  manifest: '/manifest.webmanifest',
 } as const;
