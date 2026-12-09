@@ -5,6 +5,7 @@ import {
   type ChatItem,
   DEFAULT_APPROVAL_MODE,
   type PermissionRequest,
+  resolveDefaultMode,
   type SessionState,
   type SessionSummary,
 } from '@aieditor/shared';
@@ -120,19 +121,28 @@ export function useAgents() {
   return { agents, byBackend, reload: load };
 }
 
-/** Default approval mode for new sessions (Settings → Approvals), kept live. */
-export function useDefaultMode(): ApprovalMode {
+type ModeSettings = Parameters<typeof resolveDefaultMode>[0];
+
+/**
+ * Default approval mode for new sessions (Settings → Approvals), kept live. With a backend it is that
+ * backend's own default, else its provider's, else the app default (D34).
+ */
+export function useDefaultMode(backend?: BackendId): ApprovalMode {
   const { api, conn } = useApp();
-  const [mode, setMode] = useState<ApprovalMode>(DEFAULT_APPROVAL_MODE);
+  const [s, setS] = useState<ModeSettings>({
+    defaultMode: DEFAULT_APPROVAL_MODE,
+    perProviderMode: {},
+    backends: {},
+  });
   useEffect(() => {
     if (conn !== 'open') return;
     api
       .call('settings.get', {})
-      .then((s) => setMode(s.defaultMode))
+      .then(setS)
       .catch(() => {});
   }, [api, conn]);
-  useEvent('settings.changed', (s) => setMode(s.defaultMode));
-  return mode;
+  useEvent('settings.changed', setS);
+  return backend ? resolveDefaultMode(s, backend) : s.defaultMode;
 }
 
 /** Close a modal on Escape. */

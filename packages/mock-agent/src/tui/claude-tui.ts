@@ -16,6 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { APP_NAME } from '@aieditor/shared';
 import { hubBranch } from '../acp/extensions.ts';
 import { fillArgs, type McpCallResult, McpClient } from '../acp/hubClient.ts';
 import { isMutating } from '../acp/runner.ts';
@@ -307,7 +308,7 @@ export class ClaudeTui {
   }
 
   #trustFile(): string {
-    const dir = this.#io.env.MOCK_STATE_DIR || path.join(os.tmpdir(), 'aieditor-mock-agent');
+    const dir = this.#io.env.MOCK_STATE_DIR || path.join(os.tmpdir(), `${APP_NAME}-mock-agent`);
     return path.join(dir, 'claude-tui-trust.json');
   }
 

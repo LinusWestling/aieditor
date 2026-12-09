@@ -148,11 +148,14 @@ describe('electron-builder config', () => {
 });
 
 describe('bundles', () => {
-  it('daemon bundle: new name present, old name absent, no mock agent, no workspace imports', async () => {
+  it('daemon bundle: new name present, old name absent, no mock agent code (launch refuses it when packaged), no workspace imports', async () => {
     const code = await bundleDaemon({ sharedEntry, write: false, minify: true });
     expect(code).toContain(NEW);
     expect(containsOld(code)).toBe(false);
-    expect(code).not.toMatch(/mock-agent/i);
+    // `resolveLaunch` is bundled and names the mock entry path, but refuses it in a packaged build;
+    // none of the mock agent's own code (personas, scenarios, its state dir) is in the bundle.
+    expect(code).toContain('is not allowed in a packaged build');
+    expect(code).not.toMatch(/MOCK_STATE_DIR|MOCK_SCENARIO|personaFor/);
     expect(code).not.toMatch(/from\s*["']@aieditor/);
   });
 

@@ -11,6 +11,7 @@ import {
   type PermissionRequest,
   PROVIDERS,
   type ProviderId,
+  resolveDefaultMode,
   type SessionState,
   type SessionSummary,
   type ToolCall,
@@ -422,7 +423,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     const backend = this.#backends.get(backendId);
     if (!backend) return fail('unsupported', `backend ${backendId} is not available yet`);
     const settings = this.#deps.settings.get();
-    const mode = req.mode ?? settings.perProviderMode[req.provider] ?? settings.defaultMode;
+    const mode = req.mode ?? resolveDefaultMode(settings, backendId);
     const info = await this.#info(backendId);
     const row = info?.modes.find((m) => m.mode === mode);
     if (row && row.native === null) fail('unsupported', row.note ?? `${backendId} has no ${mode} mode`);

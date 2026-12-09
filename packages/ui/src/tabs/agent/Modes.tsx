@@ -45,7 +45,7 @@ export function ModeMenu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const def = useDefaultMode();
+  const def = useDefaultMode(info?.backend);
   const { toast } = useApp();
   useEffect(() => {
     const down = (e: MouseEvent) => {

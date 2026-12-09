@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { YoloConfirm } from './Modes.tsx';
-import { MODE_ORDER, MODES } from './useSessions.ts';
+import { MODE_ORDER, MODES, useDefaultMode } from './useSessions.ts';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 
@@ -52,7 +52,6 @@ export function NewSessionDialog({
   agents,
   sessions,
   initialTab,
-  defaultMode,
   onClose,
   onCreated,
 }: {
@@ -62,7 +61,6 @@ export function NewSessionDialog({
   agents: AgentBackendInfo[] | null;
   sessions: SessionSummary[];
   initialTab: 'new' | 'resume';
-  defaultMode: ApprovalMode;
   onClose: () => void;
   onCreated: (s: SessionSummary) => void;
 }) {
@@ -75,7 +73,10 @@ export function NewSessionDialog({
   const [backend, setBackend] = useState<BackendId | undefined>(status.backend);
   useEffect(() => setBackend(providerStatus(provider, agents).backend), [provider, agents]);
   const info = (agents ?? []).find((a) => a.backend === backend);
-  const [mode, setMode] = useState<ApprovalMode>(defaultMode);
+  // The settings default for this backend until the user picks a mode.
+  const def = useDefaultMode(backend);
+  const [picked, setMode] = useState<ApprovalMode | null>(null);
+  const mode = picked ?? def;
   const [model, setModel] = useState('');
   const [task, setTask] = useState('');
   const mainBusy = sessions.some(

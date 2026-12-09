@@ -38,7 +38,6 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
   const perms = usePermissions();
   const { agents, byBackend, reload } = useAgents();
   const narrow = useMedia('(max-width: 1100px)');
-  const defaultMode = useDefaultMode();
   const [selected, setSelectedState] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | 'new' | 'resume'>(null);
 
@@ -181,7 +180,6 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
           agents={agents}
           sessions={list}
           initialTab={dialog}
-          defaultMode={defaultMode}
           onClose={() => setDialog(null)}
           onCreated={(s) => {
             setDialog(null);
@@ -208,7 +206,7 @@ function EmptyState({
   const { api, repo, toast } = useApp();
   const ids = Object.keys(PROVIDERS) as ProviderId[];
   const [provider, setProvider] = useState<ProviderId>('codex');
-  const def = useDefaultMode();
+  const def = useDefaultMode(providerStatus(provider, agents).backend);
   const [picked, setMode] = useState<ApprovalMode | null>(null);
   const mode = picked ?? def;
   const [yoloAsk, setYoloAsk] = useState(false);

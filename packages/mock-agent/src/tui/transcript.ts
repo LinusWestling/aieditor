@@ -3,15 +3,17 @@
  * under `$CLAUDE_CONFIG_DIR/projects/<cwd with non-alphanumerics → '-'>/<session-id>.jsonl`.
  * Without CLAUDE_CONFIG_DIR the mock uses a temp root, never the user's ~/.claude.
  */
+
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { APP_NAME } from '@aieditor/shared';
 
 export const MOCK_CLAUDE_VERSION = '2.1.318';
 
 export function configRoot(env: NodeJS.ProcessEnv): string {
-  return env.CLAUDE_CONFIG_DIR || path.join(os.tmpdir(), 'aieditor-mock-claude');
+  return env.CLAUDE_CONFIG_DIR || path.join(os.tmpdir(), `${APP_NAME}-mock-claude`);
 }
 
 export function projectDirName(cwd: string): string {
