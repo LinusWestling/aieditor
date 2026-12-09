@@ -325,6 +325,46 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     ).rejects.toMatchObject({ code: 'conflict' });
   });
 
+  it('Esc in the terminal interrupts the turn: no Stop hook comes, the screen says so, the turn ends', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'run the tests' }, signal());
+    await r.session.onHook(
+      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: bash.tool_input, tool_use_id: 'tb' },
+      signal(),
+    );
+    const ac = new AbortController();
+    void r.session.onHook({ ...bash }, ac.signal);
+    await until(() => r.sinkLog.permissions.length === 1);
+    r.pty.emit(tui({ dialog: PERMISSION_DIALOG }));
+    // The user presses Esc in the terminal: Claude closes the hook request and prints Interrupted.
+    r.terminals.write(r.session.terminalId, '\x1b');
+    ac.abort();
+    r.pty.emit(tui({ above: ['  ⎿  Interrupted · What should Claude do instead?'] }));
+    await until(() => r.sinkLog.states.at(-1)?.[0] === 'idle', 3000);
+    expect(r.sinkLog.states.at(-1)).toEqual(['idle', 'interrupted']);
+    expect(r.sinkLog.tools.at(-1)).toMatchObject({ id: 'tb', status: 'cancelled' });
+  });
+
+  it('Esc with hooks still coming (Claude went on) does not end the turn', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' }, signal());
+    r.terminals.write(r.session.terminalId, '\x1b');
+    r.pty.emit(tui({ above: ['  ⎿  Interrupted · What should Claude do instead?'] }));
+    await r.session.onHook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Read',
+        tool_input: { file_path: '/r/a' },
+        tool_use_id: 'tr',
+      },
+      signal(),
+    );
+    await new Promise((res) => setTimeout(res, 900));
+    expect(r.sinkLog.states.at(-1)?.[0]).toBe('running');
+  });
+
   it('terminal answered Yes: the matching PostToolUse withdraws the card (agent_id + tool + input)', async () => {
     const r = await rig();
     await start(r.session);

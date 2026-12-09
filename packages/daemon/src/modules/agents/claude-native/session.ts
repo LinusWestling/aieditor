@@ -17,6 +17,7 @@ import {
   DIALOG_TOOLS,
   GateError,
   GateState,
+  isTerminalReport,
   planInjection,
   promptMatches,
   sanitizePrompt,
@@ -108,6 +109,9 @@ interface Child {
 }
 
 const READY_STABLE_MS = 800;
+/** After Esc / a withdrawn approval: how long to wait for hooks, and how long to watch the screen. */
+const INTERRUPT_SETTLE_MS = 400;
+const INTERRUPT_WATCH_MS = 3000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString();
 const obj = (v: unknown): Record<string, unknown> =>
@@ -143,6 +147,11 @@ export class NativeSession implements BackendSession, HookTarget {
   readonly #perms = new Map<string, PendingPermission>();
   /** PreToolUse key → tool_use_id, to link a PermissionRequest (which has no id) to its tool call. */
   readonly #preTools = new Map<string, string>();
+  /** Which transcript (main or a sub-agent's) each open tool call belongs to. */
+  readonly #callSinks = new Map<string, BackendSink>();
+  /** Bumped on every hook, so the interrupt watch can tell whether Claude reported anything since. */
+  #hookSeq = 0;
+  #interruptWatch = false;
   readonly #calls = new Map<string, ToolCall>();
   readonly #children = new Map<string, Child>();
   readonly #confirms = new Set<{ text: string; from: 'desktop' | 'device'; resolve: () => void }>();
@@ -263,8 +272,11 @@ export class NativeSession implements BackendSession, HookTarget {
         title: 'claude',
         cols: this.#cols,
         rows: this.#rows,
-        onUserInput: () => {
-          this.gate.lastKeyboardAt = Date.now();
+        onUserInput: (data) => {
+          // xterm.js answers claude's terminal queries through the same channel: not typing.
+          if (!isTerminalReport(data)) this.gate.lastKeyboardAt = Date.now();
+          // Esc / Ctrl-C interrupt a turn, and Claude fires no Stop hook for that.
+          if (data === '\x1b' || data.includes('\x03')) void this.#watchInterrupt();
         },
         onResize: (cols, rows) => {
           this.#cols = cols;
@@ -428,6 +440,7 @@ export class NativeSession implements BackendSession, HookTarget {
 
   async onHook(p: HookPayload, signal: AbortSignal): Promise<unknown> {
     if (this.#closed) return {};
+    this.#hookSeq += 1;
     const ev = p.hook_event_name;
     switch (ev) {
       case 'SessionStart':
@@ -567,6 +580,7 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#calls.set(id, call);
     this.#preTools.set(toolKey(agentId, name, input), id);
     if (DIALOG_TOOLS.has(name)) this.gate.dialogTools.set(id, name);
+    this.#callSinks.set(id, sink);
     emitTool(sink, call);
     if (!agentId) this.#setState(this.#perms.size ? 'waiting' : 'running', call.title);
     return {};
@@ -617,6 +631,7 @@ export class NativeSession implements BackendSession, HookTarget {
         if (this.#perms.get(id) !== entry) return;
         this.#gone(id, 'answered-elsewhere');
         resolve({});
+        void this.#watchInterrupt();
       });
       this.#sink.permission({
         id,
@@ -658,6 +673,7 @@ export class NativeSession implements BackendSession, HookTarget {
     const call = id ? this.#calls.get(id) : undefined;
     if (call) {
       this.#calls.delete(call.id);
+      this.#callSinks.delete(call.id);
       const done: ToolCall = {
         ...call,
         status: failed ? (p.is_interrupt === true ? 'cancelled' : 'failed') : 'completed',
@@ -705,6 +721,50 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#endTurn();
     this.#setState('idle', undefined);
     return {};
+  }
+
+  /**
+   * Esc, Ctrl-C or No in Claude's own dialog interrupt the turn without a Stop hook. When no hook
+   * follows and the screen shows Claude's "Interrupted" line over an empty input box, the turn is
+   * over: open tool calls become cancelled and the session goes idle.
+   */
+  async #watchInterrupt(): Promise<void> {
+    if (this.#interruptWatch || (this.#state !== 'running' && this.#state !== 'waiting')) return;
+    this.#interruptWatch = true;
+    try {
+      const seq = this.#hookSeq;
+      const until = Date.now() + INTERRUPT_WATCH_MS;
+      await sleep(INTERRUPT_SETTLE_MS);
+      while (Date.now() < until && !this.#closed) {
+        if (this.#hookSeq !== seq || (this.#state !== 'running' && this.#state !== 'waiting')) return;
+        const st = await this.#screen.state();
+        const tail = this.#screen
+          .rows()
+          .map((r) => r.text)
+          .filter((t) => t.trim())
+          .slice(-12)
+          .join('\n');
+        if (st.input.found && !st.dialog && /\bInterrupted\b/.test(tail)) {
+          this.#cancelOpenCalls();
+          this.#endTurn();
+          await this.#transcript.poll();
+          this.#setState('idle', 'interrupted');
+          return;
+        }
+        await sleep(200);
+      }
+    } finally {
+      this.#interruptWatch = false;
+    }
+  }
+
+  #cancelOpenCalls(): void {
+    for (const call of this.#calls.values()) {
+      const sink = this.#callSinks.get(call.id) ?? this.#sink;
+      emitTool(sink, { ...call, status: 'cancelled', endedAt: now() });
+    }
+    this.#calls.clear();
+    this.#callSinks.clear();
   }
 
   /** A turn ended: no dialog can still be open, and stale approval cards are withdrawn. */

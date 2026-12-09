@@ -4,6 +4,7 @@ import {
   ENTER,
   GateError,
   GateState,
+  isTerminalReport,
   LONG_PASTE_LEAD,
   PASTE_END,
   PASTE_START,
@@ -283,5 +284,31 @@ describe('screen parsing details', () => {
     const bytes = tui({ input: 'first line' }).replace('first line', 'first line\r\n  second line');
     const st = await screenOf(bytes);
     expect(st.input.draft).toContain('second line');
+  });
+});
+
+describe('terminal replies are not typing (rule 4)', () => {
+  it('device attributes, cursor and focus reports, mode and OSC replies are ignored', () => {
+    for (const r of [
+      '\x1b[?1;2c',
+      '\x1b[>0;276;0c',
+      '\x1b[12;40R',
+      '\x1b[0n',
+      '\x1b[I',
+      '\x1b[O',
+      '\x1b[?2026;2$y',
+      '\x1b[?0u',
+      '\x1b[8;32;120t',
+      '\x1b]11;rgb:1010/1010/1010\x07',
+      '\x1b]10;rgb:ffff/ffff/ffff\x1b\\',
+      '\x1bP>|xterm.js(6.0.0)\x1b\\',
+      '\x1b[?1;2c\x1b[I',
+    ])
+      expect(isTerminalReport(r), JSON.stringify(r)).toBe(true);
+  });
+
+  it('keys, text, paste and mixtures still count as typing', () => {
+    for (const k of ['a', '\r', '\x1b', '\x1b[A', '\x1b[D', '\x1b[3~', '\x1b[200~hi\x1b[201~', '\x1b[Ix', ''])
+      expect(isTerminalReport(k), JSON.stringify(k)).toBe(false);
   });
 });

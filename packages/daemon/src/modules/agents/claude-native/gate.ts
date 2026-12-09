@@ -30,6 +30,22 @@ export const MAX_PROMPT_CHARS = 100_000;
 /** The desktop user typed into Claude's terminal this recently: don't interleave with them. */
 export const TYPING_QUIET_MS = 1500;
 
+/**
+ * Replies a terminal emulator sends on its own (xterm.js in the view answers claude's queries):
+ * device attributes `CSI ? … c` / `CSI > … c`, cursor position `CSI … R`, status `CSI … n`,
+ * focus in/out `CSI I` / `CSI O`, mode reports `CSI ? … $ y`, kitty keyboard `CSI ? … u`, window
+ * reports `CSI … t`, OSC colour replies and DCS (XTVERSION, DECRQSS). Keys never look like these:
+ * arrows are `CSI A–D`, function keys end in `~`.
+ */
+const TERMINAL_REPORT =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matches escape sequences
+  /\x1b\[[?>=]?[\d;]*(?:\$y|[cRnIOtu])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\/g;
+
+/** True when `data` is only automatic terminal replies, so it must not count as the user typing. */
+export function isTerminalReport(data: string): boolean {
+  return data.length > 0 && data.replace(TERMINAL_REPORT, '') === '';
+}
+
 /* ------------------------------------------------------------------ rules 2 + 3 */
 
 export interface SanitizeResult {
