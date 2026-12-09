@@ -69,6 +69,35 @@ export interface AgentBackendInfo {
   mock?: boolean;
   /** Installed but the probe failed (shown in st-agents / ag-new). */
   error?: string;
+  /**
+   * Models this backend offers, besides the CLI's own default (no `model`). Absent: not known yet;
+   * `agents.models` probes and caches them (ACP: session/new; Claude native: the --model aliases).
+   */
+  models?: ModelOption[];
+  /** A running session can switch model (`session.setModel`); otherwise the model is shown read-only. */
+  modelSwitch?: boolean;
+}
+
+export interface ModelOption {
+  /** What the CLI takes: an ACP model id / config value, or a `claude --model` alias. */
+  id: string;
+  label: string;
+  description?: string;
+}
+
+/** `claude --model` aliases accepted by Claude Code 2.1.318 (checked against the installed CLI). */
+export const CLAUDE_MODEL_ALIASES: ModelOption[] = [
+  { id: 'fable', label: 'Fable', description: 'Latest Fable model' },
+  { id: 'opus', label: 'Opus', description: 'Latest Opus model' },
+  { id: 'sonnet', label: 'Sonnet', description: 'Latest Sonnet model' },
+  { id: 'haiku', label: 'Haiku', description: 'Latest Haiku model' },
+  { id: 'opusplan', label: 'Opus plan', description: 'Opus in plan mode, Sonnet otherwise' },
+];
+
+/** Short label for a model id ("claude-opus-5-5" → as offered, else the id). */
+export function modelLabel(id: string | undefined, models: ModelOption[] | undefined): string {
+  if (!id) return 'CLI default';
+  return models?.find((m) => m.id === id)?.label ?? id;
 }
 
 export type SessionState = 'starting' | 'running' | 'waiting' | 'idle' | 'done' | 'error' | 'stopped';

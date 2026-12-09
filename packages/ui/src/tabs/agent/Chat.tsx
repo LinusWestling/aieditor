@@ -3,6 +3,7 @@ import {
   type ApprovalMode,
   type ChatItem,
   type FileChange,
+  modelLabel,
   type PermissionRequest,
   PROVIDERS,
   type SessionSummary,
@@ -13,6 +14,7 @@ import { Avatar, Icon } from '../../design/Icon.tsx';
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { openInReview } from '../review/util.ts';
+import { ModelRows } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import {
@@ -27,7 +29,7 @@ import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { YoloTag } from './SessionTree.tsx';
 import { DiffLines, patchRows, ToolCard } from './ToolCard.tsx';
-import { isBusy, useEscape, useTranscript } from './useSessions.ts';
+import { isBusy, useEscape, useModels, useTranscript } from './useSessions.ts';
 
 const wtLabel = (s: SessionSummary, repoPath: string | undefined) =>
   !repoPath || s.worktreePath === repoPath ? 'main checkout' : `wt/${s.worktreePath.split(/[\\/]/).pop()}`;
@@ -305,11 +307,7 @@ export function Chat({
     }
   };
 
-  const meta = [
-    label,
-    s.model || s.backend.replace(/-acp$/, '').replace('claude', 'ACP'),
-    wtLabel(s, repoPath),
-  ];
+  const meta = [label, s.backend.replace(/-acp$/, '').replace('claude', 'ACP'), wtLabel(s, repoPath)];
   return (
     <section className="panel grow ag-main" style={{ position: 'relative' }} data-testid="chat">
       <div className="ph">
@@ -324,6 +322,7 @@ export function Chat({
           {parent ? ' · ' : ''}
           {meta.join(' · ')}
         </span>
+        <ModelControl s={s} info={info} />
         {info?.mock && (
           <span className="chip warn" title="Dev/QA mock agent, not the real CLI">
             MOCK
@@ -606,3 +605,70 @@ function RevertModal({
 }
 
 export { YoloTag };
+
+/** The session's model in the header: a menu where the backend can switch mid-session, else read-only. */
+function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo | undefined }) {
+  const { api, toast } = useApp();
+  const models = useModels(info);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+  const label = modelLabel(s.model, models ?? undefined);
+  const can = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
+  if (!can) {
+    return (
+      <span
+        className="chip ag-model-ro"
+        title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
+        data-testid="model-chip"
+      >
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span ref={ref} className="ag-agentpick">
+      <button
+        type="button"
+        className="chip ag-chipbtn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Switch model"
+        onClick={() => setOpen((o) => !o)}
+        data-testid="model-chip"
+      >
+        {label}
+        <Icon name="cd" size="s" />
+      </button>
+      {open && (
+        <div className="pop ag-model-pop below" role="menu" data-testid="model-menu">
+          <div className="cap">Model · this session</div>
+          <ModelRows
+            models={models}
+            cur={s.model}
+            withDefault={false}
+            onPick={(m) => {
+              setOpen(false);
+              if (!m || m === s.model) return;
+              api
+                .call('session.setModel', { sessionId: s.id, model: m })
+                .catch((e: Error) => toast(e.message, 'error'));
+            }}
+          />
+        </div>
+      )}
+    </span>
+  );
+}

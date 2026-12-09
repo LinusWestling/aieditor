@@ -11,7 +11,13 @@
  * Methods without a handler answer `not_implemented`.
  */
 import { z } from 'zod';
-import type { AgentBackendInfo, ChatItem, ExternalSession, SessionSummary } from './domain/agents.ts';
+import type {
+  AgentBackendInfo,
+  ChatItem,
+  ExternalSession,
+  ModelOption,
+  SessionSummary,
+} from './domain/agents.ts';
 import type { PermissionRequest, SpawnRequest } from './domain/approvals.ts';
 import type {
   ConflictFile,
@@ -238,6 +244,14 @@ export const METHODS = {
   /* ---------------- agents + sessions (D4, D5, D22, D34) ---------------- */
   /** `refresh` re-probes the CLIs instead of answering from the short cache. */
   'agents.list': def<AgentBackendInfo[]>()(z.object({ refresh: z.boolean().optional() }).strict(), 'device'),
+  /**
+   * Models a backend offers (composer agent picker, ag-new). Cached per backend; the first call may start
+   * the CLI once in a scratch folder (ACP session/new). Empty when it can't tell (e.g. signed out).
+   */
+  'agents.models': def<ModelOption[]>()(
+    z.object({ backend: backendId, refresh: z.boolean().optional() }).strict(),
+    'device',
+  ),
   'session.list': def<SessionSummary[]>()(z.object({ repoId: repoId.optional() }).strict(), 'device'),
   'session.get': def<{ summary: SessionSummary; items: ChatItem[] }>()(
     z.object({ sessionId }).strict(),
@@ -273,6 +287,11 @@ export const METHODS = {
   'session.setMode': def<SessionSummary>()(
     /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */
     z.object({ sessionId, mode: approvalMode, confirmYolo: z.boolean().optional() }).strict(),
+    'device',
+  ),
+  /** Switch a running session's model, where the backend supports it (`AgentBackendInfo.modelSwitch`). */
+  'session.setModel': def<SessionSummary>()(
+    z.object({ sessionId, model: z.string().min(1).max(100) }).strict(),
     'device',
   ),
   'session.revertEdit': def<GitOpResult>()(

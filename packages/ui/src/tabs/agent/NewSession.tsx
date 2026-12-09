@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { YoloConfirm } from './Modes.tsx';
-import { MODE_ORDER, MODES, useDefaultMode } from './useSessions.ts';
+import { MODE_ORDER, MODES, useDefaultMode, useModels } from './useSessions.ts';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 
@@ -78,6 +78,10 @@ export function NewSessionDialog({
   const [picked, setMode] = useState<ApprovalMode | null>(null);
   const mode = picked ?? def;
   const [model, setModel] = useState('');
+  const models = useModels(info);
+  // Models belong to a backend: a new backend starts on its CLI default.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the backend changes
+  useEffect(() => setModel(''), [backend]);
   const [task, setTask] = useState('');
   const mainBusy = sessions.some(
     (s) =>
@@ -197,13 +201,23 @@ export function NewSessionDialog({
               <div className="field">
                 <span className="field-l">Model</span>
                 <div className="in" style={{ maxWidth: 260 }}>
-                  <input
-                    className="mono"
-                    placeholder="CLI default"
+                  <select
+                    className="ag-select"
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     aria-label="Model"
-                  />
+                    data-testid="model-select"
+                  >
+                    <option value="">CLI default</option>
+                    {models?.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                        {m.label !== m.id ? ` (${m.id})` : ''}
+                      </option>
+                    ))}
+                    {models === null && <option disabled>Asking the CLI for its models…</option>}
+                  </select>
+                  <Icon name="cd" size="s" />
                 </div>
               </div>
               <div className="field">

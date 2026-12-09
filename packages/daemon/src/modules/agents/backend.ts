@@ -4,6 +4,7 @@ import type {
   BackendId,
   ChatItem,
   ExternalSession,
+  ModelOption,
   PermissionRequest,
   SessionState,
   ToolCall,
@@ -24,6 +25,13 @@ export interface AgentBackend {
   start(opts: BackendStartOptions, sink: BackendSink): Promise<BackendSession>;
   /** Past sessions of this CLI for the repo, for "Resume a past CLI session". */
   listExternal?(cwd: string): Promise<ExternalSession[]>;
+  /**
+   * The models this CLI offers (agents.models). May start the CLI once in a scratch folder; null when it
+   * can't tell (not installed, signed out). Without it the registry shows no list (Claude native: aliases).
+   */
+  models?(): Promise<ModelOption[] | null>;
+  /** Its sessions can switch model mid-session (BackendSession.setModel). */
+  readonly modelSwitch?: boolean;
 }
 
 /**
@@ -70,6 +78,8 @@ export interface BackendSession {
   prompt(text: string, from: 'desktop' | 'device'): Promise<void>;
   cancel(): Promise<void>;
   setMode(mode: ApprovalMode): Promise<void>;
+  /** Switch model mid-session (session.setModel). Absent: the model is fixed for the session. */
+  setModel?(model: string): Promise<void>;
   /** Answer a permission request this backend raised. */
   respond(requestId: string, optionId: string): Promise<void>;
   /** Cancel one of the CLI's own sub-agents, if the CLI allows it (ACP subagent `cancel`). */
@@ -99,7 +109,7 @@ export interface BackendSink {
    * The CLI renamed the session (ACP session_info_update) or switched its own mode (current_mode_update,
    * e.g. after plan approval). The registry keeps a title the user typed.
    */
-  info(patch: { title?: string; mode?: ApprovalMode }): void;
+  info(patch: { title?: string; mode?: ApprovalMode; model?: string; models?: ModelOption[] }): void;
   usage(raw: unknown): void;
   exited(code: number | null, error?: string): void;
 }

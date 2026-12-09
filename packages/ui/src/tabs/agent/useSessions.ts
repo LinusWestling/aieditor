@@ -4,6 +4,7 @@ import {
   type BackendId,
   type ChatItem,
   DEFAULT_APPROVAL_MODE,
+  type ModelOption,
   type PermissionRequest,
   resolveDefaultMode,
   type SessionState,
@@ -216,4 +217,46 @@ export function useMedia(query: string): boolean {
     return () => mq.removeEventListener('change', on);
   }, [query]);
   return m;
+}
+
+/* Model lists per backend: seeded from agents.list, else asked once (agents.models may start the CLI once). */
+const modelCache = new Map<BackendId, ModelOption[]>();
+const modelAsks = new Map<BackendId, Promise<ModelOption[]>>();
+
+/** The models a backend offers; `null` while unknown. Pass `enabled: false` to wait (e.g. until hovered). */
+export function useModels(info: AgentBackendInfo | undefined, enabled = true): ModelOption[] | null {
+  const { api } = useApp();
+  const backend = info?.backend;
+  const seeded = info?.models;
+  const [list, setList] = useState<ModelOption[] | null>(() =>
+    backend ? (modelCache.get(backend) ?? seeded ?? null) : null,
+  );
+  useEffect(() => {
+    if (!backend) return setList(null);
+    const known = modelCache.get(backend) ?? seeded;
+    if (known) {
+      modelCache.set(backend, known);
+      return setList(known);
+    }
+    setList(null);
+    if (!enabled || !info?.installed) return;
+    let live = true;
+    let ask = modelAsks.get(backend);
+    if (!ask) {
+      ask = api.call('agents.models', { backend }).then((m) => {
+        if (m.length) modelCache.set(backend, m);
+        return m;
+      });
+      ask.finally(() => modelAsks.delete(backend)).catch(() => {});
+      modelAsks.set(backend, ask);
+    }
+    ask.then(
+      (m) => live && setList(m),
+      () => live && setList([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, backend, seeded, enabled, info?.installed]);
+  return list;
 }

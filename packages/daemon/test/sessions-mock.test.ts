@@ -330,6 +330,31 @@ describe('W2 × W0 mock personas', () => {
     expect(agentText(r.reg.items(id)).length).toBeGreaterThan(0);
   }, 60_000);
 
+  it('models: probed once per backend, cached, a chosen model applies at start and switches live', async () => {
+    const r = await rig();
+    const list = await r.reg.models('claude-acp');
+    expect(list.map((m) => m.id)).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(list[1]?.label).toBe('Opus 5.5');
+    expect((await r.reg.probeAll()).find((i) => i.backend === 'claude-acp')).toMatchObject({
+      models: list,
+      modelSwitch: true,
+    });
+    const s = await r.reg.create({
+      repoId: 'tide',
+      cwd: r.cwd,
+      provider: 'claude',
+      backend: 'claude-acp',
+      model: 'claude-opus-5-5',
+      prompt: '#scenario:chat hi',
+    });
+    await until(r.reg, s.id, ['idle']);
+    expect(r.reg.get(s.id)?.model).toBe('claude-opus-5-5');
+    await r.reg.setModel(s.id, 'claude-sonnet-5-5');
+    expect(r.reg.get(s.id)?.model).toBe('claude-sonnet-5-5');
+    await expect(r.reg.setModel(s.id, 'no-such-model')).rejects.toThrow();
+    expect(r.reg.get(s.id)?.model).toBe('claude-sonnet-5-5');
+  }, 30_000);
+
   it('rate limit: the CLI retries on its own; ag-rate card, then the turn finishes', async () => {
     const r = await rig();
     const id = await start(r, 'gemini-cli-acp', '#scenario:rate-limit', 'accept-edits');

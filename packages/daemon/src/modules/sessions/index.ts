@@ -89,6 +89,8 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
     return null;
   });
   router.register('session.retry', (p) => reg.retry(p.sessionId));
+  router.register('agents.models', (p) => reg.models(p.backend, p.refresh ?? false));
+  router.register('session.setModel', (p) => reg.setModel(p.sessionId, p.model));
   router.register('session.setMode', (p) =>
     reg.setMode(p.sessionId, p.mode, p.confirmYolo !== undefined ? { confirmYolo: p.confirmYolo } : {}),
   );

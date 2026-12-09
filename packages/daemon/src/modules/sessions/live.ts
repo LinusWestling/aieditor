@@ -7,7 +7,9 @@ import {
   BACKEND_PROVIDER,
   type BackendId,
   type ChatItem,
+  CLAUDE_MODEL_ALIASES,
   type GitOpResult,
+  type ModelOption,
   type PermissionRequest,
   PROVIDERS,
   type ProviderId,
@@ -124,6 +126,9 @@ export class LiveSessionRegistry implements SessionRegistry {
   /** Load persisted sessions. Nothing runs after quit (D14): live states become `stopped`. */
   async load(): Promise<void> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
+    const cached = await readJson<Partial<Record<BackendId, ModelOption[]>> | null>(this.#modelsFile, null);
+    for (const [b, list] of Object.entries(cached ?? {}))
+      if (Array.isArray(list)) this.#models.set(b as BackendId, list);
     for (const f of await readdir(this.#dir)) {
       if (!f.endsWith('.json')) continue;
       try {
@@ -195,7 +200,71 @@ export class LiveSessionRegistry implements SessionRegistry {
     return this.#backends.get(id);
   }
 
-  probeAll(force = false): Promise<AgentBackendInfo[]> {
+  /* ---------------- models (composer picker, ag-new, session.setModel) ---------------- */
+
+  #models = new Map<BackendId, ModelOption[]>();
+  #modelProbes = new Map<BackendId, Promise<ModelOption[]>>();
+  get #modelsFile() {
+    return path.join(this.#deps.dataDir, 'agent-models.json');
+  }
+
+  /** Remember a backend's model list (from a probe or a live session) across restarts. */
+  #rememberModels(id: BackendId, list: ModelOption[]): void {
+    const prev = this.#models.get(id);
+    if (prev && JSON.stringify(prev) === JSON.stringify(list)) return;
+    this.#models.set(id, list);
+    void writeJson(this.#modelsFile, Object.fromEntries(this.#models)).catch(() => {});
+  }
+
+  /** The models a backend offers: cached, else probed once (ACP session/new), Claude native: its aliases. */
+  async models(id: BackendId, refresh = false): Promise<ModelOption[]> {
+    const backend = this.#backends.get(id);
+    if (!backend) return fail('unsupported', `backend ${id} is not available`);
+    if (!backend.models) return id === 'claude-native' ? CLAUDE_MODEL_ALIASES : [];
+    const probe = backend.models.bind(backend);
+    const known = this.#models.get(id);
+    if (known && !refresh) return known;
+    let p = this.#modelProbes.get(id);
+    if (!p) {
+      p = probe()
+        .then((list) => {
+          if (list?.length) this.#rememberModels(id, list);
+          return list ?? known ?? [];
+        })
+        .finally(() => this.#modelProbes.delete(id));
+      this.#modelProbes.set(id, p);
+    }
+    return p;
+  }
+
+  #withModels(info: AgentBackendInfo): AgentBackendInfo {
+    const backend = this.#backends.get(info.backend);
+    const models =
+      this.#models.get(info.backend) ??
+      (backend && !backend.models && info.backend === 'claude-native' ? CLAUDE_MODEL_ALIASES : undefined);
+    return { ...info, ...(models ? { models } : {}), modelSwitch: Boolean(backend?.modelSwitch) };
+  }
+
+  async setModel(sessionId: string, model: string): Promise<SessionSummary> {
+    const e = this.#entry(sessionId);
+    if (e.childExternalId) fail('unsupported', "a sub-agent uses its parent's model");
+    if (e.summary.model === model) return e.summary;
+    if (!e.live) {
+      // Not running: used when it starts again (retry / resume).
+      this.#update(e, { model });
+      return e.summary;
+    }
+    if (!e.live.setModel) return fail('unsupported', 'this agent keeps its model for the whole session');
+    await e.live.setModel(model);
+    this.#update(e, { model });
+    return e.summary;
+  }
+
+  async probeAll(force = false): Promise<AgentBackendInfo[]> {
+    return (await this.#probeAll(force)).map((i) => this.#withModels(i));
+  }
+
+  #probeAll(force = false): Promise<AgentBackendInfo[]> {
     if (!force && this.#probe && Date.now() - this.#probe.at < PROBE_TTL) return this.#probe.data;
     const order = Object.values(PROVIDERS).flatMap((p) => p.backends);
     const data = Promise.all(
@@ -345,9 +414,11 @@ export class LiveSessionRegistry implements SessionRegistry {
         if (e.summary.externalId !== id) this.#update(e, { externalId: id });
       },
       usage: (raw) => this.#usage?.(e.summary, raw),
-      info: ({ title, mode }) => {
+      info: ({ title, mode, model, models }) => {
         if (e.closing) return;
+        if (models?.length) this.#rememberModels(e.summary.backend, models);
         const patch: Partial<SessionSummary> = {};
+        if (model && model !== e.summary.model) patch.model = model;
         if (title?.trim() && !e.userTitle && title.trim() !== e.summary.title)
           patch.title = title.trim().slice(0, 120);
         // The CLI switched itself (plan approved, …). Yolo only ever comes from the user's confirm.

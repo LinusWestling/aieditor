@@ -7,9 +7,10 @@ import {
   type SessionSummary,
 } from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
-import { Avatar, Icon } from '../../design/Icon.tsx';
+import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import './agent.css';
+import { AgentPicker } from './AgentPicker.tsx';
 import { Chat } from './Chat.tsx';
 import { Composer } from './Composer.tsx';
 import { HandoffHost } from './hub/index.ts';
@@ -192,6 +193,24 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
 }
 
 /** No sessions yet (ag-empty): one input; the agent picker lives in the composer. */
+const PICK_KEY = `${APP_NAME}.agentPick`;
+function readPick(): { provider: ProviderId; model?: string } {
+  try {
+    const v = JSON.parse(localStorage.getItem(PICK_KEY) ?? 'null') as {
+      provider?: string;
+      model?: string;
+    } | null;
+    if (v?.provider && v.provider in PROVIDERS)
+      return { provider: v.provider as ProviderId, ...(v.model ? { model: v.model } : {}) };
+  } catch {}
+  return { provider: 'claude' };
+}
+function savePick(v: { provider: ProviderId; model?: string }) {
+  try {
+    localStorage.setItem(PICK_KEY, JSON.stringify(v));
+  } catch {}
+}
+
 function EmptyState({
   status,
   agents,
@@ -205,17 +224,18 @@ function EmptyState({
 }) {
   const { api, repo, toast } = useApp();
   const ids = Object.keys(PROVIDERS) as ProviderId[];
-  const [provider, setProvider] = useState<ProviderId>('codex');
+  // Last pick (harness + model), else the first ready harness once agents are known (never a missing CLI).
+  const [pick, setPick] = useState<{ provider: ProviderId; model?: string }>(readPick);
+  const provider = pick.provider;
   const def = useDefaultMode(providerStatus(provider, agents).backend);
   const [picked, setMode] = useState<ApprovalMode | null>(null);
   const mode = picked ?? def;
   const [yoloAsk, setYoloAsk] = useState(false);
-  // Default to the first ready provider once agents are known.
   useEffect(() => {
     if (!agents) return;
     if (!providerStatus(provider, agents).ok) {
       const ok = ids.find((p) => providerStatus(p, agents).ok);
-      if (ok) setProvider(ok);
+      if (ok) setPick({ provider: ok });
     }
   }, [agents, provider, ids]);
   const st = providerStatus(provider, agents);
@@ -224,26 +244,16 @@ function EmptyState({
     ? `${repo?.name} · ${status.branch.branch ?? 'detached'} · ${status.clean ? 'clean' : `${status.entries.length} changed`}`
     : (repo?.name ?? 'No repository open');
   const picker = (
-    <label className="pill ghost sm ag-picker" style={{ height: 26 }}>
-      <Avatar provider={provider} size="s" />
-      <select
-        aria-label="Agent"
-        value={provider}
-        onChange={(e) => setProvider(e.target.value as ProviderId)}
-        data-testid="agent-picker"
-      >
-        {ids.map((p) => {
-          const s = providerStatus(p, agents);
-          return (
-            <option key={p} value={p} disabled={!s.ok}>
-              {PROVIDERS[p].label}
-              {s.ok ? '' : ` (${s.line})`}
-            </option>
-          );
-        })}
-      </select>
-      <Icon name="cd" size="s" />
-    </label>
+    <AgentPicker
+      agents={agents}
+      provider={provider}
+      model={pick.model}
+      onPick={(p, model) => {
+        const next = { provider: p, ...(model ? { model } : {}) };
+        setPick(next);
+        savePick(next);
+      }}
+    />
   );
   return (
     <section className="panel grow" style={{ position: 'relative' }} data-testid="agent-tab">
@@ -274,6 +284,7 @@ function EmptyState({
                   backend: st.backend,
                   mode,
                   worktree: 'main',
+                  ...(pick.model ? { model: pick.model } : {}),
                   prompt: text,
                 });
                 onCreated(s.id);

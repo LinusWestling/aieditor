@@ -163,6 +163,42 @@ textarea.in.ag-ta {
   position: relative;
   gap: 5px;
 }
+button.ag-picker {
+  font-size: var(--t-xs);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* Composer agent picker: harness rows, each opening its model list to the right. */
+.ag-agentpick {
+  position: relative;
+  display: inline-flex;
+}
+.ag-agent-pop {
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: 300px;
+  overflow: visible;
+}
+.ag-agentrow {
+  position: relative;
+}
+.ag-agentrow > .mi {
+  width: 100%;
+}
+.ag-model-pop {
+  right: calc(100% + 8px);
+  bottom: 0;
+  width: 280px;
+  max-height: 380px;
+  overflow: auto;
+}
+.ag-model-pop.below {
+  bottom: auto;
+  top: calc(100% + 6px);
+  left: auto;
+  right: 0;
+}
 .ag-picker select {
   appearance: none;
   background: transparent;
@@ -188,4 +224,25 @@ textarea.in.ag-ta {
   font-size: var(--t-sm);
   color: var(--text-2);
   padding-top: 5px;
+}
+
+/* Chat header model (switchable chip or read-only). */
+.ag-model-ro {
+  cursor: default;
+}
+.ph .ag-agentpick .ag-model-pop.below {
+  left: 0;
+  right: auto;
+  top: calc(100% + 6px);
+  z-index: 30;
+}
+.in > select.ag-select {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
 }

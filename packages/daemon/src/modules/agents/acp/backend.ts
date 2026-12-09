@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -10,6 +11,7 @@ import {
   type ExternalSession,
   HUB_MCP_NAME,
   type LoginStatus,
+  type ModelOption,
   type PermissionKind,
   type PermissionRequest,
   type SessionState,
@@ -168,6 +170,7 @@ export function loginCommand(
 export class AcpBackend implements AgentBackend {
   readonly id: AcpProfile['backend'];
   readonly profile: AcpProfile;
+  readonly modelSwitch = true;
   #deps: AcpDeps;
 
   constructor(profile: AcpProfile, deps: AcpDeps) {
@@ -264,6 +267,42 @@ export class AcpBackend implements AgentBackend {
     return base;
   }
 
+  /**
+   * The models this CLI offers: one session/new in an empty scratch folder (the CLI may keep a record of
+   * that empty session in its own history), then close. Null when it can't start one (e.g. signed out).
+   */
+  async models(): Promise<ModelOption[] | null> {
+    const launch = await this.launch();
+    const dir = await mkdtemp(path.join(os.tmpdir(), `${APP_NAME}-models-`));
+    const proc = this.#spawn(launch, dir, { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) });
+    try {
+      const init = await withTimeout(
+        proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
+        this.#deps.timeouts?.initialize ?? 15_000,
+        'initialize',
+      );
+      const setup = await withTimeout(
+        proc.peer.request<AcpSessionSetup>('session/new', { cwd: dir, mcpServers: [] }),
+        20_000,
+        'session/new',
+      );
+      if (setup.sessionId && init.agentCapabilities?.sessionCapabilities?.close) {
+        await withTimeout(
+          proc.peer.request('session/close', { sessionId: setup.sessionId }),
+          3000,
+          'close',
+        ).catch(() => {});
+      }
+      return readModels(setup).models;
+    } catch (e) {
+      this.#deps.log.info('models probe failed', { backend: this.id, error: String(e) });
+      return null;
+    } finally {
+      await proc.kill();
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   async listExternal(cwd: string): Promise<ExternalSession[]> {
     const launch = await this.launch();
     const proc = this.#spawn(launch, cwd, { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) });
@@ -327,6 +366,33 @@ export class AcpBackend implements AgentBackend {
     }
     return session;
   }
+}
+
+/** Models from session/new or an update: the `model` config option (ACP), else the unstable `models` field. */
+export function readModels(setup: Pick<AcpSessionSetup, 'configOptions' | 'models'>): {
+  models: ModelOption[];
+  current?: string;
+  configId?: string;
+} {
+  const opt = setup.configOptions?.find((o) => o.category === 'model' && o.type !== 'boolean');
+  if (opt?.options) {
+    const models = opt.options.flatMap((o) =>
+      ('group' in o ? o.options : [o]).map((x) => ({ id: x.value, label: x.name ?? x.value })),
+    );
+    return {
+      models,
+      configId: opt.id,
+      ...(typeof opt.currentValue === 'string' ? { current: opt.currentValue } : {}),
+    };
+  }
+  const m = setup.models;
+  if (m?.availableModels?.length) {
+    return {
+      models: m.availableModels.map((x) => ({ id: x.modelId, label: x.name ?? x.modelId })),
+      ...(m.currentModelId ? { current: m.currentModelId } : {}),
+    };
+  }
+  return { models: [] };
 }
 
 function processEnv(): Record<string, string> {
@@ -450,6 +516,9 @@ export class AcpSession implements BackendSession {
   >();
   #configOptions: AcpConfigOption[] = [];
   #modes: string[] = [];
+  /** How this CLI switches model: a config option id, `set_model` (unstable `models` field), or not at all. */
+  #modelVia: { configId: string } | 'set_model' | null = null;
+  #model: string | undefined;
   #queue: Turn[] = [];
   #busy = false;
   #closing = false;
@@ -538,6 +607,20 @@ export class AcpSession implements BackendSession {
     this.#sink.externalId(this.#acpId);
     this.#readSetup(setup);
     await this.setMode(this.#opts.mode, true);
+    const want = this.#opts.model;
+    if (want && want !== this.#model) {
+      await this.setModel(want).catch((e: unknown) => {
+        const why = e instanceof Error ? e.message : String(e);
+        this.#sink.item(
+          'append',
+          sys(
+            'warn',
+            `Could not switch to model "${want}": ${why}. It runs on ${this.#model ?? 'its default'}.`,
+            'model',
+          ),
+        );
+      });
+    }
     // The registry moves the session to idle, or straight into its first prompt.
   }
 
@@ -549,6 +632,7 @@ export class AcpSession implements BackendSession {
 
   #readSetup(setup: AcpSessionSetup) {
     if (setup.configOptions) this.#configOptions = setup.configOptions;
+    this.#readModel(setup);
     const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
     if (modeOpt?.options) {
       this.#modes = modeOpt.options.flatMap((o) =>
@@ -652,6 +736,35 @@ export class AcpSession implements BackendSession {
     }
   }
 
+  /** Report the CLI's model list and current model (session/new, config_option_update). */
+  #readModel(setup: Pick<AcpSessionSetup, 'configOptions' | 'models'>) {
+    const r = readModels(setup);
+    if (!r.models.length) return;
+    this.#modelVia = r.configId ? { configId: r.configId } : 'set_model';
+    this.#model = r.current;
+    this.#sink.info({ models: r.models, ...(r.current ? { model: r.current } : {}) });
+  }
+
+  async setModel(model: string): Promise<void> {
+    const via = this.#modelVia;
+    if (!via) throw new RpcFailure('unsupported', 'this CLI does not offer a model choice over ACP');
+    if (via === 'set_model') {
+      await this.#proc.peer.request('session/set_model', { sessionId: this.#acpId, modelId: model });
+    } else {
+      const res = await this.#proc.peer.request<{ configOptions?: AcpConfigOption[] }>(
+        'session/set_config_option',
+        {
+          sessionId: this.#acpId,
+          configId: via.configId,
+          value: model,
+        },
+      );
+      if (res?.configOptions) this.#configOptions = res.configOptions;
+    }
+    this.#model = model;
+    this.#sink.info({ model });
+  }
+
   async respond(requestId: string, optionId: string): Promise<void> {
     const p = this.#pending.get(requestId);
     if (!p) throw new RpcFailure('not_found', 'no such permission request');
@@ -747,6 +860,14 @@ export class AcpSession implements BackendSession {
       case 'session_info_update': {
         const title = (u as { title?: string | null }).title;
         if (title && t === this.#root) t.sink.info({ title });
+        return;
+      }
+      case 'config_option_update': {
+        const opts = (u as { configOptions?: AcpConfigOption[] }).configOptions;
+        if (opts && t === this.#root) {
+          this.#configOptions = opts;
+          this.#readModel({ configOptions: opts });
+        }
         return;
       }
       case 'current_mode_update': {

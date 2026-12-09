@@ -7,6 +7,7 @@ import {
   type ChatItem,
   DEFAULT_APPROVAL_MODE,
   type GitOpResult,
+  type ModelOption,
   type PermissionRequest,
   type ProviderId,
   type SessionOrigin,
@@ -47,6 +48,10 @@ export interface SessionRegistry {
   /** Switching to yolo throws `forbidden` unless `confirmYolo` (ag-yolo-confirm, D34). */
   setMode(sessionId: string, mode: ApprovalMode, opts?: { confirmYolo?: boolean }): Promise<SessionSummary>;
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary;
+  /** Switch a session's model (live where the backend supports it; a stopped one uses it on restart). */
+  setModel(sessionId: string, model: string): Promise<SessionSummary>;
+  /** The models a backend offers (agents.models): cached, probed once when unknown. */
+  models(backend: BackendId, refresh?: boolean): Promise<ModelOption[]>;
   /** Restart a stopped / crashed / signed-out session and resend its pending prompt (session.retry). */
   retry(sessionId: string): Promise<SessionSummary>;
   /** Undo one agent edit from its inline diff card (ag-revert). Conflicts answer `conflict`. */
@@ -201,6 +206,14 @@ export class FakeSessionRegistry implements SessionRegistry {
     const e = this.#entry(sessionId);
     e.summary = { ...e.summary, mode };
     return e.summary;
+  }
+  async setModel(sessionId: string, model: string) {
+    const e = this.#entry(sessionId);
+    e.summary = { ...e.summary, model };
+    return e.summary;
+  }
+  async models(): Promise<ModelOption[]> {
+    return [];
   }
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary {
     const e = this.#entry(sessionId);
