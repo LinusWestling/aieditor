@@ -92,23 +92,25 @@ export function RunConfigModal({
                 aria-label="Phone"
                 onClick={() => set(i, { phone: !r.phone })}
               />
-              <span
+              <button
+                type="button"
                 className="btn icon sm ghost"
                 title="Remove"
                 onClick={() => setRows((x) => x.filter((_, j) => j !== i))}
               >
                 <Icon name="trash" size="s" />
-              </span>
+              </button>
             </div>
           ))}
           <div>
-            <span
+            <button
+              type="button"
               className="btn sm ghost"
               onClick={() => setRows((r) => [...r, { id: '', name: '', command: '', port: 3000 }])}
             >
               <Icon name="plus" size="s" />
               Add configuration
-            </span>
+            </button>
           </div>
           <div className="t3 xs">
             “Phone” lets paired devices open this port through the proxy. Agents can read this file; starting
@@ -116,15 +118,16 @@ export function RunConfigModal({
           </div>
         </div>
         <div className="ft">
-          <span className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Cancel
-          </span>
-          <span
+          </button>
+          <button
+            type="button"
             className={`btn pri ${valid && canSave ? '' : 'dis'}`}
             onClick={() => valid && canSave && save()}
           >
             Save
-          </span>
+          </button>
         </div>
       </div>
     </div>

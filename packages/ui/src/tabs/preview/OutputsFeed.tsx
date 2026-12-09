@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: cards hold nested content, they are not native buttons
 import type { PreviewItem } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
@@ -65,10 +66,11 @@ export function OutputsFeed({
         <b>Agent outputs</b>
         <span className="sp" />
         <span className="seg">
-          <span className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
+          <button type="button" className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
             All sessions
-          </span>
-          <span
+          </button>
+          <button
+            type="button"
             className={scope === 'session' ? 'on' : ''}
             onClick={() => {
               setScope('session');
@@ -76,7 +78,7 @@ export function OutputsFeed({
             }}
           >
             This session
-          </span>
+          </button>
         </span>
       </div>
       <div className="fill" style={{ overflow: 'auto' }}>
@@ -103,6 +105,13 @@ export function OutputsFeed({
                 className="card"
                 style={{ overflow: 'hidden', cursor: 'pointer' }}
                 onClick={() => open(i)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  open(i);
+                }}
+                role="button"
+                tabIndex={0}
                 data-testid="output-card"
               >
                 <div className="thumb">

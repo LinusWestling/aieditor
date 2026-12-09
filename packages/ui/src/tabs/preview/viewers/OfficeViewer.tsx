@@ -64,9 +64,9 @@ export function OfficeViewer({ item, url, setTools }: ViewerProps) {
           <span className="seg">
             {sheets.map((s, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: sheets are positional
-              <span key={i} className={i === sheet ? 'on' : ''} onClick={() => setSheet(i)}>
+              <button type="button" key={i} className={i === sheet ? 'on' : ''} onClick={() => setSheet(i)}>
                 {s.name}
-              </span>
+              </button>
             ))}
           </span>
         </div>

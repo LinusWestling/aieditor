@@ -11,12 +11,12 @@ export function SvgViewer({ item, url, setTools }: ViewerProps) {
     setTools(
       <>
         <span className="seg">
-          <span className={mode === 'render' ? 'on' : ''} onClick={() => setMode('render')}>
+          <button type="button" className={mode === 'render' ? 'on' : ''} onClick={() => setMode('render')}>
             Render
-          </span>
-          <span className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
+          </button>
+          <button type="button" className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
             Source
-          </span>
+          </button>
         </span>
         <span className="chip">
           <Icon name="shield" size="s" />

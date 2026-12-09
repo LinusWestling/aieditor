@@ -101,11 +101,16 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
       <>
         <span className="t3 xs">{doc ? `page ${page} of ${doc.numPages}` : ''}</span>
         <span className="seg">
-          <span onClick={() => setZoom((z) => ZOOMS[Math.max(0, ZOOMS.indexOf(z) - 1)] ?? z)}>−</span>
+          <button type="button" onClick={() => setZoom((z) => ZOOMS[Math.max(0, ZOOMS.indexOf(z) - 1)] ?? z)}>
+            −
+          </button>
           <span className="on">{Math.round(zoom * 100)}%</span>
-          <span onClick={() => setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(z) + 1)] ?? z)}>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(z) + 1)] ?? z)}
+          >
             +
-          </span>
+          </button>
         </span>
         {searching ? (
           <label className="in" style={{ width: 190, height: 26, minHeight: 26 }}>
@@ -125,9 +130,14 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
             <span className="t3 xs">{query ? `${hits.length} pages` : ''}</span>
           </label>
         ) : (
-          <span className="btn icon sm ghost" title="Search" onClick={() => setSearching(true)}>
+          <button
+            type="button"
+            className="btn icon sm ghost"
+            title="Search"
+            onClick={() => setSearching(true)}
+          >
             <Icon name="search" size="s" />
-          </span>
+          </button>
         )}
       </>,
     );

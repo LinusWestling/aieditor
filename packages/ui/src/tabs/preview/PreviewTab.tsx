@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/useSemanticElements: rows hold nested content, they are not native buttons
 import type { PreviewItem } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
@@ -23,6 +24,26 @@ const KIND_ICON: Record<string, string> = {
 const KIND_TAG = (p: string) => (p.split('.').pop() ?? '').toUpperCase();
 
 /** Preview tab: file list + agent outputs feed + viewers + dev server (W6). */
+/** Arrow keys move through the file list and open each item; Enter/Space open the focused one. */
+function navRows(e: React.KeyboardEvent<HTMLElement>) {
+  const t = e.target as HTMLElement;
+  if (!t.matches('[data-navrow]')) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    t.click();
+    return;
+  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-navrow]')];
+  const n = rows[rows.indexOf(t) + (e.key === 'ArrowDown' ? 1 : -1)];
+  if (n) {
+    e.preventDefault();
+    n.focus();
+    n.click();
+    n.focus();
+  }
+}
+
 export function PreviewTab() {
   const { repo } = useApp();
   const list = useRpc('preview.list', repo ? { repoId: repo.id } : null);
@@ -75,11 +96,14 @@ export function PreviewTab() {
           </label>
         </div>
         <div className="fill" style={{ overflow: 'auto' }}>
-          <div className="list">
+          <div className="list" onKeyDown={navRows}>
             <div
               className={`frow${view.t === 'outputs' ? ' on' : ''}`}
               onClick={() => setView({ t: 'outputs' })}
               data-testid="nav-outputs"
+              role="button"
+              tabIndex={0}
+              data-navrow
             >
               <Icon name="agent" size="s" />
               <b className="nm">Agent outputs</b>
@@ -89,10 +113,13 @@ export function PreviewTab() {
               className={`frow${view.t === 'dev' ? ' on' : ''}`}
               onClick={() => setView({ t: 'dev' })}
               data-testid="nav-dev"
+              role="button"
+              tabIndex={0}
+              data-navrow
             >
               <Icon name="globe" size="s" />
               <b className="nm">Dev server</b>
-              <span className={`dot ${running ? 'run' : crashed ? 'err' : 'idle'}`} />
+              <span className={`dot ${running ? 'run' : crashed ? 'err' : 'done'}`} />
             </div>
             {list.loading && !list.data && (
               <div className="t3 xs" style={{ padding: 'var(--s3)' }}>
@@ -111,6 +138,9 @@ export function PreviewTab() {
                     className={`frow${view.t === 'file' && view.item.id === i.id ? ' on' : ''}`}
                     onClick={() => setView({ t: 'file', item: i })}
                     data-testid="file-row"
+                    role="button"
+                    tabIndex={0}
+                    data-navrow
                   >
                     <Icon name={KIND_ICON[i.kind] ?? 'file'} size="s" />
                     <span className="nm">{i.path.split('/').pop()}</span>

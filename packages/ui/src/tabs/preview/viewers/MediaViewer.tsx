@@ -12,7 +12,8 @@ export function VideoViewer({ url, setTools }: ViewerProps) {
     setTools(
       <>
         <span className="t3 xs">{info}</span>
-        <span
+        <button
+          type="button"
           className="btn sm ghost"
           title="Playback speed"
           onClick={() => {
@@ -22,7 +23,7 @@ export function VideoViewer({ url, setTools }: ViewerProps) {
           }}
         >
           {rate}×
-        </span>
+        </button>
       </>,
     );
   }, [info, rate, setTools]);
@@ -124,19 +125,24 @@ export function AudioViewer({ url, setTools }: ViewerProps) {
           ))}
         </div>
         <div className="row">
-          <span
+          <button
+            type="button"
             className="btn icon"
             onClick={() => (playing ? ref.current?.pause() : void ref.current?.play())}
           >
             <Icon name={playing ? 'stop' : 'play'} size="s" />
-          </span>
+          </button>
           <span className="mono xs">
             {fmt(t)} / {fmt(dur)}
           </span>
           <span className="sp" />
-          <span className={`btn sm ${loop ? '' : 'ghost'}`} onClick={() => setLoop((l) => !l)}>
+          <button
+            type="button"
+            className={`btn sm ${loop ? '' : 'ghost'}`}
+            onClick={() => setLoop((l) => !l)}
+          >
             Loop
-          </span>
+          </button>
         </div>
       </div>
     </div>

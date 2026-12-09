@@ -65,7 +65,7 @@ export function DevServerPane() {
   const visibleLogs = logs.slice(logFrom).replace(ANSI, '');
   const running = status === 'running' && state?.previewUrl;
   const dot =
-    status === 'running' ? 'run' : status === 'starting' ? 'wait' : status === 'crashed' ? 'err' : 'idle';
+    status === 'running' ? 'run' : status === 'starting' ? 'wait' : status === 'crashed' ? 'err' : 'done';
 
   return (
     <section
@@ -74,13 +74,21 @@ export function DevServerPane() {
       data-testid="preview-dev"
       data-status={status}
     >
-      <div className="ph">
+      <div
+        className="ph"
+        style={{ flexWrap: 'wrap', height: 'auto', minHeight: 48, padding: 'var(--s2) var(--s4)' }}
+      >
         {list.length > 0 && (
           <span className="seg">
             {list.map((c) => (
-              <span key={c.id} className={c.id === cfg?.id ? 'on' : ''} onClick={() => setSel(c.id)}>
+              <button
+                type="button"
+                key={c.id}
+                className={c.id === cfg?.id ? 'on' : ''}
+                onClick={() => setSel(c.id)}
+              >
                 {c.name} :{c.port}
-              </span>
+              </button>
             ))}
           </span>
         )}
@@ -98,34 +106,45 @@ export function DevServerPane() {
             </span>
             {status === 'running' || status === 'starting' ? (
               <>
-                <span className="btn sm ghost" onClick={() => void act('stop')}>
+                <button type="button" className="btn sm ghost" onClick={() => void act('stop')}>
                   <Icon name="stop" size="s" />
                   Stop
-                </span>
-                <span className="btn sm ghost" onClick={() => void act('restart')}>
+                </button>
+                <button type="button" className="btn sm ghost" onClick={() => void act('restart')}>
                   <Icon name="refresh" size="s" />
                   Restart
-                </span>
+                </button>
               </>
             ) : (
-              <span className="btn sm pri" onClick={() => void act('start')}>
+              <button type="button" className="btn sm pri" onClick={() => void act('start')}>
                 <Icon name="play" size="s" />
                 {status === 'crashed' ? 'Restart' : 'Start'}
-              </span>
+              </button>
             )}
           </>
         )}
         <span className="sp" />
         <span className="seg">
-          <span className={phone ? '' : 'on'} title="Desktop width" onClick={() => setPhone(false)}>
+          <button
+            type="button"
+            className={phone ? '' : 'on'}
+            title="Desktop width"
+            onClick={() => setPhone(false)}
+          >
             <Icon name="monitor" size="s" />
-          </span>
-          <span className={phone ? 'on' : ''} title="Phone width" onClick={() => setPhone(true)}>
+          </button>
+          <button
+            type="button"
+            className={phone ? 'on' : ''}
+            title="Phone width"
+            onClick={() => setPhone(true)}
+          >
             <Icon name="phone" size="s" />
-          </span>
+          </button>
         </span>
         {cfg && (
-          <span
+          <button
+            type="button"
             className="btn sm"
             title={cfg.phone ? undefined : 'Enable “Phone” for this configuration first'}
             onClick={() =>
@@ -137,16 +156,17 @@ export function DevServerPane() {
             }
           >
             Open on phone
-          </span>
+          </button>
         )}
-        <span
+        <button
+          type="button"
           className="btn icon sm ghost"
           title="Run configurations"
           onClick={() => setEditing(true)}
           data-testid="dev-config-open"
         >
           <Icon name="gear" size="s" />
-        </span>
+        </button>
       </div>
 
       {running ? (
@@ -155,16 +175,22 @@ export function DevServerPane() {
         >
           <div className="devframe" style={phone ? { maxWidth: 375, flex: '0 0 375px' } : undefined}>
             <div className="devbar">
-              <span
+              <button
+                type="button"
                 className="btn icon sm ghost"
                 title="Back to start"
                 onClick={() => setFrameKey((k) => k + 1)}
               >
                 <Icon name="cl" size="s" />
-              </span>
-              <span className="btn icon sm ghost" title="Reload" onClick={() => setFrameKey((k) => k + 1)}>
+              </button>
+              <button
+                type="button"
+                className="btn icon sm ghost"
+                title="Reload"
+                onClick={() => setFrameKey((k) => k + 1)}
+              >
                 <Icon name="refresh" size="s" />
-              </span>
+              </button>
               <div className="in grow" style={{ height: 24, minHeight: 24 }}>
                 <span className="mono xs t2 ell">
                   {state?.localUrl ?? new URL(state.previewUrl as string).origin}
@@ -192,10 +218,10 @@ export function DevServerPane() {
               <>
                 <b>No run configurations yet</b>
                 <span className="t3 xs">Add the command and port of your dev server.</span>
-                <span className="btn pri" onClick={() => setEditing(true)}>
+                <button type="button" className="btn pri" onClick={() => setEditing(true)}>
                   <Icon name="plus" size="s" />
                   Add configuration
-                </span>
+                </button>
               </>
             ) : status === 'starting' ? (
               <>
@@ -210,10 +236,10 @@ export function DevServerPane() {
                 <span className="mono t3 xs">
                   {cfg.command} → port {cfg.port}
                 </span>
-                <span className="btn pri" onClick={() => void act('start')}>
+                <button type="button" className="btn pri" onClick={() => void act('start')}>
                   <Icon name="play" size="s" />
                   {status === 'crashed' ? 'Restart' : 'Start'}
-                </span>
+                </button>
               </>
             )}
           </div>
@@ -232,9 +258,9 @@ export function DevServerPane() {
         <div className="row" style={{ height: 34, padding: '0 var(--s4)', flex: 'none' }}>
           <span className="cap">Logs</span>
           <span className="sp" />
-          <span className="btn sm ghost" onClick={() => setLogFrom(logs.length)}>
+          <button type="button" className="btn sm ghost" onClick={() => setLogFrom(logs.length)}>
             Clear
-          </span>
+          </button>
         </div>
         <div
           className="term"

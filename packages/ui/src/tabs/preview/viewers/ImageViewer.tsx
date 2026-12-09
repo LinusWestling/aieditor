@@ -12,12 +12,12 @@ export function ImageViewer({ item, url, setTools }: ViewerProps) {
           {dim} {dim && '·'} {formatBytes(item.size)}
         </span>
         <span className="seg">
-          <span className={fit ? 'on' : ''} onClick={() => setFit(true)}>
+          <button type="button" className={fit ? 'on' : ''} onClick={() => setFit(true)}>
             Fit
-          </span>
-          <span className={fit ? '' : 'on'} onClick={() => setFit(false)}>
+          </button>
+          <button type="button" className={fit ? '' : 'on'} onClick={() => setFit(false)}>
             1:1
-          </span>
+          </button>
         </span>
       </>,
     );

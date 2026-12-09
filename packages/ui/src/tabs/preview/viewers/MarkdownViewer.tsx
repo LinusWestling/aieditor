@@ -29,17 +29,21 @@ export function MarkdownViewer({ url, setTools }: ViewerProps) {
     setTools(
       <>
         <span className="seg">
-          <span className={mode === 'rendered' ? 'on' : ''} onClick={() => setMode('rendered')}>
+          <button
+            type="button"
+            className={mode === 'rendered' ? 'on' : ''}
+            onClick={() => setMode('rendered')}
+          >
             Rendered
-          </span>
-          <span className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
+          </button>
+          <button type="button" className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
             Source
-          </span>
+          </button>
         </span>
-        <span className="btn sm" onClick={() => setTab('review')}>
+        <button type="button" className="btn sm" onClick={() => setTab('review')}>
           <Icon name="edit" size="s" />
           Edit
-        </span>
+        </button>
       </>,
     );
   }, [mode, setTab, setTools]);

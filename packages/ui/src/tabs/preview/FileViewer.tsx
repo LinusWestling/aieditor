@@ -46,13 +46,14 @@ export function FileViewer({ item }: { item: PreviewItem }) {
         <span className="sp" />
         {tools}
         {desktop?.openPath && abs ? (
-          <span
+          <button
+            type="button"
             className="btn icon sm ghost"
             title="Open externally"
             onClick={() => desktop?.openPath?.(abs)}
           >
             <Icon name="ext" size="s" />
-          </span>
+          </button>
         ) : (
           url && (
             <a
@@ -66,22 +67,23 @@ export function FileViewer({ item }: { item: PreviewItem }) {
           )
         )}
         {desktop?.revealPath && abs && (
-          <span
+          <button
+            type="button"
             className="btn icon sm ghost"
             title="Reveal in folder"
             onClick={() => desktop?.revealPath?.(abs)}
           >
             <Icon name="folder" size="s" />
-          </span>
+          </button>
         )}
       </div>
       <div className="fill" style={{ display: 'flex', flexDirection: 'column' }}>
         {error ? (
           <div className="empty t2">
             Couldn’t open this file: {error}
-            <span className="btn sm" onClick={refresh}>
+            <button type="button" className="btn sm" onClick={refresh}>
               Retry
-            </span>
+            </button>
           </div>
         ) : !url ? (
           <div className="empty t3">Opening…</div>
