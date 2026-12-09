@@ -10,6 +10,7 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .phone.app button.btn.pri{color:var(--ac-ink);border-color:var(--ac)}
 .phone.app button.btn.ghost{color:var(--text-2)}
 .phone.app button.btn.danger{color:var(--bad)}
+.phone.app button.btn.danger.fillb{color:#fff}
 .phone.app button.btn.ghost{border-color:transparent}
 .phone.app button.opt{border:1px solid var(--line);width:100%}
 .phone.app button.opt.on{border-color:var(--ac-line)}
@@ -27,7 +28,7 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .pdiff .ln>span{white-space:pre-wrap;word-break:break-word}
 .pdiff{font-size:12px}
 .ptoast{position:absolute;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));width:auto;z-index:25}
-.phone .sheet{padding-bottom:max(var(--s6),env(safe-area-inset-bottom))}
+.phone .sheet{background:var(--pop-solid);padding-bottom:max(var(--s6),env(safe-area-inset-bottom))}
 .phone .veil{z-index:19}
 .pdev{flex:1;min-height:0;border-radius:var(--r3);overflow:hidden;background:#fff;border:1px solid var(--line)}
 .pdev iframe{width:100%;height:100%;border:0;display:block}

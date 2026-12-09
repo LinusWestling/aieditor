@@ -53,7 +53,7 @@ html[data-theme=light]{
   --sunk:#ffffff;--sunk-bd:1px solid #eceef6;--sunk-sh:0 1px 2px #1a1f4d0f,0 8px 18px -14px #1a1f4d4d;
   --hover:#1a1f4d08;--sel:#ffffff;--sel-ring:0 0 0 1px #2f4bff26,0 10px 22px -14px #1a1f4d66;
   --line:#e7e9f2;--line-2:#d9dcea;
-  --text:#171a2b;--text-2:#555b7d;--text-3:#8a8faf;
+  --text:#171a2b;--text-2:#4f5576;--text-3:#656a8a;
   --ac:#2f4bff;--ac-ink:#ffffff;--ac-soft:#2f4bff12;--ac-line:#2f4bff59;--ac-text:#2f4bff;
   --ac-glow:0 0 0 4px #2f4bff24;
   --warn:#c26e00;--warn-soft:#ffb5472b;--warn-line:#e0a24a;
