@@ -4,8 +4,10 @@
  * pending → in_progress → completed/failed, edits really change files in cwd, commands are
  * never run (their output is scripted), and permission prompts follow the active mode.
  */
+
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { REPO_CONFIG_DIR } from '@aieditor/shared';
 import { applyEdit, deleteFile, insideCwd, OutsideCwdError, readText } from '../files.ts';
 import { type Action, type ModeSemantic, nativeModeFor, type Persona } from '../personas.ts';
 import type { PlanEntryStep, Step } from '../scenarios.ts';
@@ -679,7 +681,7 @@ function grep(cwd: string, query: string): { path: string; line: number; text: s
   const walk = (dir: string) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (seen > 400 || hits.length > 200) return;
-      if (e.name === '.git' || e.name === 'node_modules' || e.name.startsWith('.aieditor')) continue;
+      if (e.name === '.git' || e.name === 'node_modules' || e.name.startsWith(REPO_CONFIG_DIR)) continue;
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) walk(abs);
       else if (e.isFile() && /\.(ts|tsx|js|mjs|json|md|csv|txt|css|html)$/.test(e.name)) {

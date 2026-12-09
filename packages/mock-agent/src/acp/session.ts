@@ -1,7 +1,9 @@
 /** Mock session records, persisted so session/load, list and resume work across agent restarts. */
+
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { APP_NAME } from '@aieditor/shared';
 import type { Persona } from '../personas.ts';
 import { initialUsage, type UsageState } from './usage.ts';
 
@@ -39,7 +41,7 @@ export interface SessionRecord {
 const MAX_HISTORY = 4000;
 
 export function stateDir(p: Persona, env = process.env): string {
-  const base = env.MOCK_STATE_DIR || path.join(os.tmpdir(), 'aieditor-mock-agent');
+  const base = env.MOCK_STATE_DIR || path.join(os.tmpdir(), `${APP_NAME}-mock-agent`);
   const dir = path.join(base, p.backend);
   mkdirSync(dir, { recursive: true });
   return dir;

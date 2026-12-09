@@ -13,11 +13,10 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_NAME, APP_ENV_PREFIX as PREFIX } from '../packages/shared/src/app.ts';
 import { seed } from './qa-seed.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PREFIX = 'AIEDITOR'; // keep in sync with APP_ENV_PREFIX in packages/shared/src/app.ts
-const APP_NAME = 'aieditor';
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);

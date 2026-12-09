@@ -30,8 +30,9 @@ import zlib from 'node:zlib';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.resolve(here, '../packages/mock-agent/fixtures/qa');
-const APP_NAME = 'aieditor'; // keep in sync with APP_NAME in packages/shared/src/app.ts
-const REPO_CONFIG_DIR = `.${APP_NAME}`;
+
+import { APP_NAME, REPO_CONFIG_DIR } from '../packages/shared/src/app.ts';
+
 const MARKER = '.qa-seed.json';
 
 /* ------------------------------------------------------------------ args */

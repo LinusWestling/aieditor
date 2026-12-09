@@ -56,18 +56,17 @@ describe('repo.discover', () => {
   });
 
   it('excludes repos that are already in the recent list', async () => {
-    const r = await tempRepo();
-    try {
-      const real = await realpath(r.dir);
-      const mine = await fakeRepo(path.join(h.home, 'code', 'mine'));
-      await h.ctx.repos.open(real);
-      process.env[envVar('DISCOVER_ROOTS')] = `${path.dirname(real)}:${path.join(h.home, 'code')}`;
-      const paths = (await h.rpc('repo.discover')).map((x) => x.path);
-      expect(paths).toContain(mine);
-      expect(paths).not.toContain(real);
-    } finally {
-      await r.cleanup();
-    }
+    const mine = await fakeRepo(path.join(h.home, 'code', 'mine'));
+    // `repos.open` needs a real repository; it sits inside the one folder this test scans.
+    const openedDir = path.join(h.home, 'code', 'opened');
+    await mkdir(openedDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main', openedDir], { stdio: 'ignore' });
+    const opened = await realpath(openedDir);
+    await h.ctx.repos.open(opened);
+    process.env[envVar('DISCOVER_ROOTS')] = path.join(h.home, 'code');
+    const paths = (await h.rpc('repo.discover')).map((x) => x.path);
+    expect(paths).toContain(mine);
+    expect(paths).not.toContain(opened);
   });
 
   it('reports branch and dirty count from real repos', async () => {
