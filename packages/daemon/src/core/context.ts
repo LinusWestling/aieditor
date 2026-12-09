@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RepoRegistry } from '../modules/repos/registry.ts';
 import type { SessionRegistry } from '../modules/sessions/registry.ts';
 import type { SettingsStore } from '../modules/settings/store.ts';
+import type { ServerAuth } from '../server/auth.ts';
 import type { DaemonConfig } from './config.ts';
 import type { EventBus } from './events.ts';
 import type { Logger } from './log.ts';
@@ -25,4 +26,8 @@ export interface DaemonContext {
   httpRoutes: HttpRoute[];
   /** Modules push shutdown work here (kill children, close servers). Run once, on daemon stop. */
   onStop: Array<() => Promise<void> | void>;
+  /** Modules push work that needs the listening port here. Run once, after listen (W5: remote providers). */
+  onStart: Array<(info: { port: number; url: string }) => Promise<void> | void>;
+  /** Origin policy, hello limits and the device authority (W5 installs `auth.devices`). */
+  auth: ServerAuth;
 }

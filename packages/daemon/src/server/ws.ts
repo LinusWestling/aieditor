@@ -16,9 +16,10 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import type { EventBus } from '../core/events.ts';
 import type { Logger } from '../core/log.ts';
 import type { Router } from '../core/router.ts';
-import { type DeviceAuthority, type OriginPolicy, secretEquals } from './auth.ts';
+import { type PeerInfo, peerInfo, type ServerAuth, secretEquals } from './auth.ts';
 
 const MAX_FRAME = 4 * 1024 * 1024;
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/;
 
 interface Client {
   id: string;
@@ -28,13 +29,21 @@ interface Client {
   topics: Set<string>;
 }
 
+interface Conn {
+  ws: WebSocket;
+  peer: PeerInfo;
+  /** Host header was a loopback address (not reached through a remote provider). */
+  loopback: boolean;
+  /** Set while a pairing waits for the desktop; called if the phone goes away. */
+  abandon?: () => void;
+}
+
 export interface WsDeps {
   router: Router;
   bus: EventBus;
   log: Logger;
-  policy: OriginPolicy;
+  auth: ServerAuth;
   desktopToken: string;
-  devices: DeviceAuthority;
   appInfo: (role: ClientRole) => AppInfo;
 }
 
@@ -47,6 +56,10 @@ export class WsServer {
   constructor(deps: WsDeps) {
     this.#deps = deps;
     deps.bus.onAny((topic, data, seq) => this.#broadcast(topic, data, seq));
+    deps.auth.attachSockets({
+      dropDevice: (id) => this.dropDevice(id),
+      connectedDeviceIds: () => new Set([...this.#clients].flatMap((c) => (c.deviceId ? [c.deviceId] : []))),
+    });
   }
 
   get clientCount(): number {
@@ -54,23 +67,29 @@ export class WsServer {
   }
 
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    const { policy, log } = this.#deps;
+    const { auth, log } = this.#deps;
     const url = new URL(req.url ?? '/', 'http://x');
     if (
       url.pathname !== WS_PATH ||
-      !policy.hostOk(req.headers.host) ||
-      !policy.originOk(req.headers.origin)
+      !auth.policy.hostOk(req.headers.host) ||
+      !auth.policy.originOk(req.headers.origin)
     ) {
       log.warn('rejected websocket upgrade', { path: url.pathname, origin: req.headers.origin ?? null });
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
     }
-    this.#wss.handleUpgrade(req, socket, head, (ws) => this.#onConnection(ws));
+    const conn = {
+      peer: peerInfo(req),
+      loopback: LOOPBACK_HOST.test((req.headers.host ?? '').toLowerCase()),
+    };
+    this.#wss.handleUpgrade(req, socket, head, (ws) => this.#onConnection({ ws, ...conn }));
   }
 
-  #onConnection(ws: WebSocket): void {
+  #onConnection(conn: Conn): void {
+    const { ws } = conn;
     const timer = setTimeout(() => ws.close(CLOSE.unauthorized, 'hello timeout'), HELLO_TIMEOUT_MS);
     let client: Client | null = null;
+    let helloSeen = false;
     ws.on('message', async (raw, isBinary) => {
       if (isBinary) return ws.close(CLOSE.protocol, 'binary frames not supported');
       let msg: Record<string, unknown>;
@@ -80,16 +99,30 @@ export class WsServer {
         return ws.close(CLOSE.protocol, 'bad json');
       }
       if (!client) {
+        if (helloSeen) return; // frames sent while a pairing waits are ignored
+        helloSeen = true;
         clearTimeout(timer);
-        client = await this.#hello(ws, msg);
-        if (client) this.#clients.add(client);
+        client = await this.#hello(conn, msg);
+        if (client && ws.readyState === ws.OPEN) {
+          this.#clients.add(client);
+          if (client.deviceId) this.#deps.auth.devices.connected?.(client.deviceId, true);
+        }
         return;
       }
       if (msg.type !== 'req' || typeof msg.id !== 'number' || typeof msg.method !== 'string') return;
       if (msg.method === 'events.subscribe') {
         const topics = (msg.params as { topics?: unknown })?.topics;
-        if (Array.isArray(topics))
-          client.topics = new Set(topics.filter((t): t is string => typeof t === 'string'));
+        if (Array.isArray(topics)) {
+          const role = client.role;
+          client.topics = new Set(
+            topics
+              .slice(0, 64)
+              .filter(
+                (t): t is string =>
+                  typeof t === 'string' && (role === 'desktop' || !DESKTOP_ONLY_TOPICS.has(t as EventTopic)),
+              ),
+          );
+        }
         return this.#send(ws, { type: 'res', id: msg.id, ok: true, result: { topics: [...client.topics] } });
       }
       const out = await this.#deps.router.dispatch(msg.method, msg.params, {
@@ -97,48 +130,95 @@ export class WsServer {
         clientId: client.id,
         deviceId: client.deviceId,
       });
-      this.#send(ws, { type: 'res', id: msg.id, ...out } as ServerFrame);
+      if (ws.readyState === ws.OPEN) this.#send(ws, { type: 'res', id: msg.id, ...out } as ServerFrame);
     });
     ws.on('close', () => {
       clearTimeout(timer);
-      if (client) this.#clients.delete(client);
+      conn.abandon?.();
+      if (!client) return;
+      this.#clients.delete(client);
+      const id = client.deviceId;
+      if (id && ![...this.#clients].some((c) => c.deviceId === id))
+        this.#deps.auth.devices.connected?.(id, false);
     });
   }
 
-  async #hello(ws: WebSocket, msg: Record<string, unknown>): Promise<Client | null> {
-    const { desktopToken, devices, appInfo } = this.#deps;
+  async #hello(conn: Conn, msg: Record<string, unknown>): Promise<Client | null> {
+    const { ws, peer } = conn;
+    const { desktopToken, auth, appInfo, log } = this.#deps;
     if (msg.type !== 'hello' || msg.protocol !== PROTOCOL_VERSION) {
       ws.close(CLOSE.protocol, 'expected hello');
       return null;
     }
-    const token = typeof msg.token === 'string' ? msg.token : '';
+    const token = typeof msg.token === 'string' ? msg.token.slice(0, 512) : '';
     let role: ClientRole | null = null;
     let deviceId: string | undefined;
     let deviceToken: string | undefined;
-    if (token && secretEquals(token, desktopToken)) role = 'desktop';
-    else if (token) {
-      const d = await devices.verify(token);
-      if (d) {
-        role = 'device';
-        deviceId = d.deviceId;
+
+    const refuse = (code: number, reason: string): null => {
+      ws.close(code, reason);
+      return null;
+    };
+    const blocked = () => {
+      const ms = Math.max(auth.limiter.retryAfter(peer.key), auth.globalLimiter.retryAfter('remote'));
+      return ms > 0 ? ms : 0;
+    };
+
+    if (token) {
+      // The desktop token is only valid from the loopback origin, never through a remote provider.
+      if (conn.loopback && secretEquals(token, desktopToken)) role = 'desktop';
+      else {
+        const d = await auth.devices.verify(token);
+        if (d) {
+          role = 'device';
+          deviceId = d.deviceId;
+          auth.limiter.success(peer.key);
+        } else {
+          auth.limiter.failure(peer.key);
+          log.warn('hello with an unknown token', { peer: peer.key, identity: peer.identity ?? null });
+          const ms = blocked();
+          return ms
+            ? refuse(CLOSE.rateLimited, `retry in ${Math.ceil(ms / 1000)}s`)
+            : refuse(CLOSE.unauthorized, 'unauthorized');
+        }
       }
     } else if (msg.pairing && typeof msg.pairing === 'object') {
+      const ms = blocked();
+      if (ms) return refuse(CLOSE.rateLimited, `retry in ${Math.ceil(ms / 1000)}s`);
       const p = msg.pairing as Record<string, unknown>;
-      const paired = await devices.pair(
-        String(p.code ?? ''),
-        String(p.deviceName ?? 'Device').slice(0, 80),
-        p.kind === 'browser' ? 'browser' : 'installed-app',
-      );
-      if (paired) {
-        role = 'device';
-        deviceId = paired.deviceId;
-        deviceToken = paired.token;
+      const attempt = await auth.devices.pair({
+        code: String(p.code ?? '').slice(0, 32),
+        deviceName:
+          String(p.deviceName ?? '')
+            .replace(/[\p{C}]/gu, '')
+            .trim()
+            .slice(0, 60) || 'Phone',
+        kind: p.kind === 'browser' ? 'browser' : 'installed-app',
+        peer,
+      });
+      if (!attempt) {
+        auth.limiter.failure(peer.key);
+        auth.globalLimiter.failure('remote');
+        log.warn('pairing with a wrong or expired code', { peer: peer.key, identity: peer.identity ?? null });
+        return refuse(CLOSE.unauthorized, 'wrong or expired code');
       }
+      conn.abandon = attempt.abandon;
+      this.#send(ws, {
+        type: 'pairing',
+        pairingId: attempt.pairingId,
+        words: attempt.words,
+        expiresAt: attempt.expiresAt,
+      });
+      const paired = await attempt.result;
+      conn.abandon = undefined;
+      if (ws.readyState !== ws.OPEN) return null;
+      if (!paired) return refuse(CLOSE.forbidden, 'pairing not confirmed on the computer');
+      auth.limiter.success(peer.key);
+      role = 'device';
+      deviceId = paired.deviceId;
+      deviceToken = paired.token;
     }
-    if (!role) {
-      ws.close(CLOSE.unauthorized, 'unauthorized');
-      return null;
-    }
+    if (!role) return refuse(CLOSE.unauthorized, 'unauthorized');
     const client: Client = { id: randomUUID(), ws, role, deviceId, topics: new Set() };
     this.#send(ws, {
       type: 'welcome',

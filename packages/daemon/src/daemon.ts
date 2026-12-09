@@ -11,7 +11,7 @@ import { registerModules } from './modules/index.ts';
 import { RepoRegistry } from './modules/repos/registry.ts';
 import { FakeSessionRegistry } from './modules/sessions/registry.ts';
 import { SettingsStore } from './modules/settings/store.ts';
-import { noDevices, OriginPolicy } from './server/auth.ts';
+import { ServerAuth } from './server/auth.ts';
 import { createHttpHandler } from './server/http.ts';
 import { WsServer } from './server/ws.ts';
 
@@ -31,7 +31,19 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
   await Promise.all([settings.load(), repos.load()]);
   // W2 swaps in the live registry once the ACP backends land.
   const sessions = new FakeSessionRegistry();
-  const ctx: DaemonContext = { config, bus, log, repos, settings, sessions, httpRoutes: [], onStop: [] };
+  const auth = new ServerAuth();
+  const ctx: DaemonContext = {
+    config,
+    bus,
+    log,
+    repos,
+    settings,
+    sessions,
+    httpRoutes: [],
+    onStop: [],
+    onStart: [],
+    auth,
+  };
 
   const router = new Router(log.child('rpc'));
   router.register('app.info', (_p, caller) => appInfo(caller.role));
@@ -47,15 +59,14 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     dev: config.dev,
   });
 
-  const policy = new OriginPolicy();
+  const policy = auth.policy;
   for (const o of config.allowedOrigins) policy.allowOrigin(o);
   const ws = new WsServer({
     router,
     bus,
     log: log.child('ws'),
-    policy,
+    auth,
     desktopToken: config.desktopToken,
-    devices: noDevices,
     appInfo,
   });
   const server: Server = createServer(
@@ -71,6 +82,13 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
   policy.allowLoopback(port);
   const url = `http://127.0.0.1:${port}`;
   log.info('listening', { url });
+  for (const hook of ctx.onStart.splice(0)) {
+    try {
+      await hook({ port, url });
+    } catch (e) {
+      log.error('start hook failed', { error: String(e) });
+    }
+  }
 
   return {
     port,
