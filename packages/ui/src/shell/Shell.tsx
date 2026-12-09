@@ -15,6 +15,7 @@ import { ReviewTab } from '../tabs/review/ReviewTab.tsx';
 import { overlays, useOverlays } from './overlays.ts';
 import { QuitModal, UpdatePrompt } from './Prompts.tsx';
 import { TopBar } from './TopBar.tsx';
+import { useDialogFocus } from './useDialogFocus.ts';
 
 /** First run: the desktop shows onboarding until it is finished, but only on an empty data dir (no repo yet). */
 function useFirstRun(): { show: boolean; done: () => void } {
@@ -66,6 +67,8 @@ export function Shell() {
       }),
     [],
   );
+
+  useDialogFocus();
 
   if (firstRun.show) return <Onboarding onDone={firstRun.done} />;
   if (onboarding) return <Onboarding again onDone={overlays.closeOnboarding} />;

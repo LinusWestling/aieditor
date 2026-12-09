@@ -2,6 +2,7 @@ import type { TerminalInfo, WorktreeInfo } from '@aieditor/shared';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { useFocusReturn } from '../../shell/useFocusReturn.ts';
 import { useApp } from '../../state/app.tsx';
 import './terminal.css';
 import { XtermView } from './XtermView.tsx';
@@ -54,6 +55,7 @@ interface Checkout {
 export function TerminalDrawer() {
   const { api, repo, toast, conn } = useApp();
   const open = useDrawerOpen();
+  useFocusReturn(open, '.term-drawer');
   const [shells, setShells] = useState<TerminalInfo[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [checkouts, setCheckouts] = useState<Checkout[]>([]);

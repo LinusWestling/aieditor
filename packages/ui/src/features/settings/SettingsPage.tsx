@@ -1,4 +1,5 @@
 import { APP_NAME } from '@aieditor/shared';
+import { useEffect } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { overlays, type SettingsPage as Page, useOverlays } from '../../shell/overlays.ts';
 import { useUpdate } from '../../shell/useUpdate.ts';
@@ -21,6 +22,20 @@ export function SettingsPage() {
   const { settings } = useOverlays();
   const { api } = useApp();
   const update = useUpdate();
+  const open = settings !== null;
+  // Esc leaves Settings unless something inside it (a field, a menu, a dialog) wants the key first.
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input,textarea,select,[contenteditable="true"],.xterm')) return;
+      if (document.querySelector('.veil,.pop,[role=dialog],[role=menu]')) return;
+      overlays.closeSettings();
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [open]);
   if (!settings) return null;
   const body =
     settings === 'agents' ? (

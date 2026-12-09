@@ -2,6 +2,7 @@ import { APP_NAME, type GitStatus } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { overlays, runCommand, useOverlays } from '../../shell/overlays.ts';
+import { useFocusReturn } from '../../shell/useFocusReturn.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop, hint } from '../../state/desktop.ts';
 import { fuzzy } from './fuzzy.ts';
@@ -312,6 +313,7 @@ export function CommandPalette({ status }: { status: GitStatus | undefined }) {
       .map((x) => x.c);
   }, [q, commands]);
 
+  useFocusReturn(palette, '[role=dialog]');
   useEffect(() => {
     if (palette) {
       setQ('');
