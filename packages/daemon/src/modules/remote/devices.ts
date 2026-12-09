@@ -1,0 +1,305 @@
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import path from 'node:path';
+import type { PairedDevice, PairingCode, PendingPairing, WebPushSubscription } from '@aieditor/shared';
+import type { EventBus } from '../../core/events.ts';
+import { readJson, writeJson } from '../../core/jsonFile.ts';
+import type { Logger } from '../../core/log.ts';
+import { type DeviceAuthority, type PairingAttempt, type PeerInfo, secretEquals } from '../../server/auth.ts';
+import { wordsFor } from './words.ts';
+
+/** ARCHITECTURE §4.1: about 8 characters, 5 minutes, single use, at most 5 failed attempts per code. */
+export const PAIRING = {
+  codeDigits: 8,
+  codeTtlMs: 5 * 60_000,
+  maxFailuresPerCode: 5,
+  /** How long the desktop has to compare words once a phone entered the code. */
+  confirmTtlMs: 3 * 60_000,
+} as const;
+
+export interface StoredDevice {
+  id: string;
+  name: string;
+  kind: 'installed-app' | 'browser';
+  /** SHA-256 of the device token, hex. The token itself is never stored. */
+  tokenHash: string;
+  createdAt: string;
+  lastSeenAt?: string;
+  /** Forwarded identity at pairing time (Tailscale login / Access email), for display only. */
+  identity?: string;
+  push?: WebPushSubscription & { createdAt: string };
+}
+
+interface DevicesFile {
+  version: 1;
+  devices: StoredDevice[];
+}
+
+interface ActiveCode {
+  code: string;
+  expiresAt: number;
+  failures: number;
+}
+
+interface Pending {
+  info: PendingPairing;
+  identity?: string;
+  timer: NodeJS.Timeout;
+  resolve: (v: { deviceId: string; token: string } | null) => void;
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export interface DeviceAuthorityDeps {
+  dataDir: string;
+  bus: EventBus;
+  log: Logger;
+  /** Close a device's live sockets with 4410. */
+  dropDevice: (id: string) => void;
+  connectedDeviceIds: () => Set<string>;
+  /** Base for the QR install URL: the remote app origin when on, else loopback. */
+  installBase: () => string;
+  now?: () => number;
+}
+
+/**
+ * Pairing codes, device tokens (hash at rest in `<dataDir>/devices.json`, mode 0600, atomic
+ * writes), revoke, and push subscriptions per device. Implements the WS hello's DeviceAuthority.
+ */
+export class Devices implements DeviceAuthority {
+  #file: string;
+  #deps: DeviceAuthorityDeps;
+  #now: () => number;
+  #devices: StoredDevice[] = [];
+  #code: ActiveCode | null = null;
+  #pending = new Map<string, Pending>();
+  #write: Promise<void> = Promise.resolve();
+
+  constructor(deps: DeviceAuthorityDeps) {
+    this.#deps = deps;
+    this.#file = path.join(deps.dataDir, 'devices.json');
+    this.#now = deps.now ?? Date.now;
+  }
+
+  async load(): Promise<void> {
+    const f = await readJson<DevicesFile>(this.#file, { version: 1, devices: [] });
+    this.#devices = Array.isArray(f.devices)
+      ? f.devices.filter((d) => d && typeof d.tokenHash === 'string')
+      : [];
+  }
+
+  /* ---------------- pairing (desktop side) ---------------- */
+
+  /** New one-time code; any older code stops working. */
+  start(): PairingCode {
+    let code = '';
+    for (let i = 0; i < PAIRING.codeDigits; i++) code += String(randomInt(10));
+    const expiresAt = this.#now() + PAIRING.codeTtlMs;
+    this.#code = { code, expiresAt, failures: 0 };
+    return {
+      code,
+      installUrl: `${this.#deps.installBase().replace(/\/$/, '')}/install`,
+      expiresAt: new Date(expiresAt).toISOString(),
+    };
+  }
+
+  /** Stop pairing: drop the code and refuse any phone still waiting. */
+  cancel(): void {
+    this.#code = null;
+    for (const id of [...this.#pending.keys()]) this.#finish(id, null, 'cancelled');
+  }
+
+  pendingList(): PendingPairing[] {
+    return [...this.#pending.values()].map((p) => p.info);
+  }
+
+  /** The desktop compared the words (ob-pair step 3). */
+  async confirm(pairingId: string, accept: boolean): Promise<boolean> {
+    const p = this.#pending.get(pairingId);
+    if (!p) return false;
+    if (!accept) {
+      this.#finish(pairingId, null, 'rejected');
+      return true;
+    }
+    const token = randomBytes(32).toString('base64url');
+    const device: StoredDevice = {
+      id: randomUUID(),
+      name: p.info.deviceName,
+      kind: p.info.kind,
+      tokenHash: sha256(token),
+      createdAt: new Date(this.#now()).toISOString(),
+      ...(p.identity ? { identity: p.identity } : {}),
+    };
+    this.#devices.push(device);
+    await this.#save();
+    this.#finish(pairingId, { deviceId: device.id, token }, 'paired');
+    this.#changed();
+    return true;
+  }
+
+  /* ---------------- DeviceAuthority (WS hello) ---------------- */
+
+  async pair(req: {
+    code: string;
+    deviceName: string;
+    kind: 'installed-app' | 'browser';
+    peer: PeerInfo;
+  }): Promise<PairingAttempt | null> {
+    const active = this.#code;
+    const typed = req.code.replace(/\D/g, '');
+    if (!active) return null;
+    if (this.#now() > active.expiresAt) {
+      this.#code = null;
+      return null;
+    }
+    if (!secretEquals(typed, active.code)) {
+      active.failures += 1;
+      if (active.failures >= PAIRING.maxFailuresPerCode) {
+        this.#code = null;
+        this.#deps.log.warn('pairing code burned after too many wrong attempts');
+      }
+      return null;
+    }
+    this.#code = null; // single use
+    const pairingId = randomUUID();
+    const expiresAt = new Date(this.#now() + PAIRING.confirmTtlMs).toISOString();
+    const info: PendingPairing = {
+      pairingId,
+      deviceName: req.deviceName,
+      kind: req.kind,
+      words: wordsFor(randomBytes(3)),
+      expiresAt,
+    };
+    let resolve!: Pending['resolve'];
+    const result = new Promise<{ deviceId: string; token: string } | null>((r) => {
+      resolve = r;
+    });
+    const timer = setTimeout(() => this.#finish(pairingId, null, 'expired'), PAIRING.confirmTtlMs);
+    timer.unref?.();
+    this.#pending.set(pairingId, { info, identity: req.peer.identity, timer, resolve });
+    this.#deps.bus.emit('pairing.pending', info);
+    return {
+      pairingId,
+      words: info.words,
+      expiresAt,
+      result,
+      abandon: () => this.#finish(pairingId, null, 'cancelled'),
+    };
+  }
+
+  async verify(token: string): Promise<{ deviceId: string } | null> {
+    const h = Buffer.from(sha256(token), 'hex');
+    let found: StoredDevice | null = null;
+    for (const d of this.#devices) {
+      const stored = Buffer.from(d.tokenHash, 'hex');
+      if (stored.length === h.length && timingSafeEqual(stored, h)) found = d;
+    }
+    if (!found) return null;
+    found.lastSeenAt = new Date(this.#now()).toISOString();
+    void this.#save();
+    return { deviceId: found.id };
+  }
+
+  connected(deviceId: string, live: boolean): void {
+    const d = this.#devices.find((x) => x.id === deviceId);
+    if (!d) return;
+    if (!live) {
+      d.lastSeenAt = new Date(this.#now()).toISOString();
+      void this.#save();
+    }
+    // The WS server updates its client set after this call; emit on the next tick.
+    setImmediate(() => this.#changed());
+  }
+
+  /* ---------------- device list ---------------- */
+
+  list(): PairedDevice[] {
+    const live = this.#deps.connectedDeviceIds();
+    return this.#devices.map((d) => ({
+      id: d.id,
+      name: d.name,
+      kind: d.kind,
+      createdAt: d.createdAt,
+      ...(d.lastSeenAt ? { lastSeenAt: d.lastSeenAt } : {}),
+      push: !!d.push,
+      connected: live.has(d.id),
+    }));
+  }
+
+  get(id: string): StoredDevice | undefined {
+    return this.#devices.find((d) => d.id === id);
+  }
+
+  /** Token dies, sockets close with 4410, the push subscription goes with the record (st-revoke). */
+  async revoke(id: string): Promise<boolean> {
+    const before = this.#devices.length;
+    this.#devices = this.#devices.filter((d) => d.id !== id);
+    if (this.#devices.length === before) return false;
+    await this.#save();
+    this.#deps.dropDevice(id);
+    this.#changed();
+    return true;
+  }
+
+  /* ---------------- push subscriptions ---------------- */
+
+  async setPush(id: string, sub: WebPushSubscription | null): Promise<void> {
+    const d = this.#devices.find((x) => x.id === id);
+    if (!d) return;
+    if (sub) d.push = { ...sub, createdAt: new Date(this.#now()).toISOString() };
+    else delete d.push;
+    await this.#save();
+    this.#changed();
+  }
+
+  /** Remove a subscription the push service said is gone (404/410), by endpoint. */
+  async dropPushEndpoint(endpoint: string): Promise<void> {
+    let hit = false;
+    for (const d of this.#devices)
+      if (d.push?.endpoint === endpoint) {
+        delete d.push;
+        hit = true;
+      }
+    if (hit) {
+      await this.#save();
+      this.#changed();
+    }
+  }
+
+  pushTargets(): Array<{ deviceId: string; sub: WebPushSubscription }> {
+    return this.#devices.flatMap((d) => (d.push ? [{ deviceId: d.id, sub: d.push }] : []));
+  }
+
+  /** Wait for pending writes (daemon stop). */
+  flush(): Promise<void> {
+    return this.#write;
+  }
+
+  /* ---------------- internals ---------------- */
+
+  #finish(
+    pairingId: string,
+    value: { deviceId: string; token: string } | null,
+    outcome: 'paired' | 'rejected' | 'expired' | 'cancelled',
+  ): void {
+    const p = this.#pending.get(pairingId);
+    if (!p) return;
+    this.#pending.delete(pairingId);
+    clearTimeout(p.timer);
+    p.resolve(value);
+    this.#deps.bus.emit('pairing.resolved', { pairingId, outcome });
+  }
+
+  #changed(): void {
+    this.#deps.bus.emit('devices.changed', this.list());
+  }
+
+  #save(): Promise<void> {
+    const snapshot: DevicesFile = { version: 1, devices: this.#devices.map((d) => ({ ...d })) };
+    this.#write = this.#write
+      .then(() => writeJson(this.#file, snapshot))
+      .catch((e) => {
+        this.#deps.log.error('could not write devices.json', { error: String(e) });
+      });
+    return this.#write;
+  }
+}

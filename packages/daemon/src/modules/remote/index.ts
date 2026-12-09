@@ -1,10 +1,217 @@
+import os from 'node:os';
+import { APP_NAME, envVar, HTTP } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
+import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
+import { CloudflareProvider } from './cloudflare.ts';
+import { Devices } from './devices.ts';
+import { cloudflareScript, FakeRunner, tailscaleScript } from './fake.ts';
+import { PushNotifier } from './notify.ts';
+import { type ProcessRunner, realRunner } from './proc.ts';
+import { RemoteService } from './service.ts';
+import { TailscaleProvider } from './tailscale.ts';
+import { loadOrCreateVapid, WebPushSender } from './webpush.ts';
 
 /**
- * Remote access providers (tailscale serve in the foreground / cloudflared), QR pairing, device tokens, VAPID web push (D2, D7, D17, D27).
- *
- * Owner: W5 (see aieditor/docs/WORKSTREAMS.md). Methods: remote.*, pairing.start, devices.*, push.*.
- * Until implemented, these methods answer `not_implemented`.
+ * Push services a subscription may point at. The daemon POSTs to the endpoint, so an arbitrary
+ * URL from a device would be a request-forgery hole; only real push services are accepted.
  */
-export function registerRemote(_router: Router, _ctx: DaemonContext): void {}
+const PUSH_HOSTS = [
+  /(^|\.)push\.apple\.com$/,
+  /^fcm\.googleapis\.com$/,
+  /^(updates\.)?push\.services\.mozilla\.com$/,
+  /(^|\.)notify\.windows\.com$/,
+];
+export const isPushEndpoint = (endpoint: string): boolean => {
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === 'https:' && !u.port && PUSH_HOSTS.some((re) => re.test(u.hostname));
+  } catch {
+    return false;
+  }
+};
+
+export interface RemoteModuleOptions {
+  runner?: ProcessRunner;
+  /** Cloudflare Access probe (tests). */
+  probe?: ConstructorParameters<typeof CloudflareProvider>[1]['probe'];
+  fetch?: ConstructorParameters<typeof WebPushSender>[0]['fetch'];
+}
+
+/** Dev/QA only: `<PREFIX>_MOCK_REMOTE=1` fakes both CLIs as installed and ready (see fake.ts). */
+function mockRunner(ctx: DaemonContext): ProcessRunner | null {
+  if (process.env[envVar('MOCK_REMOTE')] !== '1') return null;
+  ctx.log.warn('remote providers are MOCKED (dev/QA only)');
+  const home = os.homedir();
+  const ts = tailscaleScript();
+  const cf = cloudflareScript(home);
+  return new FakeRunner({
+    bins: { ...ts.bins, ...cf.bins },
+    files: cf.files,
+    exec: (c, a) => (c === ts.bins.tailscale ? ts.exec?.(c, a) : cf.exec?.(c, a)),
+    onSpawn: (child) => (child.cmd === ts.bins.tailscale ? ts.onSpawn?.(child) : cf.onSpawn?.(child)),
+  });
+}
+
+/**
+ * Remote access providers (tailscale serve in the foreground / cloudflared), QR pairing, device
+ * tokens, VAPID web push (D2, D7, D17, D27). Owner: W5.
+ */
+export function registerRemote(router: Router, ctx: DaemonContext, opts: RemoteModuleOptions = {}): void {
+  const log = ctx.log.child('remote');
+  const runner = opts.runner ?? mockRunner(ctx) ?? realRunner;
+  const mocked = runner !== realRunner && !opts.runner;
+  const probe =
+    opts.probe ??
+    (mocked ? async () => ({ status: 302, location: 'https://team.cloudflareaccess.com/' }) : undefined);
+  const service = new RemoteService(ctx, {
+    tailscale: new TailscaleProvider(runner),
+    cloudflare: new CloudflareProvider(runner, { dataDir: ctx.config.dataDir, probe }),
+  });
+
+  let loopbackUrl = 'http://127.0.0.1';
+  const devices = new Devices({
+    dataDir: ctx.config.dataDir,
+    bus: ctx.bus,
+    log,
+    dropDevice: (id) => ctx.auth.dropDevice(id),
+    connectedDeviceIds: () => ctx.auth.connectedDeviceIds(),
+    installBase: () => service.appOrigin ?? loopbackUrl,
+  });
+  ctx.auth.devices = devices;
+  const loaded = devices.load();
+
+  let sender: Promise<WebPushSender> | null = null;
+  const getSender = () => {
+    sender ??= loadOrCreateVapid(ctx.config.dataDir).then(
+      (keys) =>
+        new WebPushSender({
+          keys,
+          // VAPID `sub`: a public https URL or mailto. The PWA's own origin while remote is on.
+          subject: () => service.appOrigin ?? `mailto:push@${APP_NAME}.invalid`,
+          ...(opts.fetch ? { fetch: opts.fetch } : {}),
+        }),
+    );
+    return sender;
+  };
+  const notifier = new PushNotifier({
+    bus: ctx.bus,
+    log,
+    devices,
+    sender: getSender,
+    repoName: (id) => ctx.repos.recent().find((r) => r.id === id)?.name ?? APP_NAME,
+    appOrigin: () => service.appOrigin ?? loopbackUrl,
+    connectedDeviceIds: () => ctx.auth.connectedDeviceIds(),
+  });
+  ctx.bus.onAny((topic) => {
+    if (topic === 'devices.changed') service.devicesChanged();
+  });
+
+  ctx.lifecycle.onStart(async ({ port, url }) => {
+    loopbackUrl = url;
+    await loaded;
+    await service.started(port);
+  });
+  ctx.lifecycle.onStop(async () => {
+    notifier.dispose();
+    devices.cancel();
+    await service.stop();
+    await devices.flush();
+  });
+
+  ctx.http.addRoute((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname !== HTTP.manifest) return false;
+    res.writeHead(200, {
+      'content-type': 'application/manifest+json',
+      'cache-control': 'no-cache',
+    });
+    res.end(JSON.stringify(manifest()));
+    return true;
+  });
+
+  /* ---------------- remote ---------------- */
+  router.register('remote.status', () => service.status());
+  router.register('remote.providers', () => service.providers());
+  router.register('remote.enable', ({ provider, hostname, accessEmail }) =>
+    service.enable(provider, hostname, accessEmail),
+  );
+  router.register('remote.disable', () => service.disable());
+
+  /* ---------------- pairing + devices ---------------- */
+  router.register('pairing.start', async () => {
+    await loaded;
+    return devices.start();
+  });
+  router.register('pairing.confirm', async ({ pairingId, accept }) => {
+    if (!(await devices.confirm(pairingId, accept))) fail('not_found', 'That pairing is no longer waiting');
+    return null;
+  });
+  router.register('pairing.cancel', () => {
+    devices.cancel();
+    return null;
+  });
+  router.register('devices.list', async () => {
+    await loaded;
+    return devices.list();
+  });
+  router.register('devices.revoke', async ({ deviceId }) => {
+    if (!(await devices.revoke(deviceId))) fail('not_found', 'No such device');
+    return null;
+  });
+  router.register('devices.unpairSelf', async (_p, caller) => {
+    const id = caller.deviceId ?? fail('bad_request', 'Only a paired device can unpair itself');
+    // Answer first, then close the socket (revoke drops it with 4410).
+    setTimeout(() => void devices.revoke(id), 50);
+    return null;
+  });
+
+  /* ---------------- push ---------------- */
+  router.register('push.vapidKey', async () => ({ publicKey: (await getSender()).publicKey }));
+  router.register('push.subscribe', async (sub, caller) => {
+    const id = caller.deviceId ?? fail('bad_request', 'Notifications are for paired devices');
+    if (!isPushEndpoint(sub.endpoint)) fail('bad_request', 'Not a known push service endpoint');
+    await devices.setPush(id, sub);
+    return null;
+  });
+  router.register('push.unsubscribe', async (_p, caller) => {
+    if (caller.deviceId) await devices.setPush(caller.deviceId, null);
+    return null;
+  });
+  router.register('push.status', (_p, caller) => ({
+    subscribed: !!(caller.deviceId && devices.get(caller.deviceId)?.push),
+  }));
+  router.register('push.test', () =>
+    notifier.send(
+      {
+        title: `${APP_NAME} · test`,
+        body: 'Notifications from this computer work.',
+        path: '/',
+        topic: 'test',
+        ttl: 300,
+      },
+      { includeConnected: true },
+    ),
+  );
+}
+
+/** Web app manifest. No token anywhere: pairing happens inside the installed app (research). */
+export function manifest() {
+  return {
+    id: '/',
+    name: APP_NAME,
+    short_name: APP_NAME,
+    description: `${APP_NAME} companion: agents, approvals, review and preview from your phone`,
+    start_url: '/',
+    scope: '/',
+    display: 'standalone',
+    orientation: 'portrait',
+    background_color: '#0d0f13',
+    theme_color: '#0d0f13',
+    icons: [
+      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  };
+}

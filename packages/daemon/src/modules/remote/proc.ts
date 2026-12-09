@@ -1,0 +1,111 @@
+import { execFile, spawn } from 'node:child_process';
+import { access, constants } from 'node:fs/promises';
+import path from 'node:path';
+
+/**
+ * The only way the remote providers touch the system: run a CLI and wait, or keep one running
+ * as a child of the daemon (D14). Tests pass a fake. Always argv arrays, never a shell.
+ */
+export interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface ChildHandle {
+  readonly pid: number | undefined;
+  /** stdout + stderr lines as they come. */
+  onLine(cb: (line: string) => void): void;
+  onExit(cb: (code: number | null) => void): void;
+  /** SIGTERM, then SIGKILL after a grace period. Resolves on exit. */
+  stop(): Promise<void>;
+}
+
+export interface ProcessRunner {
+  exec(cmd: string, args: string[], opts?: { timeoutMs?: number }): Promise<ExecResult>;
+  spawn(cmd: string, args: string[]): ChildHandle;
+  /** First executable found on PATH or in `extra` (absolute paths). */
+  which(name: string, extra?: string[]): Promise<string | null>;
+  fileExists(file: string): Promise<boolean>;
+}
+
+export const realRunner: ProcessRunner = {
+  exec(cmd, args, opts = {}) {
+    return new Promise((resolve) => {
+      execFile(
+        cmd,
+        args,
+        { timeout: opts.timeoutMs ?? 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        (err, stdout, stderr) => {
+          const code = err ? (typeof err.code === 'number' ? err.code : null) : 0;
+          resolve({
+            code,
+            stdout: String(stdout),
+            stderr: String(stderr || (err && !stderr ? err.message : '')),
+          });
+        },
+      );
+    });
+  },
+
+  spawn(cmd, args) {
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const lineCbs: Array<(l: string) => void> = [];
+    const exitCbs: Array<(c: number | null) => void> = [];
+    let exited = false;
+    let exitCode: number | null = null;
+    const feed = (buf: Buffer) => {
+      for (const l of buf.toString().split(/\r?\n/)) if (l.trim()) for (const cb of lineCbs) cb(l);
+    };
+    child.stdout?.on('data', feed);
+    child.stderr?.on('data', feed);
+    child.on('error', (e) => {
+      for (const cb of lineCbs) cb(String(e));
+    });
+    child.on('exit', (code) => {
+      exited = true;
+      exitCode = code;
+      for (const cb of exitCbs) cb(code);
+    });
+    return {
+      pid: child.pid,
+      onLine: (cb) => void lineCbs.push(cb),
+      onExit: (cb) => {
+        if (exited) cb(exitCode);
+        else exitCbs.push(cb);
+      },
+      stop: () =>
+        new Promise<void>((resolve) => {
+          if (exited || child.exitCode !== null) return resolve();
+          const kill = setTimeout(() => child.kill('SIGKILL'), 3000);
+          child.once('exit', () => {
+            clearTimeout(kill);
+            resolve();
+          });
+          child.kill('SIGTERM');
+        }),
+    };
+  },
+
+  async which(name, extra = []) {
+    const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
+    const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+    const candidates = [...dirs.flatMap((d) => exts.map((e) => path.join(d, name + e))), ...extra];
+    for (const c of candidates) {
+      try {
+        await access(c, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+        return c;
+      } catch {}
+    }
+    return null;
+  },
+
+  async fileExists(file) {
+    try {
+      await access(file, constants.F_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
