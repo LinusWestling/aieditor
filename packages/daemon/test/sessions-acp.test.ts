@@ -344,6 +344,43 @@ describe('ACP sessions against the fixture agent', () => {
     await waitIdle(reg, parent.id);
     expect(reg.items(child.id).some((i) => i.kind === 'hub')).toBe(true);
   });
+
+  it('a task sent while the child is starting is delivered once it is up; deliver:false only records', async () => {
+    const { reg } = await make();
+    const parent = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex', backend: 'codex-acp' });
+    await waitIdle(reg, parent.id);
+    const child = await reg.create({
+      repoId: 'r',
+      cwd: repo.dir,
+      provider: 'kimi',
+      backend: 'kimi-acp',
+      parentId: parent.id,
+      origin: 'hub',
+    });
+    expect(reg.get(child.id)?.state).toBe('starting');
+    await reg.deliverHubMessage({
+      fromSessionId: parent.id,
+      toSessionId: child.id,
+      direction: 'task',
+      text: 'Do X',
+    });
+    await reg.waitFor(child.id, ['running'], { timeoutMs: 8000 });
+    await waitIdle(reg, child.id);
+    const agentReplies = () => reg.items(child.id).filter((i) => i.kind === 'agent').length;
+    expect(agentReplies()).toBeGreaterThan(0);
+    const before = agentReplies();
+    await reg.deliverHubMessage({
+      fromSessionId: child.id,
+      toSessionId: parent.id,
+      direction: 'report',
+      text: 'done',
+      deliver: false,
+    });
+    expect(reg.items(parent.id).filter((i) => i.kind === 'hub')).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(reg.get(parent.id)?.state).toBe('idle');
+    expect(agentReplies()).toBe(before);
+  });
 });
 
 async function waitIdle(reg: LiveSessionRegistry, id: string) {

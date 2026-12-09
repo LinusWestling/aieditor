@@ -109,6 +109,8 @@ export interface HubDelivery {
   direction: 'task' | 'report' | 'message';
   /** Untrusted agent text. The registry wraps it in the fixed envelope before delivery. */
   text: string;
+  /** Default true. false: only record the hub item in the transcripts, do not prompt the target (W4 `wait`). */
+  deliver?: boolean;
 }
 
 /** The fixed envelope for agent-to-agent text (ARCHITECTURE §4.5). */

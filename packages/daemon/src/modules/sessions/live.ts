@@ -45,6 +45,8 @@ interface Persisted {
   pendingPrompt?: string;
   /** Notes for the agent, prepended to the next prompt (e.g. "your edit was reverted"). */
   notes?: string[];
+  /** Hub messages that arrived while the backend was starting (not persisted: they also land in notes on failure). */
+  pendingHub?: { text: string; from: string }[];
   /** The user named this session; the CLI's own title (session_info_update) does not replace it. */
   userTitle?: boolean;
 }
@@ -501,7 +503,18 @@ export class LiveSessionRegistry implements SessionRegistry {
       } else if (!['waiting', 'running'].includes(e.summary.state)) {
         this.#update(e, { state: 'idle', statusLine: 'your turn' });
       }
+      for (const m of e.pendingHub?.splice(0) ?? []) {
+        await live.deliverHubMessage(m.text, m.from).catch((err: unknown) => {
+          this.#system(e, 'error', `A hub message could not be delivered: ${String(err)}`, 'hub-failed');
+        });
+      }
     } catch (err) {
+      // Not delivered: keep hub messages for the next prompt or resume.
+      const held = e.pendingHub?.splice(0) ?? [];
+      if (held.length) {
+        e.notes = [...(e.notes ?? []), ...held.map((m) => m.text)];
+        this.#save(e);
+      }
       const data =
         err instanceof RpcFailure ? (err.data as { code?: string; stderr?: string } | undefined) : undefined;
       const msg = err instanceof Error ? err.message : String(err);
@@ -797,9 +810,13 @@ export class LiveSessionRegistry implements SessionRegistry {
       text: msg.text,
       at: item.at,
     });
+    if (msg.deliver === false) return;
     const text = hubEnvelope(from.summary, msg.text);
     if (to.live) await to.live.deliverHubMessage(text, msg.fromSessionId);
-    else {
+    else if (to.starting) {
+      // Hub children start without a prompt and get their task this way: send it once the backend is up.
+      to.pendingHub = [...(to.pendingHub ?? []), { text, from: msg.fromSessionId }];
+    } else {
       to.notes = [...(to.notes ?? []), text];
       this.#save(to);
     }
