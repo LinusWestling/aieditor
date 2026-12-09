@@ -100,7 +100,8 @@ export async function startPreviewProxy(opts: {
         if (typeof loc === 'string') {
           headers.location = loc.replace(
             new RegExp(`^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]):${t.port}`),
-            `http://127.0.0.1:${port}`,
+            // Relative: resolves against whichever origin the browser used (loopback or the remote preview host).
+            '',
           );
         }
         res.writeHead(ur.statusCode ?? 502, headers);
