@@ -22,6 +22,7 @@ import { useDiffSet, useNarrow } from './useDiffSet.ts';
 import { useGit } from './useGit.ts';
 import { baseName, REVIEW_CMD, type ReviewCmd, sendReviewCmd, stateClass, stateLetter } from './util.ts';
 import './review.css';
+import { WorktreeBanner } from '../../features/worktrees/WorktreeBanner.tsx';
 
 type Screen = 'review' | 'log';
 type Sidebar = 'changes' | 'base' | 'files';
@@ -589,6 +590,7 @@ export function ReviewTab({
         </aside>
       )}
       <section className="panel grow" style={{ position: 'relative' }} data-testid="review-tab">
+        {repo.isWorktree && <WorktreeBanner repo={repo} />}
         {bar(titleNode, { view: sidebar === 'files' ? 'edit' : effView, extra: discardBtn })}
         {mainBody}
         {narrow && sidebar === 'changes' && !status.clean && (
