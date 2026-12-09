@@ -156,9 +156,11 @@ async function until<T>(fn: () => T | undefined | Promise<T | undefined>, ms = 5
   }
 }
 
-const pendingFor = (r: Rig, parentId: string) =>
-  until(async () =>
-    ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.parentSessionId === parentId),
+const pendingFor = (r: Rig, parentId: string, ms?: number) =>
+  until(
+    async () =>
+      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.parentSessionId === parentId),
+    ms,
   );
 
 describe('hub MCP server through the stdio shim', () => {
@@ -204,7 +206,9 @@ describe('hub MCP server through the stdio shim', () => {
       worktreeBranch: 'wt/verify-curve',
       baseBranch: 'feat/tide-chart',
       runningChildren: 0,
-      maxRunningChildren: 4,
+      maxRunningChildren: 10,
+      treeRunning: 0,
+      maxRunningTotal: 20,
       parentTitle: 'Tide chart view',
     });
     expect(r.events.some((e) => e.topic === 'hub.spawnRequested')).toBe(true);
@@ -344,7 +348,7 @@ describe('hub MCP server through the stdio shim', () => {
     expect(res.text).toMatch(/depth limit/);
   });
 
-  it('running-children limit: card at the limit, queue until a slot frees, or start anyway', async () => {
+  it('auto-delegate at the limit queues by itself; the spawn starts when a child finishes', async () => {
     const r = await rig();
     await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 2 } });
     const parent = await r.session({ autoDelegate: true });
@@ -355,46 +359,68 @@ describe('hub MCP server through the stdio shim', () => {
     const b = await spawnOne('B');
     expect([a.data.status, b.data.status]).toEqual(['started', 'started']);
 
-    const third = spawnOne('C');
-    const req = await pendingFor(r, parent.id);
-    expect(req).toMatchObject({
-      limitReached: true,
-      runningChildren: 2,
-      reason: 'Limit reached: 2 of 2 children running',
-    });
-    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, queue: true });
-    expect((await third).data).toMatchObject({ status: 'queued', request_id: req.id });
+    // No card: the hub queues it and answers at once.
+    const third = await spawnOne('C');
+    expect(third.data).toMatchObject({ status: 'queued', reason: 'Limit reached: 2 of 2 children running' });
+    const queued = ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'C');
+    expect(queued).toMatchObject({ state: 'queued', limitReached: true });
 
     // Child A finishes → the queued spawn starts.
     await connect(r.rt.launchFor(r.sessions.get(a.data.session_id)!)).tool('report_to_parent', {
       text: 'done',
     });
-    const w = await p.tool('wait', { request_id: req.id, timeout_s: 5 });
+    const w = await p.tool('wait', { request_id: third.data.request_id, timeout_s: 5 });
     expect(w.data).toMatchObject({ status: 'started' });
+  });
+
+  it('auto-delegate off: limit card; queue until a slot frees, or start anyway', async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 1 } });
+    const parent = await r.session({});
+    const p = connect(r.rt.launchFor(parent));
+    const spawnOne = (title: string) =>
+      p.tool('spawn_session', { provider: 'claude', title, task: 'x', worktree: 'parent' });
+    const first = spawnOne('A');
+    await r.call('hub.spawn.respond', { requestId: (await pendingFor(r, parent.id)).id, approve: true });
+    const a = await first;
+    expect(a.data.status).toBe('started');
+
+    const second = spawnOne('B');
+    const req = await until(async () =>
+      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'B'),
+    );
+    expect(req).toMatchObject({ limitReached: true, reason: 'Limit reached: 1 of 1 children running' });
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, queue: true });
+    expect((await second).data).toMatchObject({ status: 'queued', request_id: req.id });
+    await connect(r.rt.launchFor(r.sessions.get(a.data.session_id)!)).tool('report_to_parent', {
+      text: 'done',
+    });
+    expect((await p.tool('wait', { request_id: req.id, timeout_s: 5 })).data).toMatchObject({
+      status: 'started',
+    });
 
     // At the limit again: "Start anyway, this once" passes it because the card showed the limit.
-    const fourth = spawnOne('D');
+    const third = spawnOne('C');
     const req2 = await until(async () =>
-      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'D'),
+      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'C'),
     );
     expect(req2.limitReached).toBe(true);
     await r.call('hub.spawn.respond', { requestId: req2.id, approve: true });
-    expect((await fourth).data.status).toBe('started');
+    expect((await third).data.status).toBe('started');
   });
 
   it('a limit card turns into a normal card when a child finishes (still waits for the user)', async () => {
     const r = await rig();
     await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 1 } });
-    const parent = await r.session({ autoDelegate: true });
+    const parent = await r.session({});
     const p = connect(r.rt.launchFor(parent));
-    const a = await p.tool('spawn_session', {
-      provider: 'claude',
-      title: 'A',
-      task: 'x',
-      worktree: 'parent',
-    });
+    const first = p.tool('spawn_session', { provider: 'claude', title: 'A', task: 'x', worktree: 'parent' });
+    await r.call('hub.spawn.respond', { requestId: (await pendingFor(r, parent.id)).id, approve: true });
+    const a = await first;
     const second = p.tool('spawn_session', { provider: 'claude', title: 'B', task: 'x', worktree: 'parent' });
-    const req = await pendingFor(r, parent.id);
+    const req = await until(async () =>
+      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'B'),
+    );
     expect(req).toMatchObject({ limitReached: true, runningChildren: 1 });
 
     await connect(r.rt.launchFor(r.sessions.get(a.data.session_id)!)).tool('report_to_parent', {
@@ -410,6 +436,54 @@ describe('hub MCP server through the stdio shim', () => {
     expect(r.sessions.list().filter((s) => s.parentId === parent.id)).toHaveLength(1);
     await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
     expect((await second).data.status).toBe('started');
+  });
+
+  it('a child that ends its task turn without report_to_parent: its last reply is the report, it is archived, the queue moves', async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 1 } });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const spawnOne = (title: string) =>
+      p.tool('spawn_session', { provider: 'claude', title, task: 'x', worktree: 'parent' });
+    const a = await spawnOne('A');
+    const b = await spawnOne('B');
+    expect([a.data.status, b.data.status]).toEqual(['started', 'queued']);
+    const childId = a.data.session_id as string;
+    // The fake registry does not emit state changes: play the child's turn on the bus.
+    const move = (state: 'running' | 'idle') => {
+      r.sessions.setState(childId, state);
+      r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
+    };
+    move('running');
+    r.sessions.items(childId).push({ kind: 'agent', id: 'reply', at: new Date().toISOString(), text: '- apps: 8' });
+    move('idle');
+
+    const report = await until(() =>
+      r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId),
+    );
+    expect(report).toMatchObject({ toSessionId: parent.id });
+    expect(report.text).toContain('- apps: 8');
+    await until(() => r.sessions.get(childId)?.archived === true);
+    expect(r.sessions.get(childId)?.state).toBe('done');
+    expect((await p.tool('wait', { request_id: b.data.request_id, timeout_s: 5 })).data).toMatchObject({
+      status: 'started',
+    });
+  });
+
+  it('autoArchive off: a finished child reports but stays in the tree', async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { autoArchive: false } });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const a = await p.tool('spawn_session', { provider: 'claude', title: 'A', task: 'x', worktree: 'parent' });
+    const childId = a.data.session_id as string;
+    for (const state of ['running', 'idle'] as const) {
+      r.sessions.setState(childId, state);
+      r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
+    }
+    await until(() => r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId));
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.sessions.get(childId)?.archived).toBeFalsy();
   });
 
   it('cross-repo reads and messages are refused (D25); same-repo reads return the transcript', async () => {
@@ -750,14 +824,22 @@ describe('W0 hub scenarios against the real hub', () => {
     expect(waited?.rawOutput.reports[0]).toContain('Planned the import');
   }, 30_000);
 
-  it('hub-fanout: four start under auto-delegate, the fifth gets the limit card', async () => {
+  it('hub-fanout: four start under auto-delegate, the fifth is queued by itself', async () => {
     const r = await rig();
+    await r.ctx.settings.patch({ hub: { maxRunningChildren: 4 } });
     const w = mockWorld(r);
     const parent = await r.session({});
     await r.call('hub.autoDelegate.set', { sessionId: parent.id, enabled: true });
     const p = await w.run(parent, '#scenario:hub-fanout');
-    const req = await pendingFor(r, parent.id);
-    expect(req).toMatchObject({ title: 'Import region 5', limitReached: true, runningChildren: 4 });
+    // Four `git worktree add` in a row first: slow on Windows.
+    const req = await pendingFor(r, parent.id, 20_000);
+    expect(req).toMatchObject({
+      title: 'Import region 5',
+      state: 'queued',
+      limitReached: true,
+      runningChildren: 4,
+    });
+    // "Start now" on the queued row passes the limit, like the limit card's "Start anyway".
     expect(r.sessions.list().filter((s) => s.parentId === parent.id)).toHaveLength(4);
     await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
     expect(await p.turn).toEqual({ stopReason: 'end_turn' });
