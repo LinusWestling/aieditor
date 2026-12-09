@@ -74,9 +74,14 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
         ) : (
           <input
             key="filter"
+            // biome-ignore lint/a11y/noAutofocus: opening the switcher is a request to type a repository name
+            autoFocus
             placeholder="Switch repository…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && items[0]) void select(items[0].id);
+            }}
           />
         )}
       </div>
