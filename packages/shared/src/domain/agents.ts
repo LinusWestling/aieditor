@@ -130,6 +130,8 @@ export interface FileChange {
   patch?: string;
   /** True while the edit can still be reverted from the card (ag-revert). */
   revertible: boolean;
+  /** Set once the user reverted this edit from its card. */
+  reverted?: boolean;
 }
 
 export interface ToolCall {

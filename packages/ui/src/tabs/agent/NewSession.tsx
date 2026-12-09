@@ -314,6 +314,16 @@ const BACKEND_LABEL: Record<BackendId, string> = {
   'kimi-acp': 'Kimi ACP',
 };
 
+/** Resume chips mix providers, so they name the CLI itself. */
+const CLI_LABEL: Record<BackendId, string> = {
+  'claude-native': 'Claude Code',
+  'claude-acp': 'Claude Code',
+  'codex-acp': 'Codex',
+  'antigravity-acp': 'Antigravity',
+  'gemini-cli-acp': 'Gemini CLI',
+  'kimi-acp': 'Kimi Code',
+};
+
 /** Resume a past CLI session (session.external.list → session.resume). */
 function ResumeList({
   repoId,
@@ -353,7 +363,7 @@ function ResumeList({
                 onClick={() => setBackend(a.backend)}
               >
                 <Avatar provider={a.provider} size="s" />
-                {BACKEND_LABEL[a.backend]}
+                {CLI_LABEL[a.backend]}
               </button>
             ))}
           </span>

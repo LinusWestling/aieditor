@@ -236,14 +236,12 @@ export class AcpBackend implements AgentBackend {
         fork: Boolean(caps?.fork),
       };
       const active = status?.accounts?.find((a) => a.active) ?? status?.accounts?.[0];
+      // A mock without auth/status counts as signed in; one that answers is taken at its word (ag-login QA).
+      const login = launch.mock && !status ? 'signed-in' : authToLogin(status);
       base.login = {
-        status: launch.mock ? 'signed-in' : authToLogin(status),
-        method: launch.mock
-          ? this.profile.loginMethod
-          : status?.state === 'authenticated'
-            ? this.profile.loginMethod
-            : null,
-        ...(launch.mock ? { plan: 'Mock' } : active ? { plan: active.label } : {}),
+        status: login,
+        method: login === 'signed-in' ? this.profile.loginMethod : null,
+        ...(active && !launch.mock ? { plan: active.label } : {}),
       };
       const cmd = loginCommand(this.profile, launch, init.authMethods ?? []);
       if (cmd) base.loginCommand = cmd;

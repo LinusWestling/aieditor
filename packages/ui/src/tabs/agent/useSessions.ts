@@ -1,11 +1,12 @@
-import type {
-  AgentBackendInfo,
-  ApprovalMode,
-  BackendId,
-  ChatItem,
-  PermissionRequest,
-  SessionState,
-  SessionSummary,
+import {
+  type AgentBackendInfo,
+  type ApprovalMode,
+  type BackendId,
+  type ChatItem,
+  DEFAULT_APPROVAL_MODE,
+  type PermissionRequest,
+  type SessionState,
+  type SessionSummary,
 } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
@@ -117,6 +118,37 @@ export function useAgents() {
     return m;
   }, [agents]);
   return { agents, byBackend, reload: load };
+}
+
+/** Default approval mode for new sessions (Settings → Approvals), kept live. */
+export function useDefaultMode(): ApprovalMode {
+  const { api, conn } = useApp();
+  const [mode, setMode] = useState<ApprovalMode>(DEFAULT_APPROVAL_MODE);
+  useEffect(() => {
+    if (conn !== 'open') return;
+    api
+      .call('settings.get', {})
+      .then((s) => setMode(s.defaultMode))
+      .catch(() => {});
+  }, [api, conn]);
+  useEvent('settings.changed', (s) => setMode(s.defaultMode));
+  return mode;
+}
+
+/** Close a modal on Escape. */
+export function useEscape(onEscape: () => void) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onEscape();
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [onEscape]);
+}
+
+/** Ask the settings surface to open a section; false when nothing listens (then say where it is). */
+export function openSettings(section: 'approvals'): boolean {
+  const detail = { section, accepted: false };
+  window.dispatchEvent(new CustomEvent('app:open-settings', { detail }));
+  return detail.accepted;
 }
 
 /** Tree order: roots by creation, each followed by its children (recursively). */

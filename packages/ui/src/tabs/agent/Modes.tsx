@@ -1,7 +1,8 @@
 import { type AgentBackendInfo, type ApprovalMode, PROVIDERS, type ProviderId } from '@aieditor/shared';
 import { useEffect, useRef } from 'react';
 import { Icon } from '../../design/Icon.tsx';
-import { MODE_ORDER, MODES } from './useSessions.ts';
+import { useApp } from '../../state/app.tsx';
+import { MODE_ORDER, MODES, openSettings, useDefaultMode } from './useSessions.ts';
 
 export function ModePill({ mode, onClick }: { mode: ApprovalMode; onClick: () => void }) {
   return (
@@ -44,6 +45,8 @@ export function ModeMenu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const def = useDefaultMode();
+  const { toast } = useApp();
   useEffect(() => {
     const down = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
@@ -80,7 +83,7 @@ export function ModeMenu({
             <Icon name={MODES[m].icon} size="s" />
             <div>
               <b className="sm">{MODES[m].label}</b>
-              {m === 'accept-edits' && <span className="t3 xs"> default</span>}
+              {m === def && <span className="t3 xs"> default</span>}
               <div className="t3 xs">
                 {off ? (row?.note ?? `${label} has no such mode`) : MODES[m].desc}
                 {!off && row?.note ? ` · ${row.note}` : ''}
@@ -107,6 +110,22 @@ export function ModeMenu({
         ) : null}
         A change applies from the next step. Your {label} config is never edited.
       </div>
+      <button
+        type="button"
+        className="mi"
+        style={{ alignItems: 'center' }}
+        onClick={() => {
+          onClose();
+          if (!openSettings('approvals')) toast('Change the default in Settings → Approvals.');
+        }}
+      >
+        <Icon name="gear" size="s" />
+        <span className="sm">Default for new sessions</span>
+        <span className="m row" style={{ gap: 4, whiteSpace: 'nowrap' }}>
+          {MODES[def].label}
+          <Icon name="cd" size="s" />
+        </span>
+      </button>
     </div>
   );
 }

@@ -1,4 +1,11 @@
-import { APP_NAME, type ApprovalMode, type GitStatus, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import {
+  APP_NAME,
+  type ApprovalMode,
+  type GitStatus,
+  PROVIDERS,
+  type ProviderId,
+  type SessionSummary,
+} from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -8,7 +15,14 @@ import { Composer } from './Composer.tsx';
 import { YoloConfirm } from './Modes.tsx';
 import { NewSessionDialog, providerStatus } from './NewSession.tsx';
 import { SessionRail, SessionTree } from './SessionTree.tsx';
-import { useAgents, useMedia, usePermissions, useSessionList } from './useSessions.ts';
+import {
+  useAgents,
+  useDefaultMode,
+  useEscape,
+  useMedia,
+  usePermissions,
+  useSessionList,
+} from './useSessions.ts';
 
 const lastKey = (repoId: string) => `${APP_NAME}.session.${repoId}`;
 
@@ -22,6 +36,7 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
   const perms = usePermissions();
   const { agents, byBackend, reload } = useAgents();
   const narrow = useMedia('(max-width: 1100px)');
+  const defaultMode = useDefaultMode();
   const [selected, setSelectedState] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | 'new' | 'resume'>(null);
 
@@ -63,12 +78,17 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
     return () => window.removeEventListener('keydown', key);
   }, []);
 
-  const close = async (id: string) => {
-    const s = list.find((x) => x.id === id);
-    if (!s || !window.confirm(`Close “${s.title}”? The CLI stops and the session leaves this list.`)) return;
+  const [closing, setClosing] = useState<SessionSummary | null>(null);
+  const close = (id: string) => setClosing(list.find((x) => x.id === id) ?? null);
+  const cancelClose = useCallback(() => setClosing(null), []);
+  useEscape(cancelClose);
+  const confirmClose = async () => {
+    const s = closing;
+    setClosing(null);
+    if (!s) return;
     try {
-      await api.call('session.close', { sessionId: id });
-      if (selected === id) select(null);
+      await api.call('session.close', { sessionId: s.id });
+      if (selected === s.id) select(null);
     } catch (e) {
       toast((e as Error).message, 'error');
     }
@@ -120,6 +140,33 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
           onCreated={(id) => select(id)}
         />
       )}
+      {closing && (
+        <div className="veil" data-testid="close-modal">
+          <div className="modal" style={{ width: 460 }} role="dialog" aria-modal="true">
+            <div className="hd">
+              <div className="glyph" style={{ width: 36, height: 36, borderRadius: 11 }}>
+                <Icon name="x" />
+              </div>
+              <span className="ttl">Close “{closing.title}”?</span>
+            </div>
+            <div className="bd">
+              <div className="t2 sm">
+                {PROVIDERS[closing.provider].label} stops and the session leaves this list
+                {list.some((x) => x.parentId === closing.id) ? ', with its sub-agents' : ''}. Edits it made
+                stay in your files; review or revert them in Code review.
+              </div>
+            </div>
+            <div className="ft">
+              <button type="button" className="btn" onClick={cancelClose}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" onClick={confirmClose} data-testid="confirm-close">
+                Close session
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {dialog && repo && (
         <NewSessionDialog
           repoId={repo.id}
@@ -128,7 +175,7 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
           agents={agents}
           sessions={list}
           initialTab={dialog}
-          defaultMode="accept-edits"
+          defaultMode={defaultMode}
           onClose={() => setDialog(null)}
           onCreated={(s) => {
             setDialog(null);
@@ -155,7 +202,9 @@ function EmptyState({
   const { api, repo, toast } = useApp();
   const ids = Object.keys(PROVIDERS) as ProviderId[];
   const [provider, setProvider] = useState<ProviderId>('codex');
-  const [mode, setMode] = useState<ApprovalMode>('accept-edits');
+  const def = useDefaultMode();
+  const [picked, setMode] = useState<ApprovalMode | null>(null);
+  const mode = picked ?? def;
   const [yoloAsk, setYoloAsk] = useState(false);
   // Default to the first ready provider once agents are known.
   useEffect(() => {

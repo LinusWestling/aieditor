@@ -132,7 +132,7 @@ export function ToolCard({
 
   if (changes.length) {
     const { a, d } = sumChanges(changes);
-    const reverted = changes.every((c) => !c.revertible);
+    const reverted = changes.length > 0 && changes.every((c) => c.reverted);
     meta = (
       <>
         <span className="acc">+{a}</span> {d > 0 && <span className="bad-t">−{d}</span>} ·{' '}

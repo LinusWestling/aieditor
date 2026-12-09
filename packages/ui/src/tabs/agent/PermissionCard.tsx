@@ -80,7 +80,7 @@ export function PermissionCard({
     ? `Runs in ${cwdLabel}.`
     : req.detail.url
       ? `Fetches ${req.detail.url}.`
-      : req.detail.paths?.length
+      : req.detail.paths?.length && !req.detail.paths.every((p) => req.title.includes(p))
         ? `Touches ${req.detail.paths.join(', ')}.`
         : '';
   const alwaysLabel = allowAlways
@@ -107,6 +107,7 @@ export function PermissionCard({
       <div className="bd stack" style={{ borderTop: command ? 0 : undefined, gap: 'var(--s3)' }}>
         <div className="t2 sm">
           {!command && <span className="mono">{req.title}</span>}
+          {!command && what ? ' · ' : ''}
           {command && req.title !== command ? `“${req.title}” ` : ''}
           {what}
         </div>

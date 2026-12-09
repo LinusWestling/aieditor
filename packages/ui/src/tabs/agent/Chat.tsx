@@ -18,7 +18,7 @@ import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { YoloTag } from './SessionTree.tsx';
 import { DiffLines, patchRows, ToolCard } from './ToolCard.tsx';
-import { isBusy, useTranscript } from './useSessions.ts';
+import { isBusy, useEscape, useTranscript } from './useSessions.ts';
 
 const wtLabel = (s: SessionSummary, repoPath: string | undefined) =>
   !repoPath || s.worktreePath === repoPath ? 'main checkout' : `wt/${s.worktreePath.split(/[\\/]/).pop()}`;
@@ -29,7 +29,7 @@ function changedFiles(items: ChatItem[]) {
   for (const it of items) {
     if (it.kind !== 'tool') continue;
     for (const c of it.toolCall.changes ?? []) {
-      if (!c.revertible && it.toolCall.status === 'completed' && c.additions + c.deletions === 0) continue;
+      if (c.reverted || (it.toolCall.status === 'completed' && c.additions + c.deletions === 0)) continue;
       const f = files.get(c.path) ?? { a: 0, d: 0 };
       f.a += c.additions;
       f.d += c.deletions;
@@ -512,6 +512,13 @@ function RevertModal({
     t: r.t === '+' ? ('-' as const) : r.t === '-' ? ('+' as const) : r.t,
   }));
   const firstLine = rows.find((r) => r.t !== ' ')?.n;
+  const changed = rows.filter((r) => r.t !== ' ');
+  const verb = changed.every((r) => r.t === '-')
+    ? 'Removes'
+    : changed.every((r) => r.t === '+')
+      ? 'Restores'
+      : 'Undoes the change at';
+  useEscape(onDone);
   const others = (call.changes ?? []).filter((c) => c.revertible).length - 1;
   return (
     <div className="veil" data-testid="revert-modal">
@@ -527,7 +534,10 @@ function RevertModal({
             <DiffLines rows={rows.filter((r) => r.t !== ' ')} />
           </div>
           <div className="t2 sm">
-            Restores {firstLine ? `line ${firstLine} of ` : ''}
+            {verb}{' '}
+            {firstLine
+              ? `line${changed.length > 1 ? 's' : ''} ${firstLine}${changed.length > 1 ? '…' : ''} of `
+              : ''}
             <span className="mono">{change.path}</span>
             {others > 0 ? ` and ${others} more file${others === 1 ? '' : 's'} from this step` : ''}. Later
             edits to this file are kept. {label} is told its edit was reverted.

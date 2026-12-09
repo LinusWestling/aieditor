@@ -2,7 +2,8 @@
 // Tiny ACP v1 agent for W2's protocol tests (W0's mock-agent personas cover the full stories).
 // Prompt commands: "edit <file> <text>", "shell <cmd>", "fetch <url>", "sub", "crash", "auth",
 // "rate", "slow", anything else streams a short reply. Env: FIXTURE_MODES (comma list),
-// FIXTURE_ASK_FREE (comma list of modes that never ask), FIXTURE_SIGNED_OUT=1.
+// FIXTURE_ASK_FREE (comma list of modes that never ask), FIXTURE_EDIT_ASK (the one mode
+// that asks before edits; default the first), FIXTURE_SIGNED_OUT=1.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -31,7 +32,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function ask(sessionId, toolCall, kind) {
   if (askFree.has(mode)) return true;
-  if (kind === 'edit' && mode !== modes[0]) return true;
+  if (kind === 'edit' && mode !== (process.env.FIXTURE_EDIT_ASK ?? modes[0])) return true;
   const res = await request('session/request_permission', {
     sessionId,
     toolCall,
@@ -48,7 +49,8 @@ async function prompt(params) {
   const text = params.prompt.map((b) => b.text ?? '').join('');
   const s = params.sessionId;
   cancelled = false;
-  const [cmd, ...rest] = text.trim().split(' ');
+  // Commands sit on the last line; earlier lines may be notes the client prepended.
+  const [cmd, ...rest] = (text.trim().split('\n').at(-1) ?? '').trim().split(' ');
   if (cmd === 'auth') throw { code: -32000, message: 'Authentication required: run `codex login`' };
   if (cmd === 'rate' && rateHits++ === 0)
     throw { code: 429, message: '429 RESOURCE_EXHAUSTED', data: { retryAfter: 1 } };
@@ -63,8 +65,9 @@ async function prompt(params) {
     const abs = path.resolve(cwd, file);
     const oldText = existsSync(abs) ? readFileSync(abs, 'utf8') : null;
     const newText = `${(oldText ?? '').replace(/\n$/, '')}${oldText ? '\n' : ''}${words.join(' ')}\n`;
+    const id = `e${nextId++}`;
     const tc = {
-      toolCallId: 'e1',
+      toolCallId: id,
       title: `Edit ${file}`,
       kind: 'edit',
       status: 'pending',
@@ -72,21 +75,22 @@ async function prompt(params) {
     };
     update(s, { sessionUpdate: 'tool_call', ...tc });
     if (!(await ask(s, tc, 'edit'))) {
-      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'failed' });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' });
       return { stopReason: 'end_turn' };
     }
     writeFileSync(abs, newText);
     update(s, {
       sessionUpdate: 'tool_call_update',
-      toolCallId: 'e1',
+      toolCallId: id,
       status: 'completed',
       content: [{ type: 'diff', path: abs, oldText, newText }],
     });
     return { stopReason: 'end_turn' };
   }
   if (cmd === 'shell' || cmd === 'fetch') {
+    const id = `s${nextId++}`;
     const tc = {
-      toolCallId: 's1',
+      toolCallId: id,
       title: rest.join(' '),
       kind: cmd === 'shell' ? 'execute' : 'fetch',
       status: 'pending',
@@ -96,7 +100,7 @@ async function prompt(params) {
     const ok = await ask(s, tc, cmd);
     if (cancelled) return { stopReason: 'cancelled' };
     if (!ok) {
-      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'failed' });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' });
       update(s, {
         sessionUpdate: 'agent_message_chunk',
         content: { type: 'text', text: 'Denied, skipping.' },
@@ -105,13 +109,13 @@ async function prompt(params) {
     }
     update(s, {
       sessionUpdate: 'tool_call_update',
-      toolCallId: 's1',
+      toolCallId: id,
       status: 'in_progress',
       content: [{ type: 'content', content: { type: 'text', text: 'line 1' } }],
     });
     update(s, {
       sessionUpdate: 'tool_call_update',
-      toolCallId: 's1',
+      toolCallId: id,
       status: 'completed',
       content: [{ type: 'content', content: { type: 'text', text: 'line 1\nline 2' } }],
     });

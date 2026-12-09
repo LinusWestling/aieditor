@@ -596,8 +596,15 @@ export class LiveSessionRegistry implements SessionRegistry {
           this.#update(e, { state: 'error', statusLine: 'limit reached' });
           return;
         }
-        this.#system(e, 'error', err.message, 'agent-error');
-        this.#update(e, { state: 'idle', statusLine: 'error · your turn' });
+        const report = () => {
+          // The process died meanwhile: the crash card (#exited) already explains it.
+          if (e.live !== live || e.closing) return;
+          this.#system(e, 'error', err.message, 'agent-error');
+          this.#update(e, { state: 'idle', statusLine: 'error · your turn' });
+        };
+        // stdout closes a moment before the exit event; give the crash path a chance to win.
+        if (/closed stdout|connection closed/i.test(err.message)) setTimeout(report, 500);
+        else report();
       },
     );
   }
@@ -871,7 +878,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     const call: ToolCall = {
       ...item.toolCall,
       changes: item.toolCall.changes?.map((c) =>
-        plan.some((p) => p.rel === c.path) ? { ...c, revertible: false } : c,
+        plan.some((p) => p.rel === c.path) ? { ...c, revertible: false, reverted: true } : c,
       ),
     };
     this.#item(e, 'replace', { ...item, toolCall: call });
