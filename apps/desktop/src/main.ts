@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_ID, APP_NAME, envVar } from '@aieditor/shared';
+import { versionFromGit } from '@aieditor/shared/version';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell, utilityProcess } from 'electron';
 import { installMenu } from './menu.ts';
 import { createUpdater, type UpdateEvent } from './updater.ts';
@@ -60,6 +61,9 @@ function requestQuit(): void {
 }
 
 // Daemon entry: the bundled file next to the app resources when packaged, the workspace build in dev.
+// One version everywhere: an installer carries its release tag; a checkout asks git for the latest tag.
+const appVersion = app.isPackaged ? app.getVersion() : (versionFromGit(here) ?? app.getVersion());
+
 function daemonEntry(): string {
   return app.isPackaged
     ? path.join(process.resourcesPath, 'daemon', 'daemon.mjs')
@@ -87,7 +91,7 @@ function startDaemon(): Promise<number> {
       [envVar('DESKTOP_TOKEN')]: token,
       [envVar('DATA_DIR')]: app.getPath('userData'),
       [envVar('UI_DIR')]: uiDir,
-      [envVar('VERSION')]: app.getVersion(),
+      [envVar('VERSION')]: appVersion,
       [envVar('PORT')]: '0',
     },
   });
@@ -199,7 +203,7 @@ ipcMain.handle('desktop:revealPath', async (_e, p: unknown) => {
 });
 ipcMain.on('desktop:quit', quitNow);
 ipcMain.on('desktop:appVersion', (e) => {
-  e.returnValue = app.getVersion();
+  e.returnValue = appVersion;
 });
 ipcMain.on('desktop:menu-subscribe', (_e, delta: number) => {
   menuSubscribers = Math.max(0, menuSubscribers + (delta > 0 ? 1 : -1));

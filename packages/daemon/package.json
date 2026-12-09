@@ -1,6 +1,6 @@
 {
   "name": "@aieditor/daemon",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "main": "./dist/main.js",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json"
   },
   "dependencies": {
-    "@aieditor/shared": "0.1.0",
+    "@aieditor/shared": "*",
     "@xterm/headless": "^6.0.0",
     "node-pty": "^1.1.0",
     "ws": "^8.23.1",

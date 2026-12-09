@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: {
     alias: {
+      '@aieditor/shared/version': fileURLToPath(new URL('./packages/shared/src/version.ts', import.meta.url)),
       '@aieditor/shared': fileURLToPath(new URL('./packages/shared/src/index.ts', import.meta.url)),
     },
   },
