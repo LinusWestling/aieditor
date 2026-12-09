@@ -2,6 +2,7 @@ import type { GitBranch } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import { PortalPop } from './PortalPop.tsx';
 
 const isDefault = (n: string) => n === 'main' || n === 'master';
 
@@ -18,12 +19,14 @@ export function defaultBase(branches: GitBranch[], current: string | null): stri
 
 /** Base-branch selector popover (cr-base). The choice is remembered per repo and branch by the caller. */
 export function BasePicker({
+  anchor,
   current,
   chosen,
   upstream,
   onPick,
   onClose,
 }: {
+  anchor: HTMLElement | null;
   current: string | null;
   chosen: string | null;
   upstream: string | null | undefined;
@@ -40,7 +43,7 @@ export function BasePicker({
     .filter((b) => b.name !== current && b.name.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => Number(isDefault(b.name)) - Number(isDefault(a.name)));
   return (
-    <div className="pop" style={{ left: 8, top: 44, width: 300 }} data-testid="base-picker">
+    <PortalPop anchor={anchor} width={300} onClose={onClose} testId="base-picker">
       <label className="in" style={{ margin: 2 }}>
         <Icon name="search" size="s" />
         <input
@@ -81,6 +84,6 @@ export function BasePicker({
           </button>
         ))}
       </div>
-    </div>
+    </PortalPop>
   );
 }

@@ -17,3 +17,16 @@ html[data-theme=light]{--cm-kw:#7a3bd6;--cm-str:#1d7a3c;--cm-num:#b35c00;--cm-fn
 .bad-t{color:var(--bad)}.warn-t{color:var(--warn)}
 select.pill{appearance:none;-webkit-appearance:none;padding-right:var(--s2);cursor:pointer;color:var(--text)}
 select.pill option{background:var(--pop);color:var(--text)}
+
+/* Buttons used as list rows: strip native button chrome so they match the wireframe rows. */
+button.it,
+button.frow {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  width: 100%;
+}
+button.it:hover:not(:disabled),
+button.frow:hover:not(:disabled) {
+  background: var(--hover, var(--bg-hover, rgba(127, 127, 127, 0.12)));
+}

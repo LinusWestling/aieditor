@@ -119,7 +119,8 @@ export function ReviewTab({
   const [busy, setBusy] = useState(false);
   const [fsTick, setFsTick] = useState(0);
   const [dirty, setDirty] = useState(false);
-  const basePop = usePopover();
+  const [baseOpen, setBaseOpen] = useState(false);
+  const [baseAnchor, setBaseAnchor] = useState<HTMLElement | null>(null);
 
   const setView = (v: View) => {
     setViewState(v);
@@ -161,7 +162,7 @@ export function ReviewTab({
         localStorage.setItem(baseKey(repoId, branchName), b);
       } catch {}
     }
-    basePop.setOpen(false);
+    setBaseOpen(false);
     setSidebar('base');
     setSel(null);
     setScreen('review');
@@ -311,13 +312,13 @@ export function ReviewTab({
       else if (cmd === 'base') {
         setScreen('review');
         setSidebar('base');
-        setTimeout(() => basePop.setOpen(true), 0);
+        setTimeout(() => setBaseOpen(true), 0);
       } else if (cmd === 'discard-all')
         setModal({ discard: { kind: 'all', count: status?.entries.length ?? 0 } });
     };
     window.addEventListener(REVIEW_CMD, on);
     return () => window.removeEventListener(REVIEW_CMD, on);
-  }, [status?.entries.length, basePop.setOpen]);
+  }, [status?.entries.length]);
 
   const bar = (title: React.ReactNode, o: { view?: View | undefined; extra?: React.ReactNode } = {}) => (
     <ReviewBar
@@ -389,7 +390,7 @@ export function ReviewTab({
   }
 
   const counts = status.counts;
-  const changedCount = stagedList.length + unstagedList.length;
+  const changedCount = status.entries.length;
   const editing = effView === 'edit' || sidebar === 'files';
   const editPath = sidebar === 'files' ? browsePath : sel?.path;
   const editable = editPath && !(file?.status === 'deleted' && sidebar !== 'files');
@@ -532,26 +533,26 @@ export function ReviewTab({
             >
               <Icon name="folder" size="s" />
             </button>
-            <span ref={basePop.ref}>
-              <button
-                type="button"
-                className="btn icon sm ghost"
-                title="Choose base branch"
-                onClick={basePop.toggle}
-                data-testid="base-btn"
-              >
-                <Icon name="branch" size="s" />
-              </button>
-              {basePop.open && (
-                <BasePicker
-                  current={branchName}
-                  chosen={baseRef}
-                  upstream={head?.upstream}
-                  onPick={chooseBase}
-                  onClose={() => basePop.setOpen(false)}
-                />
-              )}
-            </span>
+            <button
+              type="button"
+              className="btn icon sm ghost"
+              title="Choose base branch"
+              ref={setBaseAnchor}
+              onClick={() => setBaseOpen((o) => !o)}
+              data-testid="base-btn"
+            >
+              <Icon name="branch" size="s" />
+            </button>
+            {baseOpen && (
+              <BasePicker
+                anchor={baseAnchor}
+                current={branchName}
+                chosen={baseRef}
+                upstream={head?.upstream}
+                onPick={chooseBase}
+                onClose={() => setBaseOpen(false)}
+              />
+            )}
           </div>
           <div className="fill">
             <div className="scroll">
