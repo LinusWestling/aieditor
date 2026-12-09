@@ -83,6 +83,63 @@ export function toolChanges(name: string, input: Input, cwd: string): FileChange
   return [{ path: rel, additions, deletions, revertible: false }];
 }
 
+interface Hunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+const isHunk = (h: unknown): h is Hunk => {
+  const x = h as Hunk;
+  return (
+    typeof x === 'object' &&
+    x !== null &&
+    [x.oldStart, x.oldLines, x.newStart, x.newLines].every((n) => Number.isInteger(n) && n >= 0) &&
+    Array.isArray(x.lines) &&
+    x.lines.every((l) => typeof l === 'string' && /^[ +\-\\]/.test(l))
+  );
+};
+
+/**
+ * Revertible changes from an edit's PostToolUse `tool_response` (best effort: Claude Code's
+ * `structuredPatch` hunks, or `type: 'create'` + `content` for a new file). Anything that does not
+ * look exactly like that keeps the counts-only change from PreToolUse.
+ */
+export function changesFromResponse(
+  name: string,
+  input: Input,
+  response: unknown,
+  cwd: string,
+): FileChange[] | undefined {
+  const r = response as Input | null;
+  const p = toolPath(input);
+  if (!r || typeof r !== 'object' || !p || toolKind(name) !== 'edit') return undefined;
+  if (path.isAbsolute(p) && !isWithin(cwd, p)) return undefined;
+  const rel = path.isAbsolute(p) ? path.relative(cwd, p) : p;
+  const head = (from: string) => `--- ${from}\n+++ b/${rel}\n`;
+  if (r.type === 'create' && typeof r.content === 'string') {
+    const body = r.content.endsWith('\n') ? r.content.slice(0, -1) : r.content;
+    const lines = r.content === '' ? [] : body.split('\n');
+    const patch = `${head('/dev/null')}@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n`;
+    return [{ path: rel, additions: lines.length, deletions: 0, patch, revertible: lines.length > 0 }];
+  }
+  const hunks = r.structuredPatch;
+  if (!Array.isArray(hunks) || hunks.length === 0 || !hunks.every(isHunk)) return undefined;
+  let additions = 0;
+  let deletions = 0;
+  let patch = head(`a/${rel}`);
+  for (const h of hunks) {
+    patch += `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@\n${h.lines.join('\n')}\n`;
+    for (const l of h.lines) {
+      if (l.startsWith('+')) additions++;
+      else if (l.startsWith('-')) deletions++;
+    }
+  }
+  return [{ path: rel, additions, deletions, patch, revertible: true }];
+}
+
 export function permissionKind(name: string, input: Input, cwd: string): PermissionKind {
   const kind = toolKind(name);
   if (kind === 'execute') return 'shell';

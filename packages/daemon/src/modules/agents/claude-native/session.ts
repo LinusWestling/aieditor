@@ -32,6 +32,7 @@ import {
   writeSessionFiles,
 } from './settings.ts';
 import {
+  changesFromResponse,
   OPT_ALLOW,
   OPT_ALWAYS,
   OPT_DENY,
@@ -663,6 +664,8 @@ export class NativeSession implements BackendSession, HookTarget {
         output: failed ? (str(p.error) ?? call.output) : (responseText(p.tool_response) ?? call.output),
         endedAt: now(),
       };
+      const changes = failed ? undefined : changesFromResponse(name, input, p.tool_response, this.#opts.cwd);
+      if (changes) done.changes = changes;
       emitTool(this.#sinkFor(agentId).sink, done);
     }
     if (!agentId && this.#perms.size === 0 && this.#state === 'waiting')

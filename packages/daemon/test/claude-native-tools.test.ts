@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { reverseApply } from '../src/modules/agents/acp/diff.ts';
+import { changesFromResponse } from '../src/modules/agents/claude-native/tools.ts';
+
+const cwd = '/repo';
+
+describe('revertible changes from PostToolUse (native Revert)', () => {
+  it('Edit: structuredPatch becomes a patch that reverseApply undoes', () => {
+    const before = 'a\nb\nc\nd\n';
+    const after = 'a\nB1\nB2\nc\nd\n';
+    const [c] =
+      changesFromResponse(
+        'Edit',
+        { file_path: '/repo/src/x.ts', old_string: 'b', new_string: 'B1\nB2' },
+        {
+          filePath: '/repo/src/x.ts',
+          structuredPatch: [
+            { oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B1', '+B2', ' c'] },
+          ],
+        },
+        cwd,
+      ) ?? [];
+    expect(c).toMatchObject({ path: 'src/x.ts', additions: 2, deletions: 1, revertible: true });
+    expect(reverseApply(after, c?.patch ?? '')).toEqual({ text: before });
+  });
+
+  it('Write create: reverting deletes the new file', () => {
+    const [c] =
+      changesFromResponse(
+        'Write',
+        { file_path: '/repo/n.md', content: 'x\ny\n' },
+        { type: 'create', content: 'x\ny\n', structuredPatch: [] },
+        cwd,
+      ) ?? [];
+    expect(c).toMatchObject({ path: 'n.md', additions: 2, revertible: true });
+    expect(reverseApply('x\ny\n', c?.patch ?? '')).toEqual({ deleteFile: true });
+  });
+
+  it('unknown shapes, paths outside the checkout and non-edit tools give nothing', () => {
+    expect(
+      changesFromResponse('Edit', { file_path: '/repo/a' }, { structuredPatch: [{ lines: 'x' }] }, cwd),
+    ).toBeUndefined();
+    expect(changesFromResponse('Edit', { file_path: '/repo/a' }, 'ok', cwd)).toBeUndefined();
+    expect(
+      changesFromResponse(
+        'Edit',
+        { file_path: '/etc/hosts' },
+        { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] },
+        cwd,
+      ),
+    ).toBeUndefined();
+    expect(changesFromResponse('Bash', { command: 'ls' }, { stdout: '' }, cwd)).toBeUndefined();
+  });
+});
