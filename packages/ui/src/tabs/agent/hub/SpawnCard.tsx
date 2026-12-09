@@ -1,6 +1,7 @@
 import { PROVIDERS, type ProviderId, type SpawnRequest } from '@aieditor/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import { usePopover } from '../../../shell/usePopover.ts';
 import { useApp } from '../../../state/app.tsx';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
@@ -21,8 +22,8 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pickAgent, setPickAgent] = useState(false);
-  const pickRef = useRef<HTMLDivElement>(null);
+  // Agent picker: closes on outside click and Escape.
+  const pick = usePopover();
 
   useEffect(() => setAutoDelegate(!!req.parentAutoDelegate), [req.parentAutoDelegate]);
 
@@ -150,19 +151,19 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
             Agent
           </span>
           <div className="row" style={{ flexWrap: 'wrap' }}>
-            <div ref={pickRef} style={{ position: 'relative' }}>
+            <div ref={pick.ref} style={{ position: 'relative' }}>
               <button
                 type="button"
                 className="pill"
                 style={{ height: 28 }}
-                onClick={() => setPickAgent((o) => !o)}
+                onClick={() => pick.toggle()}
                 data-testid="spawn-agent"
               >
                 <Avatar provider={provider} size="s" />
                 {PROVIDERS[provider].label}
                 <Icon name="cd" size="s" />
               </button>
-              {pickAgent && (
+              {pick.open && (
                 <div className="pop" style={{ top: 32, left: 0, width: 200 }}>
                   {PROVIDER_IDS.map((p) => (
                     <button
@@ -171,7 +172,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
                       className={`it${p === provider ? ' on' : ''}`}
                       onClick={() => {
                         setProvider(p);
-                        setPickAgent(false);
+                        pick.setOpen(false);
                       }}
                     >
                       <Avatar provider={p} size="s" />
@@ -278,7 +279,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
             </button>
           )}
           {kimi && !queued && (
-            <button type="button" className="btn" onClick={() => setPickAgent(true)}>
+            <button type="button" className="btn" onClick={() => pick.setOpen(true)}>
               Use another agent…
             </button>
           )}

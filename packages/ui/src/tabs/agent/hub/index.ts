@@ -4,11 +4,13 @@
  * - <HubItemCard item viewer sessions onOpenSession /> for every ChatItem of kind 'hub'
  * - <AutoDelegateControl session sessions menuButton /> in the chat header
  * - <ChildBreadcrumb session sessions onOpenSession /> in a child's chat header (ag-child)
- * - <HandoffDialog session onClose onStarted /> from the limit banner (ag-limit → ag-handoff)
+ * - <HandoffDialog session onClose onStarted /> from the limit banner (ag-limit → ag-handoff):
+ *   <HandoffHost sessions /> in the Agent tab opens it on the strip's `app:handoff` event
  */
 export { AutoDelegateControl } from './AutoDelegate.tsx';
 export { ChildBreadcrumb } from './ChildBreadcrumb.tsx';
 export { HandoffDialog } from './HandoffDialog.tsx';
+export { HANDOFF_EVENT, type HandoffEventDetail, HandoffHost, requestHandoff } from './HandoffHost.tsx';
 export { HubItemCard } from './HubItemCard.tsx';
 export { SpawnCard, SpawnCards, TaskQuote } from './SpawnCard.tsx';
-export { liveHubChildren, useRepoSessions, useSpawnRequests } from './useHub.ts';
+export { liveHubChildren, reportedChildren, useRepoSessions, useSpawnRequests } from './useHub.ts';

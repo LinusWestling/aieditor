@@ -114,7 +114,11 @@ export function HandoffDialog({
                   aria-label="Same checkout"
                   onClick={() => setOwnWorktree((v) => !v)}
                 />
-                Same checkout · {PROVIDERS[session.provider].label} is paused, so no clash
+                {session.state === 'running' || session.state === 'starting'
+                  ? `Same checkout · ${PROVIDERS[session.provider].label} is still working here: stop it or untick for a worktree`
+                  : session.state === 'waiting'
+                    ? `Same checkout · ${PROVIDERS[session.provider].label} is paused, so no clash`
+                    : `Same checkout · ${PROVIDERS[session.provider].label} is idle, so no clash`}
               </label>
             </div>
           </div>

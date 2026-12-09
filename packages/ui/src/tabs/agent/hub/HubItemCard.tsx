@@ -73,7 +73,7 @@ export function HubItemCard({
         </span>
         <span className="sp" />
         {other && (
-          <button type="button" className="meta acc" onClick={() => onOpenSession?.(other.id)}>
+          <button type="button" className="meta ag-link acc" onClick={() => onOpenSession?.(other.id)}>
             {other.title}
           </button>
         )}

@@ -14,17 +14,20 @@ export function AutoDelegateControl({
   session,
   sessions,
   menuButton,
+  reported,
 }: {
   session: SessionSummary;
   sessions: SessionSummary[];
   /** Also render the "…" session-menu button that opens the popover (chat header). */
   menuButton?: boolean;
+  /** Children that reported back (see reportedChildren); they no longer count as running. */
+  reported?: ReadonlySet<string>;
 }) {
   const { api, toast } = useApp();
   const pop = usePopover();
   const settings = useRpc('settings.get', {});
   const limits = settings.data?.hub ?? { maxDepth: 2, maxRunningChildren: 4 };
-  const running = liveHubChildren(sessions, session.id).length;
+  const running = liveHubChildren(sessions, session.id, reported).length;
   const isDesktop = api.role === 'desktop';
 
   const toggle = async () => {
