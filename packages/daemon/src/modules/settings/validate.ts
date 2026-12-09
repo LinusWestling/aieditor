@@ -56,6 +56,8 @@ const FULL = {
     .object({
       maxDepth: z.number().int().min(1).max(HUB_LIMITS.maxDepth),
       maxRunningChildren: z.number().int().min(1).max(HUB_LIMITS.maxRunningChildren),
+      maxRunningTotal: z.number().int().min(1).max(HUB_LIMITS.maxRunningTotal),
+      autoArchive: z.boolean(),
     })
     .strict(),
   worktreeRoot: absoluteOrSibling,
@@ -78,7 +80,12 @@ const PATCH_NESTED: Record<Nested, z.ZodType> = {
   perProviderMode: z.object(shape(PROVIDERS, mode.nullable())).partial().strict(),
   backends: z.object(shape(BACKENDS, backendEntry.nullable())).partial().strict(),
   hub: z
-    .object({ maxDepth: FULL.hub.shape.maxDepth, maxRunningChildren: FULL.hub.shape.maxRunningChildren })
+    .object({
+      maxDepth: FULL.hub.shape.maxDepth,
+      maxRunningChildren: FULL.hub.shape.maxRunningChildren,
+      maxRunningTotal: FULL.hub.shape.maxRunningTotal,
+      autoArchive: FULL.hub.shape.autoArchive,
+    })
     .partial()
     .strict(),
   remote: z
@@ -139,6 +146,12 @@ export function normalizeStored(stored: unknown, defaults: Settings): Settings {
     let v = (stored as Record<string, unknown>)[key];
     if (v === undefined) continue;
     if ((key === 'hub' || key === 'remote') && typeof v === 'object' && v !== null) {
+      const old = v as Record<string, unknown>;
+      // Files written before the tree limit existed still carry the old default of 4 children:
+      // that was never the user's pick, so it moves up to the new default.
+      if (key === 'hub' && old.maxRunningTotal === undefined && old.maxRunningChildren === 4) {
+        v = { ...old, maxRunningChildren: defaults.hub.maxRunningChildren };
+      }
       v = { ...(defaults[key] as object), ...(v as object) };
     }
     const parsed = FULL[key].safeParse(v);

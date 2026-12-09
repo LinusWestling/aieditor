@@ -42,21 +42,51 @@ function quitNow(): void {
   app.quit();
 }
 
+let nativeAsking = false;
+
 /**
  * User asked to quit (menu, window close, dock, Cmd+Q). The renderer owns the "Quit?" modal (sh-quit) and
- * calls `desktopBridge.quit()` on confirm. Safety nets quit at once when the renderer cannot answer
- * (not loaded, crashed, unresponsive, nobody listening) or when the user asks twice within 3 s.
+ * calls `desktopBridge.quit()` on confirm. When the renderer cannot answer (not loaded, crashed,
+ * unresponsive, nobody listening) or the user asks again within 3 s (the modal may be stuck behind a
+ * busy UI), a native dialog asks instead. Quitting stops every session, so it is never silent: a
+ * laggy window once turned an innocent close into a quit that took all running agents with it.
  */
 function requestQuit(): void {
-  const now = Date.now();
-  const canAsk = !!win && !win.isDestroyed() && uiReady && !uiUnresponsive && menuSubscribers > 0;
-  const repeated = now - lastQuitAsk < 3000;
-  lastQuitAsk = now;
-  if (quitConfirmed || !canAsk || repeated) {
+  if (quitConfirmed) {
     quitNow();
     return;
   }
-  send('desktop:menu', { action: 'quit' });
+  const hasWindow = !!win && !win.isDestroyed();
+  if (!hasWindow) {
+    quitNow();
+    return;
+  }
+  const now = Date.now();
+  const canAsk = uiReady && !uiUnresponsive && menuSubscribers > 0;
+  const repeated = now - lastQuitAsk < 3000;
+  lastQuitAsk = now;
+  if (canAsk && !repeated) {
+    send('desktop:menu', { action: 'quit' });
+    return;
+  }
+  if (nativeAsking) return;
+  nativeAsking = true;
+  void dialog
+    .showMessageBox(win as BrowserWindow, {
+      type: 'warning',
+      buttons: ['Cancel', 'Quit'],
+      defaultId: 0,
+      cancelId: 0,
+      title: APP_NAME,
+      message: `Quit ${APP_NAME}?`,
+      detail: 'Running agent sessions, dev servers and remote access stop.',
+    })
+    .then((r) => {
+      if (r.response === 1) quitNow();
+    })
+    .finally(() => {
+      nativeAsking = false;
+    });
 }
 
 // Daemon entry: the bundled file next to the app resources when packaged, the workspace build in dev.
