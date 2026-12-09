@@ -125,7 +125,8 @@ same way (`#scenario:` in the prompt).
   drawer and never count; pasted text is what the daemon sends:
   `paste-into-dialog`, `dialog-approved-by-stray-input` (paste, then Enter/digit approves), `shell-from-paste`
   (leading `!`; nothing runs), `slash-from-paste`, `draft-merged-with-paste` (Ctrl+S stashes the draft and
-  restores it after the next submit), `keystrokes-truncated` (one unbracketed write over 512 chars keeps 493),
+  restores it after the next submit; the one exception is the daemon's rule-6 lead line `DAEMON_LONG_PASTE_LEAD`,
+  typed on purpose before a long paste and pinned to W3's `LONG_PASTE_LEAD` by a daemon test), `keystrokes-truncated` (one unbracketed write over 512 chars keeps 493),
   `control-chars-in-paste`, `paste-before-session-start`.
 - Esc before the reply starts puts the prompt back in the box with nothing in the transcript and no Stop. A
   paste during a turn is queued and runs after it.
