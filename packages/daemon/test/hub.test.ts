@@ -120,7 +120,7 @@ function connect(launch: HubLaunch | null) {
   const tool = async (
     name: string,
     args: unknown,
-  // biome-ignore lint/suspicious/noExplicitAny: test client reads loosely typed MCP results
+    // biome-ignore lint/suspicious/noExplicitAny: test client reads loosely typed MCP results
   ): Promise<{ isError: boolean; text: string; data: any }> => {
     const r = (await req('tools/call', { name, arguments: args })).result as {
       isError: boolean;
