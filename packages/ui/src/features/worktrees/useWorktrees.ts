@@ -1,0 +1,92 @@
+import type { WorktreeInfo } from '@aieditor/shared';
+import { useCallback, useState } from 'react';
+import { isNotImplemented, useEvent, useRpc } from '../../api/hooks.ts';
+import { useApp } from '../../state/app.tsx';
+import { mergeBack } from './mergeBack.ts';
+
+/** Worktrees of the current repo (main checkout first), refreshed on git and session changes. */
+export function useWorktrees(repoId: string | undefined) {
+  const rpc = useRpc('worktree.list', repoId ? { repoId } : null);
+  const reload = rpc.reload;
+  useEvent('git.changed', () => reload());
+  useEvent('session.created', () => reload());
+  useEvent('repo.updated', () => reload());
+  return {
+    list: rpc.data ?? [],
+    error: rpc.error && !isNotImplemented(rpc.error) ? rpc.error : undefined,
+    reload,
+  };
+}
+
+/** Actions on a worktree: open it in Code review, merge it back, discard it. */
+export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
+  const { api, setRepo, setTab, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+
+  const openInReview = useCallback(
+    async (repoId: string | undefined) => {
+      if (!repoId) return;
+      try {
+        setRepo(await api.call('repo.get', { repoId }));
+        setTab('review');
+      } catch (e) {
+        toast((e as Error).message, 'error');
+      }
+    },
+    [api, setRepo, setTab, toast],
+  );
+
+  const merge = useCallback(
+    async (wt: WorktreeInfo) => {
+      setBusy(true);
+      try {
+        const r = await mergeBack(api, wt, all);
+        await openInReview(r.targetRepoId);
+        toast(
+          r.merge.ok
+            ? `Merged ${wt.branch} into ${wt.baseBranch}${r.committed ? ' (committed its changes first)' : ''}`
+            : `Merge stopped: ${r.merge.stderr.trim() || r.merge.stdout.trim() || r.merge.command}`,
+          r.merge.ok ? 'info' : 'error',
+        );
+        reload?.();
+      } catch (e) {
+        toast((e as Error).message, 'error');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api, all, openInReview, reload, toast],
+  );
+
+  const discard = useCallback(
+    async (wt: WorktreeInfo, mainRepoId: string) => {
+      setBusy(true);
+      try {
+        const r = await api.call('worktree.remove', {
+          repoId: mainRepoId,
+          path: wt.path,
+          force: true,
+          deleteBranch: true,
+        });
+        if (!r.ok) throw new Error(r.stderr || `${r.command} failed`);
+        await openInReview(mainRepoId);
+        toast(`Discarded ${wt.branch ?? 'worktree'}`);
+        reload?.();
+      } catch (e) {
+        toast((e as Error).message, 'error');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api, openInReview, reload, toast],
+  );
+
+  return { busy, openInReview, merge, discard };
+}
+
+/** Short state for a worktree row: "1 changed", "2 ahead · ready to merge", "clean". */
+export function worktreeState(w: WorktreeInfo): { dot: 'wait' | 'done' | 'idle'; text: string } {
+  if (w.changed) return { dot: 'wait', text: `${w.changed} changed` };
+  if (w.ahead) return { dot: 'done', text: 'ready to merge' };
+  return { dot: 'idle', text: 'clean' };
+}

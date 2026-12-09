@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { isNotImplemented, useRpc } from '../api/hooks.ts';
+import { useRpc } from '../api/hooks.ts';
 import { Icon } from '../design/Icon.tsx';
+import { WorktreeSection } from '../features/worktrees/WorktreeSection.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
 
-/** sh-switcher: repositories with status, plus the current repo's worktrees (worktrees: W4). */
+/** sh-switcher: repositories with status, plus the current repo's worktrees (W4: features/worktrees). */
 export function RepoSwitcher({ onClose }: { onClose: () => void }) {
   const { api, repo, setRepo, toast } = useApp();
   const recent = useRpc('repo.recent', {});
-  const worktrees = useRpc('worktree.list', repo ? { repoId: repo.id } : null);
   const [q, setQ] = useState('');
   const [typing, setTyping] = useState(false);
   const isDesktop = api.role === 'desktop';
@@ -81,20 +81,7 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
           Open folder…
         </button>
       )}
-      {repo && worktrees.data && worktrees.data.length > 0 && (
-        <>
-          <div className="cap">Worktrees of {repo.name}</div>
-          {worktrees.data.map((w) => (
-            <div key={w.path} className="it">
-              <Icon name="wt" size="s" />
-              <span className="mono sm">{w.isMain ? 'main checkout' : w.branch}</span>
-            </div>
-          ))}
-        </>
-      )}
-      {worktrees.error && !isNotImplemented(worktrees.error) && (
-        <div className="it bad-t xs">{worktrees.error.message}</div>
-      )}
+      {repo && <WorktreeSection repo={repo} onClose={onClose} />}
     </div>
   );
 }
