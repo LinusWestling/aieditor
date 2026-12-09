@@ -207,7 +207,7 @@ html[data-theme=light] .ln .kw{color:#7a3bd6}html[data-theme=light] .ln .str{col
 .us.live{border-color:transparent;background:linear-gradient(var(--us-bg),var(--us-bg)) padding-box,linear-gradient(90deg,var(--ac-line),var(--line-2) 45%,var(--line-2) 60%,color-mix(in srgb,var(--p-cx) 50%,transparent)) border-box;border:1px solid transparent}
 html[data-theme=dark]{--us-bg:#0b0e12}html[data-theme=light]{--us-bg:#fff}
 .us .sec{display:flex;align-items:center;gap:var(--s2);flex:none}
-.us.compact{gap:10px}.us.compact .steps i{width:13px}
+.us.compact{gap:8px;padding:0 var(--s2) 0 var(--s3);overflow:hidden}.us.compact .steps i{width:13px}
 .us .div{width:1px;height:18px;background:var(--line-2);flex:none}
 .us b{font-weight:650}
 .steps{display:flex;gap:3px}

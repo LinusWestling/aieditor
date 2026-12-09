@@ -410,38 +410,45 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
               </>
             )}
           </span>
-          <span className="div" />
-          <span className="sec" data-testid="usage-ctx">
-            {ctx ? (
-              <>
-                <span
-                  className="bar"
-                  style={{
-                    ['--v' as string]: `${ctx.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : 0}%`,
-                    ['--bc' as string]: '#7aa7ff',
-                  }}
-                />
-                <b>{fmtTokens(ctx.usedTokens)}</b>
-                <span className="t3">ctx</span>
-              </>
-            ) : (
-              <>
-                <span className="bar meter na" style={{ flex: 'none' }} />
-                <span className="t3">ctx n/a</span>
-              </>
-            )}
-          </span>
-          <span className="div" />
-          <span className="sec" data-testid="usage-cache">
-            {cache ? (
-              <>
-                <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} />
-                <span className="t2">{cache}</span>
-              </>
-            ) : (
-              <span className="t3">cache —</span>
-            )}
-          </span>
+          {/* Narrow screens keep state, window and the provider chips; the panel has the rest. */}
+          {!narrow && (
+            <>
+              <span className="div" />
+              <span className="sec" data-testid="usage-ctx">
+                {ctx ? (
+                  <>
+                    {
+                      <span
+                        className="bar"
+                        style={{
+                          ['--v' as string]: `${ctx.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : 0}%`,
+                          ['--bc' as string]: '#7aa7ff',
+                        }}
+                      />
+                    }
+                    <b>{fmtTokens(ctx.usedTokens)}</b>
+                    <span className="t3">ctx</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="bar meter na" style={{ flex: 'none' }} />
+                    <span className="t3">ctx n/a</span>
+                  </>
+                )}
+              </span>
+              <span className="div" />
+              <span className="sec" data-testid="usage-cache">
+                {cache ? (
+                  <>
+                    <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} title={`cache ${cache}`} />
+                    {!narrow && <span className="t2">{cache}</span>}
+                  </>
+                ) : (
+                  <span className="t3">cache —</span>
+                )}
+              </span>
+            </>
+          )}
           <span className="sp" />
           <span className="sec" style={{ gap: 4 }}>
             {narrow ? (
