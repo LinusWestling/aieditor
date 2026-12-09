@@ -1,23 +1,43 @@
-import { APP_NAME, PROVIDERS, type ProviderId, type ThemePref } from '@aieditor/shared';
+import { APP_NAME, PROVIDERS, type ProviderId, type ProviderUsage, type ThemePref } from '@aieditor/shared';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
+import { useAgents } from '../features/settings/useAgents.ts';
+import { fmtMoney, roundPct } from '../features/usage/format.ts';
+import { Meter } from '../features/usage/UsagePanel.tsx';
+import { useUsage } from '../features/usage/useUsage.ts';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
+import { overlays } from './overlays.ts';
+import { useUpdate } from './useUpdate.ts';
 
-/**
- * sh-profile (D31): providers with plan/login/usage, paired devices, theme, settings, quit.
- * Providers/usage come from usage.snapshot (W7); devices from devices.list (W5). Until those
- * land, rows show "n/a": nothing is estimated (D35).
- */
-export function ProfileMenu() {
-  const { api, theme, setTheme, toast } = useApp();
-  const usage = useRpc('usage.snapshot', {});
+const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
+
+function loginChip(u: ProviderUsage | undefined): { text: string; icon: string; ac: boolean } {
+  if (!u || u.login.status === 'unknown') return { text: 'not detected', icon: 'help', ac: false };
+  if (u.login.status === 'signed-out') return { text: 'not signed in', icon: 'lock', ac: false };
+  if (u.login.status === 'expired') return { text: 'login expired', icon: 'warn', ac: false };
+  if (u.login.method === 'api-key') return { text: 'API key', icon: 'key', ac: false };
+  if (u.login.method === 'native') return { text: 'native login', icon: 'lock', ac: true };
+  return { text: 'signed in', icon: 'check', ac: false };
+}
+
+/** sh-profile (D31): providers with plan/login/usage, paired devices, theme, settings, updates, quit. */
+export function ProfileMenu({ onClose }: { onClose: () => void }) {
+  const { api, theme, setTheme } = useApp();
+  const { usage } = useUsage();
+  const { agents } = useAgents();
   const devices = useRpc('devices.list', api.role === 'desktop' ? {} : null);
+  const update = useUpdate();
   const themes: Array<[ThemePref, string, string]> = [
     ['system', 'monitor', 'System'],
     ['dark', 'moon', 'Dark'],
     ['light', 'sun', 'Light'],
   ];
+  const isDesktop = api.role === 'desktop';
+  const go = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
   return (
     <div
       className="pop"
@@ -40,23 +60,73 @@ export function ProfileMenu() {
       </div>
       <div className="row" style={{ padding: '0 var(--s2)' }}>
         <span className="cap">Providers</span>
+        <span className="sp" />
+        {isDesktop && (
+          <button type="button" className="btn sm ghost" onClick={go(() => overlays.openSettings('agents'))}>
+            Manage
+          </button>
+        )}
       </div>
-      {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => {
-        const u = usage.data?.find((x) => x.provider === p);
+      {ORDER.map((p) => {
+        const u = usage.find((x) => x.provider === p);
+        const chip = loginChip(u);
+        const w = u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? [];
+        // Gemini is one provider with two backends (D32): show the one not in use.
+        const alt =
+          p === 'gemini'
+            ? agents?.find(
+                (a) => a.provider === 'gemini' && a.backend !== u?.backend && a.login.status !== 'signed-in',
+              )
+            : undefined;
         return (
-          <div key={p} className="provrow">
+          <div key={p} className="provrow" data-testid={`prov-${p}`}>
             <Avatar provider={p} size="l" />
             <div className="stack" style={{ gap: 4 }}>
               <div className="row">
                 <b className="sm">{PROVIDERS[p].label}</b>
                 <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
+                <span className="sp" />
+                <span className={`chip${chip.ac ? ' ac' : ''}`} style={{ height: 20 }}>
+                  <Icon name={chip.icon} size="s" />
+                  {chip.text}
+                </span>
               </div>
-              <div className="mline">
-                <span>limits</span>
-                <span className="meter na" />
-                <b className="t3">n/a</b>
-                <span className="rs">{u ? '' : 'not reported'}</span>
-              </div>
+              {w.length > 0 ? (
+                w.map((x) => (
+                  <Meter key={x.id} label={x.label} pct={x.usedPct} resets={x.resetsAt} provider={p} />
+                ))
+              ) : u?.spend?.month !== undefined && u.spend.budget ? (
+                <div className="mline">
+                  <span>month</span>
+                  <span
+                    className="meter p"
+                    style={{
+                      ['--v' as string]: `${Math.min(100, (u.spend.month / u.spend.budget) * 100)}%`,
+                      ['--pc' as string]: `var(--p-${{ claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' }[p]})`,
+                    }}
+                  />
+                  <b>{roundPct((u.spend.month / u.spend.budget) * 100)}%</b>
+                  <span className="rs">
+                    {u.spend.today !== undefined ? fmtMoney(u.spend.today, u.spend.currency) : ''}
+                  </span>
+                </div>
+              ) : (
+                <div className="mline">
+                  <span>limits</span>
+                  <span className="meter na" />
+                  <b className="t3">n/a</b>
+                  <span className="rs">not reported</span>
+                </div>
+              )}
+              {alt && (
+                <div className="row xs t3" style={{ gap: 5 }}>
+                  <Icon name="lock" size="s" />
+                  <span className="ell">
+                    {alt.backend === 'antigravity-acp' ? 'Antigravity · Google account' : alt.backend} · not
+                    signed in
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         );
@@ -64,12 +134,26 @@ export function ProfileMenu() {
       <hr className="d" />
       <div className="row" style={{ padding: 'var(--s1) var(--s2)' }}>
         <span className="cap">Paired devices</span>
+        <span className="sp" />
+        {isDesktop && (
+          <button type="button" className="btn sm ghost" onClick={go(() => overlays.openSettings('remote'))}>
+            <Icon name="plus" size="s" />
+            Pair
+          </button>
+        )}
       </div>
       {(devices.data ?? []).map((d) => (
-        <div key={d.id} className="it">
-          <Icon name="phone" size="s" />
-          <span className="sm">{d.name}</span>
-        </div>
+        <button type="button" key={d.id} className="it" onClick={go(() => overlays.openSettings('remote'))}>
+          <Icon name={d.kind === 'installed-app' ? 'phone' : 'monitor'} size="s" />
+          <span className="sm">
+            {d.name} · {d.kind === 'installed-app' ? 'installed app' : 'browser'}
+          </span>
+          <span className="sp" />
+          {d.connected && <span className="dot ok" />}
+          <span className="t3 xs">
+            {d.connected ? 'now' : d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : ''}
+          </span>
+        </button>
       ))}
       {!devices.data?.length && <div className="it t3 sm">No paired devices</div>}
       <hr className="d" />
@@ -91,16 +175,46 @@ export function ProfileMenu() {
           ))}
         </span>
       </div>
-      <hr className="d" />
-      <button type="button" className="it" onClick={() => toast('Settings arrive with workstream W7')}>
-        <Icon name="gear" size="s" />
-        <span className="sm">Settings</span>
-      </button>
-      {desktop && (
-        <button type="button" className="it" onClick={() => desktop?.quit()}>
-          <Icon name="power" size="s" />
-          <span className="sm">Quit {APP_NAME}</span>
-        </button>
+      {isDesktop && (
+        <>
+          <hr className="d" />
+          <button
+            type="button"
+            className="it"
+            onClick={go(() => overlays.openSettings('agents'))}
+            data-testid="open-settings"
+          >
+            <Icon name="gear" size="s" />
+            <span className="sm">Settings</span>
+            <span className="kbd k">⌘,</span>
+          </button>
+          <button
+            type="button"
+            className="it"
+            onClick={go(() => {
+              desktop?.checkForUpdates?.();
+              overlays.setUpdate(true);
+            })}
+          >
+            <Icon name="download" size="s" />
+            <span className="sm">Check for updates</span>
+            {update.state === 'downloaded' && (
+              <span className="chip ac k" style={{ height: 20 }}>
+                {update.version} ready
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="it"
+            onClick={go(() => overlays.setQuit(true))}
+            data-testid="quit-btn"
+          >
+            <Icon name="power" size="s" />
+            <span className="sm">Quit {APP_NAME}</span>
+            <span className="kbd k">{desktop?.platform === 'darwin' ? '⌘Q' : 'Ctrl Q'}</span>
+          </button>
+        </>
       )}
     </div>
   );

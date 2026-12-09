@@ -1,0 +1,244 @@
+import { type AgentBackendInfo, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import { useState } from 'react';
+import { Avatar, Icon } from '../../design/Icon.tsx';
+import { overlays } from '../../shell/overlays.ts';
+import { useUsage } from '../usage/useUsage.ts';
+import { useAgents } from './useAgents.ts';
+import { useSettings } from './useSettings.ts';
+
+const BACKEND: Record<BackendId, { label: string; cmd: string; usage: string }> = {
+  'claude-native': {
+    label: 'Native · subscription',
+    cmd: 'claude',
+    usage: 'Usage from Claude Code’s status line',
+  },
+  'claude-acp': { label: 'ACP · API key', cmd: 'claude-agent-acp', usage: 'Usage as the adapter reports it' },
+  'codex-acp': {
+    label: 'ACP · codex-acp',
+    cmd: 'codex-acp',
+    usage: 'Usage from the rate limits Codex reports',
+  },
+  'antigravity-acp': {
+    label: 'Antigravity · Google account',
+    cmd: 'agy acp',
+    usage: 'Usage not confirmed yet: shown as n/a',
+  },
+  'gemini-cli-acp': {
+    label: 'Gemini CLI · API key / enterprise',
+    cmd: 'gemini --acp',
+    usage: 'Token counts only, no limits',
+  },
+  'kimi-acp': { label: 'ACP · kimi acp', cmd: 'kimi acp', usage: 'No usage data reported' },
+};
+
+function loginText(a: AgentBackendInfo | undefined): string {
+  if (!a) return 'not checked';
+  if (!a.installed) return 'not found on PATH';
+  const l = a.login;
+  const base =
+    l.status === 'signed-in'
+      ? 'signed in'
+      : l.status === 'expired'
+        ? 'login expired'
+        : l.status === 'signed-out'
+          ? 'not signed in'
+          : 'login unknown';
+  return [a.version, l.plan, base].filter(Boolean).join(' · ');
+}
+
+function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | undefined }) {
+  const { settings, patch } = useSettings();
+  const [open, setOpen] = useState(false);
+  const cfg = settings?.backends[id];
+  const enabled = cfg?.enabled ?? true;
+  const ok = info?.installed && info.login.status === 'signed-in';
+  return (
+    <div className="stack" style={{ gap: 6 }} data-testid={`backend-${id}`}>
+      <div className="row sm" style={{ paddingLeft: 36 }}>
+        <span className={`chip${ok ? ' ac' : ''}`}>
+          <span className={`dot ${ok ? 'ok' : 'idle'}`} />
+          {BACKEND[id].label}
+        </span>
+        <span className="mono xs t3">{info?.command ?? BACKEND[id].cmd}</span>
+        <span className="t3 xs ell">
+          {loginText(info)} · {BACKEND[id].usage}
+        </span>
+        <span className="sp" />
+        <button
+          type="button"
+          className="btn sm ghost"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+        >
+          Options
+        </button>
+        <button
+          type="button"
+          className={`tog${enabled ? ' on' : ''}`}
+          aria-label={`Use ${BACKEND[id].label}`}
+          aria-pressed={enabled}
+          style={{ border: 0 }}
+          onClick={() => patch({ backends: { [id]: { ...(cfg ?? {}), enabled: !enabled } } })}
+        />
+      </div>
+      {open && (
+        <div className="row xs" style={{ paddingLeft: 36 }}>
+          <span className="t2">Launch command</span>
+          <label className="in" style={{ flex: 1 }}>
+            <input
+              key={cfg?.command ?? ''}
+              defaultValue={cfg?.command ?? ''}
+              placeholder={`${BACKEND[id].cmd} (found on PATH)`}
+              aria-label={`Launch command for ${BACKEND[id].label}`}
+              className="mono"
+              onBlur={(e) => {
+                const v = e.currentTarget.value.trim();
+                if (v !== (cfg?.command ?? ''))
+                  void patch({ backends: { [id]: { ...(cfg ?? { enabled }), command: v || undefined } } });
+              }}
+            />
+          </label>
+          <span className="t3">Empty = use PATH</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** st-agents: per-agent connection, plan and usage source, plus delegation limits (D22, D24, D31–D33). */
+export function AgentsSettings() {
+  const { agents, pending } = useAgents();
+  const { usage } = useUsage();
+  const { settings, patch } = useSettings();
+  return (
+    <>
+      {agents === undefined && !pending && (
+        <div className="note-k">
+          <Icon name="warn" size="s" />
+          Agent detection is not available yet; showing the supported agents without their login state.
+        </div>
+      )}
+      {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => {
+        const u = usage.find((x) => x.provider === p);
+        return (
+          <div
+            className="card stack"
+            style={{ padding: 'var(--s2) var(--s3)', gap: 8 }}
+            key={p}
+            data-testid={`agent-${p}`}
+          >
+            <div className="row">
+              <Avatar provider={p} size="l" />
+              <div className="grow">
+                <b className="sm">{PROVIDERS[p].label}</b>
+                <div className="t3 xs">
+                  {PROVIDERS[p].backends.length > 1
+                    ? 'One provider, two backends · a session uses the one you’re signed in to'
+                    : (u?.login.plan ?? '')}
+                </div>
+              </div>
+            </div>
+            {PROVIDERS[p].backends.map((b) => (
+              <BackendRow key={b} id={b} info={agents?.find((a) => a.backend === b)} />
+            ))}
+          </div>
+        );
+      })}
+      <div className="sh3">What “Accept edits” allows</div>
+      <div className="card" style={{ overflow: 'hidden' }}>
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Default mode</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              ['Edit files inside the repo or its worktree', 'Apply · revertible', true],
+              ['Run a shell command', 'Ask', false],
+              ['Network access', 'Ask', false],
+              ['Anything outside the repo', 'Ask', false],
+            ].map(([a, b, ac]) => (
+              <tr key={String(a)}>
+                <td>{a}</td>
+                <td>
+                  <span className={`chip${ac ? ' ac' : ''}`}>{b}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row t3 xs">
+        Rules in each CLI’s own config still apply.
+        <button type="button" className="btn sm ghost" onClick={() => overlays.openSettings('approvals')}>
+          <Icon name="shield" size="s" />
+          Approval modes
+        </button>
+      </div>
+      <div className="sh3">Delegation</div>
+      <div className="card pad row" data-testid="delegation">
+        <div className="grow">
+          <div className="sm">Starting another session</div>
+          <div className="t3 xs">Auto-delegate is switched on per session · Kimi always asks</div>
+        </div>
+        <label className="row xs t2" style={{ gap: 6 }}>
+          Max depth
+          <select
+            className="pill"
+            style={{ height: 26 }}
+            value={settings?.hub.maxDepth ?? 2}
+            onChange={(e) => patch({ hub: { maxDepth: Number(e.target.value) } })}
+          >
+            {[1, 2].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row xs t2" style={{ gap: 6 }}>
+          Max running children
+          <select
+            className="pill"
+            style={{ height: 26 }}
+            value={settings?.hub.maxRunningChildren ?? 4}
+            onChange={(e) => patch({ hub: { maxRunningChildren: Number(e.target.value) } })}
+          >
+            {[1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="pill" style={{ height: 28 }}>
+          <span className="sm">Ask first</span>
+        </span>
+      </div>
+      <div className="sh3">Usage</div>
+      <div className="card pad row">
+        <div className="grow">
+          <div className="sm">Warn me near a limit</div>
+          <div className="t3 xs">
+            The strip turns amber and offers a calm next step at this percentage of any window
+          </div>
+        </div>
+        <select
+          className="pill"
+          style={{ height: 26 }}
+          aria-label="Warn threshold"
+          value={settings?.usageWarnPct ?? 90}
+          onChange={(e) => patch({ usageWarnPct: Number(e.target.value) })}
+        >
+          {[70, 80, 90, 95, 100].map((n) => (
+            <option key={n} value={n}>
+              {n === 100 ? 'only at the limit' : `${n}%`}
+            </option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
+}

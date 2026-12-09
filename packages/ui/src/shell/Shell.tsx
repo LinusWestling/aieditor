@@ -1,21 +1,73 @@
 import type { GitStatus } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { useEvent, useRpc } from '../api/hooks.ts';
+import { Onboarding } from '../features/onboarding/Onboarding.tsx';
+import { CommandPalette, useGlobalShortcuts } from '../features/palette/Palette.tsx';
 import { RemoteOverlay } from '../features/remote/RemoteOverlay.tsx';
+import { SettingsPage } from '../features/settings/SettingsPage.tsx';
+import { useSettings } from '../features/settings/useSettings.ts';
 import { TerminalDrawer } from '../features/terminal/Terminal.tsx';
 import { useApp } from '../state/app.tsx';
+import { desktop } from '../state/desktop.ts';
 import { AgentTab } from '../tabs/agent/AgentTab.tsx';
 import { PreviewTab } from '../tabs/preview/PreviewTab.tsx';
 import { ReviewTab } from '../tabs/review/ReviewTab.tsx';
+import { overlays, useOverlays } from './overlays.ts';
+import { QuitModal, UpdatePrompt } from './Prompts.tsx';
 import { TopBar } from './TopBar.tsx';
 
-/** App frame: top bar + the active tab's body (+ drawer and overlays later). */
+/** First run: the desktop shows onboarding until it is finished, but only on an empty data dir (no repo yet). */
+function useFirstRun(): { show: boolean; done: () => void } {
+  const { api, conn } = useApp();
+  const { settings, patch } = useSettings();
+  const recent = useRpc('repo.recent', api.role === 'desktop' ? {} : null);
+  const [finished, setFinished] = useState(false);
+  const known = !!recent.data?.length;
+  // A data dir that already has repositories is not a first run: remember that quietly.
+  useEffect(() => {
+    if (settings && !settings.onboarded && known) void patch({ onboarded: true });
+  }, [settings, known, patch]);
+  const show =
+    conn === 'open' &&
+    api.role === 'desktop' &&
+    !!settings &&
+    !settings.onboarded &&
+    recent.data !== undefined &&
+    !known &&
+    !finished;
+  return {
+    show,
+    done: () => {
+      setFinished(true);
+      void patch({ onboarded: true });
+    },
+  };
+}
+
+/** App frame: top bar + the active tab's body (or settings), plus the shell's overlays. */
 export function Shell() {
   const { api, conn, repo, tab, toastMsg } = useApp();
+  const { settings: settingsPage } = useOverlays();
   const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
+  const firstRun = useFirstRun();
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
   useEvent('git.changed', (s) => s.repoId === repo?.id && setStatus(s));
+  useGlobalShortcuts();
+  useEffect(
+    () =>
+      desktop?.onMenu?.((e) => {
+        if (e.action === 'quit') overlays.setQuit(true);
+        else if (e.action === 'settings') overlays.openSettings();
+        else if (e.action === 'check-updates') {
+          desktop?.checkForUpdates?.();
+          overlays.setUpdate(true);
+        }
+      }),
+    [],
+  );
+
+  if (firstRun.show) return <Onboarding onDone={firstRun.done} />;
 
   return (
     <div className="win app">
@@ -28,12 +80,18 @@ export function Shell() {
         </span>
       )}
       <div className="body">
-        {tab === 'agent' && <AgentTab status={status} />}
-        {tab === 'review' && <ReviewTab status={status} error={statusRpc.error} reload={statusRpc.reload} />}
-        {tab === 'preview' && <PreviewTab />}
+        {settingsPage && <SettingsPage />}
+        {!settingsPage && tab === 'agent' && <AgentTab status={status} />}
+        {!settingsPage && tab === 'review' && (
+          <ReviewTab status={status} error={statusRpc.error} reload={statusRpc.reload} />
+        )}
+        {!settingsPage && tab === 'preview' && <PreviewTab />}
       </div>
       <TerminalDrawer />
       {api.role === 'desktop' && <RemoteOverlay />}
+      <CommandPalette status={status} />
+      <UpdatePrompt />
+      <QuitModal />
       {toastMsg && (
         <div className={`toast app ${toastMsg.level}`} role="status">
           {toastMsg.text}

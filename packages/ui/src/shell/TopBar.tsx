@@ -3,15 +3,20 @@ import { Icon } from '../design/Icon.tsx';
 import { PaletteButton } from '../features/palette/Palette.tsx';
 import { RemotePill } from '../features/remote/RemotePill.tsx';
 import { TerminalButton } from '../features/terminal/Terminal.tsx';
+import { useHighestUsage } from '../features/usage/UsageStrip.tsx';
 import { type TabId, useApp } from '../state/app.tsx';
 import { BranchPill } from '../tabs/review/BranchPill.tsx';
+import { overlays, useOverlays } from './overlays.ts';
 import { ProfileMenu } from './ProfileMenu.tsx';
+import { UpdateChip } from './Prompts.tsx';
 import { RepoSwitcher } from './RepoSwitcher.tsx';
 import { usePopover } from './usePopover.ts';
 
 /** The shell's top bar (sh-* screens): repo + branch, the 3 tabs, palette, terminal, remote, profile. */
 export function TopBar({ status }: { status: GitStatus | undefined }) {
   const { repo, tab, setTab } = useApp();
+  const { settings } = useOverlays();
+  const { pct, warn } = useHighestUsage();
   const switcher = usePopover();
   const profile = usePopover();
   const head = status?.branch ?? repo?.head;
@@ -39,9 +44,12 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             type="button"
             role="tab"
             key={id}
-            aria-selected={tab === id}
-            className={tab === id ? 'on' : ''}
-            onClick={() => setTab(id)}
+            aria-selected={!settings && tab === id}
+            className={!settings && tab === id ? 'on' : ''}
+            onClick={() => {
+              overlays.closeSettings();
+              setTab(id);
+            }}
           >
             <Icon name={icon} size="s" />
             {label}
@@ -50,15 +58,16 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
         ))}
       </div>
       <div className="r">
+        <UpdateChip />
         <PaletteButton />
         <TerminalButton />
         <RemotePill />
         <div ref={profile.ref} style={{ position: 'relative' }}>
           <button
             type="button"
-            className="me-btn"
-            style={{ ['--v' as string]: '0%' }}
-            title="Profile and settings"
+            className={`me-btn${warn ? ' warn' : ''}`}
+            style={{ ['--v' as string]: `${Math.min(100, Math.round(pct))}%` }}
+            title={pct ? `Profile · highest provider usage ${Math.round(pct)}%` : 'Profile and settings'}
             onClick={profile.toggle}
             data-testid="profile-btn"
           >
@@ -67,7 +76,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
               <Icon name="user" />
             </span>
           </button>
-          {profile.open && <ProfileMenu />}
+          {profile.open && <ProfileMenu onClose={() => profile.setOpen(false)} />}
         </div>
       </div>
     </div>
