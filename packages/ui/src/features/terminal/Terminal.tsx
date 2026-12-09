@@ -1,5 +1,5 @@
 import type { TerminalInfo, WorktreeInfo } from '@aieditor/shared';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -59,6 +59,10 @@ export function TerminalDrawer() {
   const [checkouts, setCheckouts] = useState<Checkout[]>([]);
   const [picking, setPicking] = useState(false);
   const desktop = api.role === 'desktop';
+  /** Tab titles for shells started by `app:terminal-run` (e.g. "Claude Code sign-in"). */
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  /** A run request is opening its own shell: the first-open effect must not add a default one. */
+  const running = useRef(false);
 
   // ⌃` (Ctrl+backquote) toggles the drawer on every platform, like VS Code.
   useEffect(() => {
@@ -125,13 +129,40 @@ export function TerminalDrawer() {
     [api, repo, toast],
   );
 
+  // W2's ag-login-term (and anyone else): run a CLI's own command in a new drawer tab.
+  // `accepted` must be set synchronously; without it the caller shows the command to copy.
+  useEffect(() => {
+    if (!desktop || !repo || conn !== 'open') return;
+    const onRun = (e: Event) => {
+      const d = (e as CustomEvent<TerminalRunDetail>).detail;
+      if (!d || !Array.isArray(d.command) || d.command.length === 0 || d.accepted) return;
+      d.accepted = true;
+      running.current = true;
+      drawer.set(true);
+      api
+        .call('terminal.open', { repoId: repo.id, cwd: d.cwd, cols: 120, rows: 12 })
+        .then(async (t) => {
+          setShells((s) => [...s.filter((x) => x.id !== t.id), t]);
+          setTitles((m) => ({ ...m, [t.id]: d.title }));
+          setActive(t.id);
+          await api.call('terminal.write', { terminalId: t.id, data: `${shellLine(d.command)}\r` });
+        })
+        .catch((err: Error) => toast(err.message, 'error'))
+        .finally(() => {
+          running.current = false;
+        });
+    };
+    window.addEventListener('app:terminal-run', onRun);
+    return () => window.removeEventListener('app:terminal-run', onRun);
+  }, [api, repo, desktop, conn, toast]);
+
   // First open: show the existing shells, or start one in the main checkout.
   useEffect(() => {
     if (!open || !repo) return;
     let live = true;
     refresh().then((list) => {
       if (!live) return;
-      if (list.length === 0) void openShell();
+      if (list.length === 0 && !running.current) void openShell();
       else setActive((a) => (a && list.some((t) => t.id === a) ? a : (list[0]?.id ?? null)));
     });
     return () => {
@@ -150,6 +181,8 @@ export function TerminalDrawer() {
   if (!desktop || !open) return null;
   const current = shells.find((t) => t.id === active) ?? null;
   const labelFor = (t: TerminalInfo) => {
+    const title = titles[t.id];
+    if (title) return title.length > 32 ? `${title.slice(0, 31)}…` : title;
     const c = checkouts.find((x) => x.path === t.cwd);
     const base = c?.label ?? basename(t.cwd);
     const same = shells.filter((s) => s.cwd === t.cwd);
@@ -166,6 +199,7 @@ export function TerminalDrawer() {
               role="tab"
               tabIndex={0}
               aria-selected={t.id === active}
+              title={titles[t.id] ?? t.cwd}
               className={t.id === active ? 'on' : ''}
               onClick={() => setActive(t.id)}
               onKeyDown={(e) => e.key === 'Enter' && setActive(t.id)}
@@ -240,4 +274,16 @@ export function TerminalDrawer() {
 
 function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+}
+
+interface TerminalRunDetail {
+  command: string[];
+  cwd?: string;
+  title: string;
+  accepted: boolean;
+}
+
+/** argv → one POSIX shell line (each word single-quoted). Windows shells: pending with ConPTY. */
+export function shellLine(argv: string[]): string {
+  return argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' ');
 }
