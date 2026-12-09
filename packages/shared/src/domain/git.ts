@@ -68,6 +68,10 @@ export interface GitStatus {
   entries: GitStatusEntry[];
   counts: { staged: number; unstaged: number; untracked: number; conflicted: number };
   clean: boolean;
+  /** Set while a merge (or similar) is in progress: drives the conflict resolver (cr-conflict). */
+  operation?: { kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'; message?: string };
+  /** ISO time of the last fetch in this repo (FETCH_HEAD), for "fetched 3 min ago" (cr-empty). */
+  lastFetchAt?: string;
   /** ISO time the status was read. */
   at: string;
 }
@@ -107,6 +111,8 @@ export interface GitBranch {
   upstream?: string;
   ahead?: number;
   behind?: number;
+  /** Checked out in another linked worktree at this path (cannot be switched to here). */
+  worktreePath?: string;
   lastCommit?: { oid: string; subject: string; date: string };
 }
 
@@ -139,6 +145,19 @@ export interface GitOpResult {
   exitCode: number;
   /** Fresh status after the op, when cheap to include. */
   status?: GitStatus;
+}
+
+/** What `git.merge` would do, computed without touching the work tree (cr-merge). */
+export interface GitMergePreview {
+  ref: string;
+  commits: number;
+  filesChanged: number;
+  /** Files that would conflict. Empty when the merge is clean or already up to date. */
+  conflicts: string[];
+  upToDate: boolean;
+  fastForward: boolean;
+  /** False when this git is too old to predict (needs `merge-tree --write-tree`). */
+  predicted: boolean;
 }
 
 export interface ConflictFile {

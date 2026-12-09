@@ -20,6 +20,7 @@ import type {
   GitBranch,
   GitCommit,
   GitDiffFile,
+  GitMergePreview,
   GitOpResult,
   GitStash,
   GitStatus,
@@ -105,6 +106,8 @@ export const METHODS = {
         /** Diff vs a base ref (cr-vsbase). */
         base: gitRef.optional(),
         contextLines: z.number().int().min(0).max(100).optional(),
+        /** Diff of one commit (or `stash@{n}`) against its first parent (cr-log, cr-stash). */
+        commit: gitRef.optional(),
       })
       .strict(),
     'device',
@@ -153,6 +156,8 @@ export const METHODS = {
         path: relPath.optional(),
         limit: z.number().int().min(1).max(500).optional(),
         skip: z.number().int().min(0).optional(),
+        /** All branches instead of the current one (cr-log "All branches"). */
+        all: z.boolean().optional(),
       })
       .strict(),
     'device',
@@ -169,11 +174,16 @@ export const METHODS = {
     z.object({ repoId, index: z.number().int().min(0) }).strict(),
     'desktop',
   ),
+  'git.stash.apply': def<GitOpResult>()(
+    z.object({ repoId, index: z.number().int().min(0) }).strict(),
+    'desktop',
+  ),
   'git.stash.drop': def<GitOpResult>()(
     z.object({ repoId, index: z.number().int().min(0) }).strict(),
     'desktop',
   ),
   'git.merge': def<GitOpResult>()(z.object({ repoId, ref: gitRef }).strict(), 'desktop'),
+  'git.merge.preview': def<GitMergePreview>()(z.object({ repoId, ref: gitRef }).strict(), 'desktop'),
   'git.merge.abort': def<GitOpResult>()(repoOnly, 'desktop'),
   'git.conflicts': def<ConflictFile[]>()(repoOnly, 'desktop'),
   'git.resolve': def<GitOpResult>()(
