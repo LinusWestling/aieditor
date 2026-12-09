@@ -1,4 +1,5 @@
 import type { WorktreeInfo } from '@aieditor/shared';
+import { APP_NAME } from '@aieditor/shared';
 import { useCallback, useState } from 'react';
 import { isNotImplemented, useEvent, useRpc } from '../../api/hooks.ts';
 import { useApp } from '../../state/app.tsx';
@@ -18,6 +19,19 @@ export function useWorktrees(repoId: string | undefined) {
   };
 }
 
+/**
+ * cr-worktree compares a worktree against the branch it came from: if Code review has no base
+ * remembered for this worktree yet, seed it with the tagged base branch. The key matches the
+ * one ReviewTab uses for its per-repo, per-branch base (cr-base).
+ */
+function seedReviewBase(wt: WorktreeInfo | undefined) {
+  if (!wt?.repoId || wt.isMain || !wt.branch || !wt.baseBranch) return;
+  const key = `${APP_NAME}.base.${wt.repoId}.${wt.branch}`;
+  try {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, wt.baseBranch);
+  } catch {}
+}
+
 /** Actions on a worktree: open it in Code review, merge it back, discard it. */
 export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
   const { api, setRepo, setTab, toast } = useApp();
@@ -26,6 +40,7 @@ export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
   const openInReview = useCallback(
     async (repoId: string | undefined) => {
       if (!repoId) return;
+      seedReviewBase(all.find((w) => w.repoId === repoId));
       try {
         setRepo(await api.call('repo.get', { repoId }));
         setTab('review');
@@ -33,7 +48,7 @@ export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
         toast((e as Error).message, 'error');
       }
     },
-    [api, setRepo, setTab, toast],
+    [all, api, setRepo, setTab, toast],
   );
 
   const merge = useCallback(

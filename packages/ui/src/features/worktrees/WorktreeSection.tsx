@@ -34,14 +34,16 @@ export function WorktreeSection({ repo, onClose }: { repo: RepoInfo; onClose: ()
             }}
           >
             <Icon name="wt" size="s" />
-            <span className="mono sm">{w.isMain ? 'main checkout' : (w.branch ?? 'detached')}</span>
+            <span className="mono sm ell" style={{ minWidth: 0 }} title={w.branch ?? undefined}>
+              {w.isMain ? 'main checkout' : (w.branch ?? 'detached')}
+            </span>
             <span className="sp" />
             {w.isMain ? (
               <span className="t3 xs">{w.branch}</span>
             ) : (
               <>
                 <span className={`dot ${st.dot}`} />
-                <span className="t3 xs ell" style={{ maxWidth: 170 }}>
+                <span className="t3 xs ell" style={{ maxWidth: 170, flexShrink: 0 }}>
                   {w.sessionTitle ? `${w.sessionTitle} · ` : ''}
                   {st.text}
                 </span>
