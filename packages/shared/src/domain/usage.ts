@@ -27,9 +27,21 @@ export interface ProviderUsage {
   windows: UsageWindow[];
   context?: { usedTokens: number; limitTokens?: number };
   cache?: 'warm' | 'cold';
-  /** API-key sessions only (ag-usage-api). */
-  spend?: { today?: number; month?: number; budget?: number; currency: string };
-  /** Set while a limit is hit (ag-limit). */
-  limitHit?: { windowId: string; resetsAt?: string };
+  /** API-key sessions only (ag-usage-api). `session` is the CLI's own figure for the active session. */
+  spend?: { session?: number; today?: number; month?: number; budget?: number; currency: string };
+  /** Set while a limit is hit (ag-limit). `message` is the CLI's own text, shown as-is. */
+  limitHit?: { windowId: string; resetsAt?: string; message?: string };
+  /** Why `available` is false, shown on hover in the strip (ag-usage-na). */
+  unavailableReason?: string;
+  /** Per-session context and cache; the strip reads its own session's entry (several sessions can share a provider). */
+  bySession?: Record<string, SessionUsage>;
+  updatedAt: string;
+}
+
+export interface SessionUsage {
+  context?: { usedTokens: number; limitTokens?: number };
+  cache?: 'warm' | 'cold';
+  /** API-key sessions: this session's spend, in the provider's currency. */
+  spend?: number;
   updatedAt: string;
 }

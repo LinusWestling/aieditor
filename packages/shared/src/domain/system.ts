@@ -150,7 +150,32 @@ export interface SkillInfo {
   path: string;
   /** Repo skill declaring `allowed-tools` pre-approves tools in Claude: flag it (st-skills). */
   allowedTools?: string[];
+  /** Agent CLIs that pick this skill up, by `ProviderId` (Claude only via a link; the others read `.agents/skills`). */
   linkedInto: string[];
+  /** Claude's `.claude/skills/<name>` for this skill: `linked` (ours), `missing`, `conflict` (a real folder or other link is there), `n/a` (user-level skills of other folders). */
+  claude: 'linked' | 'missing' | 'conflict';
+  /** Human-readable problems: no description, name does not match the folder, a duplicate name in another scope. */
+  problems?: string[];
+  /** Other skill (by scope) that shares this name: collisions resolve differently per CLI (research/skills.md). */
+  duplicateOf?: 'user' | 'repo';
+}
+
+/** AGENTS.md is canonical; CLAUDE.md and GEMINI.md should import it (D26). */
+export interface InstructionFileInfo {
+  file: 'AGENTS.md' | 'CLAUDE.md' | 'GEMINI.md';
+  exists: boolean;
+  /** `canonical` for AGENTS.md, `imports` when the file imports it, `own-text` when it does not, `missing` otherwise. */
+  state: 'canonical' | 'imports' | 'own-text' | 'missing';
+  /** A proposed change, as a unified diff, when `own-text`/`missing` can be fixed by appending the import line. */
+  fix?: string;
+}
+
+/** A repository found by scanning the usual code folders (ob-repo "Found nearby"). */
+export interface DiscoveredRepo {
+  path: string;
+  name: string;
+  branch?: string;
+  dirty?: number;
 }
 
 /* ---------------- settings ---------------- */
@@ -165,6 +190,8 @@ export interface AgentBackendSettings {
 }
 
 export interface Settings {
+  /** false until the first-run flow (ob-*) has been finished or skipped. */
+  onboarded: boolean;
   theme: ThemePref;
   /** App default approval mode (D34). */
   defaultMode: ApprovalMode;

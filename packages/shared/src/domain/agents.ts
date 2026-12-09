@@ -175,3 +175,19 @@ export type ChatItem =
       untrusted: true;
     }
   | { kind: 'system'; id: string; at: string; level: 'info' | 'warn' | 'error'; text: string; code?: string };
+
+/** Default approval mode for a new session: the backend's own default, else its provider's, else the app default (D34). */
+export function resolveDefaultMode(
+  settings: {
+    defaultMode: ApprovalMode;
+    perProviderMode: Partial<Record<ProviderId, ApprovalMode>>;
+    backends: Partial<Record<BackendId, { defaultMode?: ApprovalMode }>>;
+  },
+  backend: BackendId,
+): ApprovalMode {
+  return (
+    settings.backends[backend]?.defaultMode ??
+    settings.perProviderMode[BACKEND_PROVIDER[backend]] ??
+    settings.defaultMode
+  );
+}

@@ -3,6 +3,7 @@ import { DEFAULT_APPROVAL_MODE, HUB_LIMITS, type Settings } from '@aieditor/shar
 import { readJson, writeJson } from '../../core/jsonFile.ts';
 
 export const DEFAULT_SETTINGS: Settings = {
+  onboarded: false,
   theme: 'system',
   defaultMode: DEFAULT_APPROVAL_MODE,
   perProviderMode: {},
