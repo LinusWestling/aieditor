@@ -91,10 +91,24 @@ export function TerminalDrawer() {
       .then((wts: WorktreeInfo[]) =>
         setCheckouts([
           main,
-          ...wts
-            .filter((w) => !w.isMain)
-            .map((w) => ({ path: w.path, label: `wt/${w.branch ?? basename(w.path)}` })),
+          ...wts.filter((w) => !w.isMain).map((w) => ({ path: w.path, label: `wt/${basename(w.path)}` })),
         ]),
+      )
+      // Until W4's worktree.list lands: branches checked out in linked worktrees (W1's git.branches).
+      .catch(() =>
+        api
+          .call('git.branches', { repoId: repo.id })
+          .then((bs) =>
+            setCheckouts([
+              main,
+              ...bs
+                .filter((b) => !b.remote && b.worktreePath && b.worktreePath !== main.path)
+                .map((b) => ({
+                  path: b.worktreePath as string,
+                  label: `wt/${basename(b.worktreePath as string)}`,
+                })),
+            ]),
+          ),
       )
       .catch(() => setCheckouts([main]));
   }, [api, repo, desktop, conn]);
