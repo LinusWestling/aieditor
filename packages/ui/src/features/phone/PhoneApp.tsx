@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEVICE_TOKEN_KEY } from '../../api/client.ts';
 import { useApp } from '../../state/app.tsx';
-import { ConfirmPage, InstallPage, OfflinePage, PairPage, RevokedPage } from './PhoneGate.tsx';
+import { ConfirmPage, InstallPage, OfflinePage, PairPage, RevokedPage, rememberHost } from './PhoneGate.tsx';
 import { PhoneMain } from './PhoneMain.tsx';
 import { registerSw, resyncPush } from './push.ts';
 import './phone.css';
@@ -41,6 +41,7 @@ export function PhoneApp() {
     setPhase('pair');
   };
 
+  rememberHost(api.app?.hostname);
   let body: React.ReactNode;
   const closeCode = api.lastClose?.code;
   if (phase === 'install') body = <InstallPage onOpened={toPair} />;

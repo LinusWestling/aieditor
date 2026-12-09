@@ -4,7 +4,17 @@ import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { enablePush, isStandalone, pushSupported } from './push.ts';
 
-const host = () => location.hostname.split('.')[0] || 'your computer';
+/** Where the phone points: Tailscale's machine.tailnet.ts.net → the machine name, else the whole host. */
+const urlHost = () => {
+  const h = location.hostname;
+  return (h.endsWith('.ts.net') ? h.split('.')[0] : h) || 'your computer';
+};
+const HOST_KEY = 'pairedHostname';
+/** The computer's own name once known (pairing frame or welcome), else the URL's host. */
+export const host = () => localStorage.getItem(HOST_KEY) || urlHost();
+export const rememberHost = (name: string | undefined) => {
+  if (name) localStorage.setItem(HOST_KEY, name);
+};
 
 /** ph-install: opened from the QR code in the phone's browser. No token, no API here. */
 export function InstallPage({ onOpened }: { onOpened: () => void }) {
@@ -28,7 +38,7 @@ export function InstallPage({ onOpened }: { onOpened: () => void }) {
       </div>
       <div className="xl">Install {APP_NAME}</div>
       <div className="t2 sm" style={{ marginTop: -8 }}>
-        for {host()}
+        for {urlHost()}
       </div>
       <div className="card pad stack" style={{ textAlign: 'left', gap: 'var(--s3)' }}>
         {steps.map(([a, b], i) => (
@@ -61,7 +71,12 @@ export function PairPage({ onPaired }: { onPaired: () => void }) {
     setErr(null);
     setWords(null);
     try {
-      await api.pair(digits, deviceName(), { onWords: (w) => setWords(w) });
+      await api.pair(digits, deviceName(), {
+        onWords: (w, _exp, name) => {
+          rememberHost(name);
+          setWords(w);
+        },
+      });
       onPaired();
     } catch (e) {
       const c = api.lastClose?.code;

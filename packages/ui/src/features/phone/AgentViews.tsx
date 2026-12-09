@@ -131,7 +131,7 @@ const KIND_ICON: Record<string, string> = {
   agent: 'agent',
   other: 'agent',
 };
-const KIND_LABEL: Record<string, string> = { execute: 'shell' };
+const KIND_LABEL: Record<string, string> = { execute: 'shell', other: 'tool' };
 
 function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
   const [open, setOpen] = useState(false);
@@ -143,10 +143,12 @@ function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
     <>
       <span className="acc">+{add}</span> <span className="bad-t">−{del}</span>
     </>
-  ) : t.status === 'completed' ? (
-    ''
+  ) : t.status === 'awaiting-permission' ? (
+    <span className="acc">needs you</span>
+  ) : t.status === 'failed' ? (
+    <span className="bad-t">failed</span>
   ) : (
-    t.status
+    ''
   );
   const canOpen = !!(t.output || t.changes?.length);
   return (
@@ -168,7 +170,7 @@ function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
         {live && <span className="dot run" />}
         <span className="kind">
           <Icon name={KIND_ICON[t.kind] ?? 'agent'} />
-          {KIND_LABEL[t.kind] ?? t.kind}
+          {KIND_LABEL[t.kind] ?? (KIND_ICON[t.kind] ? t.kind : 'tool')}
         </span>
         <span className="ttl">{t.title}</span>
         <span className="sp" />
@@ -331,8 +333,8 @@ function AskCard({ p }: { p: PermissionRequest }) {
           {p.detail.command}
         </div>
       )}
-      {p.detail.url && <div className="cmd">{p.detail.url}</div>}
-      {p.detail.paths?.length ? <div className="cmd">{p.detail.paths.join('\n')}</div> : null}
+      {p.detail.url && <div className="cmd nop">{p.detail.url}</div>}
+      {p.detail.paths?.length ? <div className="cmd nop">{p.detail.paths.join('\n')}</div> : null}
       <div className="bd stack" style={{ borderTop: 0, gap: 'var(--s2)' }}>
         {p.detail.cwd && <div className="t3 xs">in {p.detail.cwd.split('/').slice(-2).join('/')}</div>}
         {opts.map((o, i) => (

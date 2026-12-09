@@ -46,13 +46,26 @@ export function branchLine(st?: GitStatus): string {
   return `${name}${sync}`;
 }
 
-/** All changes vs HEAD with counts, one call (list + prev/next order). */
+/**
+ * All changes vs HEAD with counts (list + prev/next order). A diff against a base leaves out
+ * untracked files, so their counts come from the working-tree diff, fetched only when there are any.
+ */
 function useHeadDiff(status?: GitStatus): GitDiffFile[] {
   const { repo } = useApp();
+  const anyNew = !!status?.entries.some((e) => e.worktree === 'untracked');
   const rpc = useRpc('git.diff', repo ? { repoId: repo.id, base: 'HEAD', contextLines: 3 } : null);
+  const wt = useRpc('git.diff', repo && anyNew ? { repoId: repo.id, contextLines: 0 } : null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: refetch when the status changes
-  useEffect(() => rpc.reload(), [status?.at]);
-  return rpc.data ?? [];
+  useEffect(() => {
+    rpc.reload();
+    if (anyNew) wt.reload();
+  }, [status?.at]);
+  return useMemo(() => {
+    const head = rpc.data ?? [];
+    const seen = new Set(head.map((d) => d.path));
+    const added = (wt.data ?? []).filter((d) => d.status === 'untracked' && !seen.has(d.path));
+    return [...head, ...added];
+  }, [rpc.data, wt.data]);
 }
 
 /* ---------------- ph-diff, ph-pushed, ph-push-err ---------------- */

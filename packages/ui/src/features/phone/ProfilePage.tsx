@@ -53,6 +53,7 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
       /* the socket closes as part of unpairing */
     }
     api.forgetDevice();
+    localStorage.removeItem('pairedHostname');
     onUnpaired();
   };
   return (

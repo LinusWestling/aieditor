@@ -62,6 +62,8 @@ export interface ServerPairing {
   pairingId: string;
   words: string[];
   expiresAt: string;
+  /** The computer's name, so the phone can say where to confirm. */
+  hostname?: string;
 }
 
 export interface RpcRequest {

@@ -19,7 +19,7 @@ export const DEVICE_TOKEN_KEY = 'deviceToken';
 
 export interface PairingProgress {
   /** The daemon accepted the code; compare these words with the computer. */
-  onWords(words: string[], expiresAt: string): void;
+  onWords(words: string[], expiresAt: string, hostname?: string): void;
 }
 
 export class ApiError extends Error {
@@ -131,7 +131,7 @@ export class ApiClient {
         );
       ws.onmessage = (ev) => {
         const f = JSON.parse(String(ev.data)) as ServerFrame;
-        if (f.type === 'pairing') progress.onWords(f.words, f.expiresAt);
+        if (f.type === 'pairing') progress.onWords(f.words, f.expiresAt, f.hostname);
         else if (f.type === 'welcome') {
           if (f.deviceToken) {
             localStorage.setItem(DEVICE_TOKEN_KEY, f.deviceToken);

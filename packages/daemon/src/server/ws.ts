@@ -206,6 +206,7 @@ export class WsServer {
         pairingId: attempt.pairingId,
         words: attempt.words,
         expiresAt: attempt.expiresAt,
+        hostname: appInfo('device').hostname,
       });
       const paired = await attempt.result;
       conn.abandon = undefined;
