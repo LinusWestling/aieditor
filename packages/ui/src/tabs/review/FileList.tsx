@@ -30,6 +30,8 @@ function Counts({ f }: { f: GitDiffFile | undefined }) {
 }
 
 function Row({
+  path,
+  side,
   name,
   letter,
   cls,
@@ -40,6 +42,8 @@ function Row({
   onToggle,
   title,
 }: {
+  path: string;
+  side: Side;
   name: string;
   letter: string;
   cls: string;
@@ -59,14 +63,18 @@ function Row({
       tabIndex={0}
       title={title}
       data-testid="file-row"
+      data-path={path}
+      data-side={side}
+      aria-current={on ? 'true' : undefined}
     >
       {check !== undefined && (
         <span
           role="checkbox"
           aria-checked={check}
+          aria-label={check ? 'Unstage file' : 'Stage file'}
           tabIndex={-1}
           className={`chk ${check ? 'on' : 'hov'}`}
-          title={check ? 'Unstage file' : 'Stage file'}
+          title={check ? 'Unstage file (S)' : 'Stage file (S)'}
           onClick={(e) => {
             e.stopPropagation();
             onToggle?.();
@@ -164,6 +172,8 @@ export function ChangesList({
             path: e.path,
             el: () => (
               <Row
+                path={e.path}
+                side="staged"
                 name={baseName(e.path)}
                 letter={stateLetter(e.index)}
                 cls={stateClass(e.index)}
@@ -189,6 +199,8 @@ export function ChangesList({
               path: e.path,
               el: () => (
                 <Row
+                  path={e.path}
+                  side="unstaged"
                   name={baseName(e.path)}
                   letter={stateLetter(st)}
                   cls={stateClass(st)}
@@ -228,6 +240,8 @@ export function BaseList({
         path: f.path,
         el: () => (
           <Row
+            path={f.path}
+            side="base"
             name={baseName(f.path)}
             letter={stateLetter(f.status)}
             cls={stateClass(f.status)}

@@ -1,5 +1,5 @@
 import { APP_NAME, type DiffHunk, type GitDiffFile, type GitStatus } from '@aieditor/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
@@ -18,6 +18,7 @@ import { pushToast } from './gitToast.tsx';
 import { LogView } from './LogView.tsx';
 import { MergeModal } from './MergeModal.tsx';
 import { ReviewBar, type View } from './ReviewBar.tsx';
+import { ShortcutsModal } from './ShortcutsModal.tsx';
 import { StashModal } from './StashModal.tsx';
 import { useDiffSet, useNarrow } from './useDiffSet.ts';
 import { useGit } from './useGit.ts';
@@ -37,7 +38,7 @@ import { WorktreeBanner } from '../../features/worktrees/WorktreeBanner.tsx';
 
 type Screen = 'review' | 'log';
 type Sidebar = 'changes' | 'base' | 'files';
-type Modal = null | 'stash' | 'merge' | { discard: DiscardTarget };
+type Modal = null | 'stash' | 'merge' | 'keys' | { discard: DiscardTarget };
 
 const VIEW_KEY = `${APP_NAME}.reviewView`;
 const readView = (): View => {
@@ -46,6 +47,14 @@ const readView = (): View => {
     return v === 'uni' || v === 'edit' ? v : 'split';
   } catch {
     return 'split';
+  }
+};
+const WRAP_KEY = `${APP_NAME}.reviewWrap`;
+const readWrap = (): boolean => {
+  try {
+    return localStorage.getItem(WRAP_KEY) === '1';
+  } catch {
+    return false;
   }
 };
 const baseKey = (repoId: string, branch: string | null) =>
@@ -120,10 +129,13 @@ export function ReviewTab({
 }) {
   const { api, repo, setTab } = useApp();
   const run = useGit();
-  const narrow = useNarrow();
+  // phone: the file tree collapses into a pill; compact: split view is replaced by unified (the tree stays).
+  const narrow = useNarrow(700);
+  const compact = useNarrow(1080);
   const [screen, setScreen] = useState<Screen>('review');
   const [sidebar, setSidebar] = useState<Sidebar>('changes');
   const [view, setViewState] = useState<View>(readView);
+  const [wrap, setWrapState] = useState<boolean>(readWrap);
   const [sel, setSel] = useState<Selection | null>(null);
   // A request from another tab to open files on a side (see openInReview).
   const [want, setWant] = useState<ReviewOpen | null>(takeReviewOpen);
@@ -143,7 +155,15 @@ export function ReviewTab({
       localStorage.setItem(VIEW_KEY, v);
     } catch {}
   };
-  const effView: View = narrow && view === 'split' ? 'uni' : view;
+  const toggleWrap = () => {
+    setWrapState((w) => {
+      try {
+        localStorage.setItem(WRAP_KEY, w ? '0' : '1');
+      } catch {}
+      return !w;
+    });
+  };
+  const effView: View = compact && view === 'split' ? 'uni' : view;
   const head = status?.branch;
   const branchName = head?.branch ?? null;
   const repoId = repo?.id;
@@ -329,13 +349,147 @@ export function ReviewTab({
       }),
   });
 
+  /**
+   * Discard with undo: the file is read before git throws the change away, and the toast's Undo writes
+   * it back. Text files only (binary or unreadable files can't be restored this way, so no Undo is offered).
+   */
   const confirmDiscard = async (t: DiscardTarget) => {
     setModal(null);
-    if (t.kind === 'hunk')
-      await run('git.discard', { hunks: [{ path: t.path, hunkIds: [t.hunkId] }] }, { toast: true });
-    else if (t.kind === 'file') await run('git.discard', { paths: [t.path] }, { toast: true });
-    else await run('git.discard', {}, { toast: true });
+    if (t.kind === 'all') {
+      await run('git.discard', {}, { toast: true });
+      return;
+    }
+    let before: string | null = null;
+    try {
+      const f = await api.call('fs.read', { repoId: repo?.id as string, path: t.path });
+      before = f.binary ? null : f.content;
+    } catch {
+      before = null;
+    }
+    const snapshot = before;
+    const params =
+      t.kind === 'hunk' ? { hunks: [{ path: t.path, hunkIds: [t.hunkId] }] } : { paths: [t.path] };
+    await run('git.discard', params, {
+      toast: true,
+      successActions: () =>
+        snapshot === null
+          ? []
+          : [
+              {
+                label: 'Undo',
+                icon: 'undo',
+                primary: true,
+                run: () =>
+                  void api
+                    .call('fs.write', { repoId: repo?.id as string, path: t.path, content: snapshot })
+                    .then(() => {
+                      setFsTick((n) => n + 1);
+                      pushToast({ ok: true, title: `Restored ${baseName(t.path)}`, output: '' });
+                    })
+                    .catch((e: Error) =>
+                      pushToast({ ok: false, title: 'Could not undo the discard', output: e.message }),
+                    ),
+              },
+            ],
+    });
   };
+
+  /* --- keyboard: review without the mouse. Works whenever focus is not in a text field or dialog --- */
+  const keys = useRef({ items, sel, sidebar, screen, effView, compact, status });
+  keys.current = { items, sel, sidebar, screen, effView, compact, status };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads live state through the ref
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const k = keys.current;
+      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || k.screen !== 'review') return;
+      const t = e.target as HTMLElement | null;
+      if (document.querySelector('.veil')) return;
+      if (t?.closest('input,textarea,select,[contenteditable="true"],.cm-editor,.pop,.xterm,[role=dialog]')) {
+        if (e.key === 'Escape' && t.matches('[data-testid=commit-message]')) {
+          t.blur();
+          (
+            document.querySelector('[data-testid=file-row][aria-current=true]') as HTMLElement | null
+          )?.focus();
+        }
+        return;
+      }
+      const onButton = !!t?.closest('button,a,[role=tab]');
+      const go = (delta: number) => {
+        if (k.sidebar === 'files' || k.items.length === 0) return;
+        const i = k.items.findIndex((x) => k.sel && x.path === k.sel.path && x.side === k.sel.side);
+        const n = k.items[Math.min(k.items.length - 1, Math.max(0, i < 0 ? 0 : i + delta))];
+        if (n) setSel({ path: n.path, side: n.side });
+      };
+      const stageSel = () => {
+        const cur = k.sel;
+        if (!cur || cur.side === 'base' || k.sidebar !== 'changes') return;
+        const same = k.items.filter((x) => x.side === cur.side);
+        const i = same.findIndex((x) => x.path === cur.path);
+        const next = same[i + 1] ?? same[i - 1];
+        const entry = k.status?.entries.find((x) => x.path === cur.path);
+        const paths = entry?.origPath ? [cur.path, entry.origPath] : [cur.path];
+        void (cur.side === 'unstaged' ? doStage(paths) : doUnstage(paths)).then(() => {
+          if (next) setSel({ path: next.path, side: next.side });
+        });
+      };
+      const inFiles = !!t?.closest('.flist');
+      const handled = (fn: () => void) => {
+        fn();
+        e.preventDefault();
+      };
+      switch (e.key) {
+        case 'j':
+          return handled(() => go(1));
+        case 'k':
+          return handled(() => go(-1));
+        case 'ArrowDown':
+          if (inFiles || t === document.body) return handled(() => go(1));
+          return;
+        case 'ArrowUp':
+          if (inFiles || t === document.body) return handled(() => go(-1));
+          return;
+        case 's':
+          return handled(() => stageSel());
+        case ' ':
+          if (inFiles && !onButton) return handled(() => stageSel());
+          return;
+        case 'c': {
+          const box = document.querySelector<HTMLElement>('[data-testid=commit-message]');
+          if (box) return handled(() => box.focus());
+          return;
+        }
+        case 'w':
+          return handled(() => toggleWrap());
+        case 'v':
+          if (!k.compact && k.sidebar !== 'files')
+            return handled(() => setView(k.effView === 'split' ? 'uni' : 'split'));
+          return;
+        case 'e':
+          return handled(() => setView(k.effView === 'edit' ? 'uni' : 'edit'));
+        case ']':
+        case '[': {
+          const btns = [...document.querySelectorAll<HTMLElement>('.review-diff [data-hunk-primary]')];
+          if (btns.length === 0) return;
+          const i = btns.indexOf(document.activeElement as HTMLElement);
+          const n = btns[(i + (e.key === ']' ? 1 : -1) + btns.length) % btns.length] as HTMLElement;
+          n.focus();
+          n.scrollIntoView({ block: 'nearest' });
+          return e.preventDefault();
+        }
+        case '?':
+          return handled(() => setModal('keys'));
+      }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+  // Keep the selected file in view when the selection moves by keyboard.
+  useEffect(() => {
+    if (sel)
+      document
+        .querySelector('[data-testid=file-row][aria-current=true]')
+        ?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
 
   /* --- commands from the ⋯ menu, branch pill, toasts and the palette --- */
   useEffect(() => {
@@ -345,7 +499,8 @@ export function ReviewTab({
       else if (cmd === 'changes') {
         setScreen('review');
         setSidebar('changes');
-      } else if (cmd === 'stash') setModal('stash');
+      } else if (cmd === 'keys') setModal('keys');
+      else if (cmd === 'stash') setModal('stash');
       else if (cmd === 'merge') setModal('merge');
       else if (cmd === 'base') {
         setScreen('review');
@@ -366,7 +521,9 @@ export function ReviewTab({
         setView(v);
         if (sidebar === 'files') setSidebar('changes');
       }}
-      narrow={narrow}
+      wrap={wrap}
+      onWrap={toggleWrap}
+      narrow={compact}
       status={status}
       busy={busy}
       onFetch={() => void doFetch()}
@@ -407,6 +564,7 @@ export function ReviewTab({
       {modal === 'stash' && (
         <StashModal changedCount={status.entries.length} run={run} onClose={() => setModal(null)} />
       )}
+      {modal === 'keys' && <ShortcutsModal onClose={() => setModal(null)} />}
       {modal === 'merge' && <MergeModal current={branchName} run={run} onClose={() => setModal(null)} />}
       {modal && typeof modal === 'object' && 'discard' in modal && (
         <DiscardModal
@@ -529,6 +687,7 @@ export function ReviewTab({
             layout={effView === 'split' ? 'split' : 'uni'}
             mode={sel.side === 'unstaged' ? 'unstaged' : sel.side === 'staged' ? 'staged' : 'none'}
             handlers={hunkHandlers(file.path)}
+            wrap={wrap}
             leftLabel={sidebar === 'base' ? `${baseRef} · base` : sel.side === 'staged' ? 'HEAD' : 'index'}
             rightLabel={sel.side === 'staged' ? 'staged' : 'working tree'}
           />
@@ -540,7 +699,11 @@ export function ReviewTab({
   return (
     <>
       {!narrow && (
-        <aside className="panel side" style={{ width: 268, position: 'relative' }} data-testid="review-files">
+        <aside
+          className="panel side"
+          style={{ width: 'clamp(208px, 25vw, 268px)', position: 'relative' }}
+          data-testid="review-files"
+        >
           <div className="ph" style={{ gap: 6 }}>
             <span className="seg">
               <button

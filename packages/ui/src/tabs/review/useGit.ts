@@ -46,6 +46,8 @@ function successTitle(m: OpMethod, r: GitOpResult, status: GitStatus | undefined
       return `Created ${status?.branch.branch ?? 'branch'}`;
     case 'git.stash.push':
       return /No local changes/i.test(r.stdout) ? 'Nothing to stash' : 'Stashed changes';
+    case 'git.discard':
+      return 'Discarded';
     case 'git.stash.pop':
       return 'Popped stash';
     case 'git.stash.apply':

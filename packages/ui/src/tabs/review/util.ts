@@ -40,7 +40,8 @@ export type ReviewCmd =
   | 'base'
   | 'changes'
   | 'discard-all'
-  | 'new-branch';
+  | 'new-branch'
+  | 'keys';
 export const REVIEW_CMD = `${APP_NAME}:review-cmd`;
 export const sendReviewCmd = (cmd: ReviewCmd): void => {
   window.dispatchEvent(new CustomEvent(REVIEW_CMD, { detail: cmd }));

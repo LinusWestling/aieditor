@@ -1,5 +1,5 @@
 import type { DiffHunk, DiffLine, GitDiffFile } from '@aieditor/shared';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { highlight } from './highlight.tsx';
 
@@ -30,7 +30,9 @@ function Ln({ l, no, cls }: { l: DiffLine | null; no?: number | undefined; cls?:
     <div className={`ln ${cls ?? (l.kind === 'context' ? '' : l.kind)}`}>
       <i>{no ?? ''}</i>
       <s>{mark(l.kind)}</s>
-      <span>{l.kind === 'meta' ? <em style={{ opacity: 0.7 }}>{l.text}</em> : highlight(l.text)}</span>
+      <span title={l.text.length > 90 ? l.text : undefined}>
+        {l.kind === 'meta' ? <em style={{ opacity: 0.7 }}>{l.text}</em> : highlight(l.text)}
+      </span>
     </div>
   );
 }
@@ -76,17 +78,17 @@ function HunkBar({ h, mode, on }: { h: DiffHunk; mode: HunkMode; on: HunkHandler
             <Icon name="check" size="s" />
             staged
           </span>
-          <button type="button" className="btn sm ghost hov" onClick={() => on.onUnstage?.(h)}>
+          <button type="button" className="btn sm" data-hunk-primary onClick={() => on.onUnstage?.(h)}>
             Unstage hunk
           </button>
         </>
       )}
       {mode === 'unstaged' && (
         <>
-          <button type="button" className="btn sm ghost hov" onClick={() => on.onDiscard?.(h)}>
+          <button type="button" className="btn sm ghost danger" onClick={() => on.onDiscard?.(h)}>
             Discard…
           </button>
-          <button type="button" className="btn sm hov" onClick={() => on.onStage?.(h)}>
+          <button type="button" className="btn sm" data-hunk-primary onClick={() => on.onStage?.(h)}>
             Stage hunk
           </button>
         </>
@@ -102,6 +104,7 @@ export function DiffView({
   handlers,
   leftLabel = 'base',
   rightLabel = 'working tree',
+  wrap = false,
 }: {
   file: GitDiffFile;
   layout: DiffLayout;
@@ -109,6 +112,7 @@ export function DiffView({
   handlers: HunkHandlers;
   leftLabel?: string;
   rightLabel?: string;
+  wrap?: boolean;
 }) {
   const [all, setAll] = useState(false);
   if (file.binary) {
@@ -139,7 +143,7 @@ export function DiffView({
     budget -= h.lines.length;
   }
   return (
-    <div data-testid="diff-view" data-layout={layout}>
+    <div data-testid="diff-view" data-layout={layout} className={wrap ? 'pdiff' : undefined}>
       {layout === 'split' && (
         <div className="split xs t3" style={{ borderBottom: '1px solid var(--line)' }}>
           <div style={{ padding: '6px 12px' }}>{leftLabel}</div>
@@ -150,26 +154,14 @@ export function DiffView({
         <div key={h.id}>
           <HunkBar h={h} mode={file.status === 'untracked' ? 'none' : mode} on={handlers} />
           {layout === 'split' ? (
-            <div className="split">
-              {(() => {
-                const rows = pairLines(h.lines);
-                return (
-                  <>
-                    <div className="code">
-                      {rows.map(([a], i) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: stable row order
-                        <Ln key={i} l={a} no={a?.oldNo} />
-                      ))}
-                    </div>
-                    <div className="code">
-                      {rows.map(([, b], i) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: stable row order
-                        <Ln key={i} l={b} no={b?.newNo} />
-                      ))}
-                    </div>
-                  </>
-                );
-              })()}
+            <div className="split code rows">
+              {pairLines(h.lines).map(([a, b], i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: stable row order
+                <Fragment key={i}>
+                  <Ln l={a} no={a?.oldNo} />
+                  <Ln l={b} no={b?.newNo} />
+                </Fragment>
+              ))}
             </div>
           ) : (
             <div className="code">

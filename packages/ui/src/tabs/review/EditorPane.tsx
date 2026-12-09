@@ -131,6 +131,17 @@ export function EditorPane({
     [api, repoId, path, key, onDirty, onSaved],
   );
 
+  // ⌘S / Ctrl S saves from anywhere in the review tab (the editor itself also handles it when focused).
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      void save();
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [save]);
+
   const lang = useMemo(() => languageFor(path).name, [path]);
   if (error) return <div className="empty t3 sm">{error}</div>;
   if (!file) return <div className="empty t3 sm">Loading…</div>;

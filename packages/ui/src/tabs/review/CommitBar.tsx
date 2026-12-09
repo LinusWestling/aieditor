@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
+import { hint } from '../../state/desktop.ts';
 
 /** Commit box under the file list (cr-diff). ⌘⏎ commits. "Commit & push" pushes right after. */
 export function CommitBar({
@@ -13,6 +14,7 @@ export function CommitBar({
 }) {
   const [msg, setMsg] = useState('');
   const can = stagedCount > 0 && msg.trim().length > 0 && !busy;
+  const commitHelp = stagedCount === 0 ? 'Stage at least one change first' : 'Write a commit message first';
   const go = async (push: boolean) => {
     if (!can) return;
     if (await onCommit(msg.trim(), push)) setMsg('');
@@ -32,7 +34,8 @@ export function CommitBar({
         <textarea
           data-testid="commit-message"
           value={msg}
-          placeholder={stagedCount ? 'Commit message' : 'Stage changes to commit'}
+          placeholder={stagedCount ? `Commit message (${hint('⏎')})` : 'Stage changes to commit'}
+          aria-label="Commit message"
           onChange={(e) => setMsg(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -44,13 +47,13 @@ export function CommitBar({
           style={{ all: 'unset', width: '100%', minHeight: 40, whiteSpace: 'pre-wrap' }}
         />
       </label>
-      <div className="row" style={{ flexWrap: 'wrap', rowGap: 'var(--s2)' }}>
-        <span className="t3 xs">{stagedCount ? `${stagedCount} staged` : ''}</span>
+      <div className="row" style={{ flexWrap: 'wrap', rowGap: 'var(--s2)', justifyContent: 'flex-end' }}>
         <span className="sp" />
         <button
           type="button"
           className={`btn sm${can ? '' : ' dis'}`}
           disabled={!can}
+          title={can ? 'Commit, then push' : commitHelp}
           onClick={() => go(true)}
         >
           Commit &amp; push
@@ -60,10 +63,11 @@ export function CommitBar({
           data-testid="commit-btn"
           className={`btn sm pri${can ? '' : ' dis'}`}
           disabled={!can}
+          title={can ? `Commit (${hint('⏎')})` : commitHelp}
           onClick={() => go(false)}
         >
           <Icon name="commit" size="s" />
-          Commit
+          Commit{stagedCount > 0 ? ` ${stagedCount}` : ''}
         </button>
       </div>
     </div>

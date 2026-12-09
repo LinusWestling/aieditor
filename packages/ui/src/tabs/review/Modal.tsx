@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 
 /** Checkbox in the wireframe look (`.chk`), keyboard operable. */
@@ -37,11 +37,52 @@ export function Modal({
   footer?: ReactNode;
   closeButton?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
+  // Keyboard: focus moves into the dialog (first field, else the first footer button: the safe one),
+  // Tab stays inside it, and focus goes back to what opened it on close.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    const focusable = () =>
+      [
+        ...(el?.querySelectorAll<HTMLElement>(
+          'button,input,textarea,select,[tabindex]:not([tabindex="-1"])',
+        ) ?? []),
+      ].filter((x) => !(x as HTMLButtonElement).disabled && x.offsetParent !== null);
+    const start =
+      el?.querySelector<HTMLElement>('[data-autofocus]') ??
+      el?.querySelector<HTMLElement>('input,textarea,select') ??
+      el?.querySelector<HTMLElement>('.ft button:not(:disabled)') ??
+      focusable()[0];
+    start?.focus();
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const f = focusable();
+      if (f.length === 0) return;
+      const first = f[0] as HTMLElement;
+      const last = f[f.length - 1] as HTMLElement;
+      if (!el?.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trap);
+    return () => {
+      document.removeEventListener('keydown', trap);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
   return (
     <div
       className="veil"
@@ -50,7 +91,7 @@ export function Modal({
       role="dialog"
       aria-label={typeof title === 'string' ? title : undefined}
     >
-      <div className="modal" style={{ width }}>
+      <div className="modal" style={{ width }} ref={box}>
         <div className="hd">
           {glyph &&
             (danger ? (

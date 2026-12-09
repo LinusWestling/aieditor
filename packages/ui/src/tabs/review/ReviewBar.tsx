@@ -11,6 +11,8 @@ export function ReviewBar({
   title,
   view,
   onView,
+  wrap,
+  onWrap,
   narrow,
   status,
   busy,
@@ -23,6 +25,8 @@ export function ReviewBar({
   title: ReactNode;
   view?: View | undefined;
   onView?: ((v: View) => void) | undefined;
+  wrap?: boolean | undefined;
+  onWrap?: (() => void) | undefined;
   narrow: boolean;
   status: GitStatus | undefined;
   busy: boolean;
@@ -60,6 +64,18 @@ export function ReviewBar({
             );
           })}
         </span>
+      )}
+      {view && view !== 'edit' && onWrap && (
+        <button
+          type="button"
+          className={`btn sm ghost${wrap ? ' on' : ''}`}
+          aria-pressed={wrap}
+          title="Wrap long lines (W)"
+          onClick={onWrap}
+          data-testid="wrap-btn"
+        >
+          Wrap
+        </button>
       )}
       <span className="row" style={{ gap: 2, marginLeft: 'var(--s2)' }}>
         <button
@@ -115,6 +131,7 @@ export function ReviewBar({
                   ['stash', 'Stash changes…', 'stash'],
                   ['merge', 'Merge a branch…', 'merge'],
                   ['branch', 'New branch…', 'new-branch'],
+                  ['cmd', 'Keyboard shortcuts', 'keys'],
                 ] as const
               ).map(([icon, label, cmd]) => (
                 <button

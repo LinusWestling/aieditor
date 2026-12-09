@@ -30,3 +30,11 @@ button.it:hover:not(:disabled),
 button.frow:hover:not(:disabled) {
   background: var(--hover, var(--bg-hover, rgba(127, 127, 127, 0.12)));
 }
+
+/* Split diff as aligned row pairs: a wrapped line grows both sides of its row together. */
+.split.rows>.ln{border-left:0}
+.split.rows>.ln:nth-child(even){border-left:1px solid var(--line)}
+.pdiff .ln.nil{min-height:20px}
+.ln>span{min-width:0}
+/* The staged/unstaged diff keeps its hunk bar visible while a long hunk scrolls. */
+.review-diff .hunk{position:sticky;top:0;z-index:1;backdrop-filter:blur(12px);background:var(--pop)}

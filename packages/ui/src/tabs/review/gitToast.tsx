@@ -31,7 +31,7 @@ export function pushToast(t: Omit<GitToast, 'id'>): number {
   const id = ++seq;
   toasts = [...toasts.filter((x) => x.ok === false || x.title !== t.title).slice(-2), { ...t, id }];
   emit();
-  if (t.ok) setTimeout(() => dismissToast(id), 6000);
+  if (t.ok) setTimeout(() => dismissToast(id), t.actions?.length ? 12000 : 6000);
   return id;
 }
 

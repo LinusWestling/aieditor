@@ -29,8 +29,10 @@ export function DiscardModal({
         : `${target.count} changed file${target.count === 1 ? '' : 's'}, staged and unstaged, plus untracked files`;
   const why =
     target.kind === 'file' && target.untracked
-      ? 'This file was never committed, so it will be deleted and Git can’t bring it back.'
-      : 'These changes were never committed, so Git can’t bring them back.';
+      ? 'This file was never committed, so it will be deleted and Git can’t bring it back. Undo is offered for a few seconds after.'
+      : target.kind === 'all'
+        ? 'These changes were never committed, so Git can’t bring them back.'
+        : 'These changes were never committed, so Git can’t bring them back. Undo is offered for a few seconds after.';
   return (
     <Modal
       title={title}

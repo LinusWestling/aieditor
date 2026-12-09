@@ -122,7 +122,22 @@ export function LogView({
                   className={`frow${c.oid === sel ? ' on' : ''}`}
                   style={{ height: 44, gap: 'var(--s3)' }}
                   onClick={() => setSel(c.oid)}
-                  onKeyDown={(e) => e.key === 'Enter' && setSel(c.oid)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') setSel(c.oid);
+                    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      const rows = [
+                        ...(e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
+                          '[data-testid=commit-row]',
+                        ) ?? []),
+                      ];
+                      const n = rows[rows.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)];
+                      if (n) {
+                        e.preventDefault();
+                        n.focus();
+                        n.click();
+                      }
+                    }
+                  }}
                   role="button"
                   tabIndex={0}
                   data-testid="commit-row"
@@ -156,7 +171,11 @@ export function LogView({
           </div>
         </div>
       </section>
-      <aside className="panel rail" style={{ width: 360 }} data-testid="commit-detail">
+      <aside
+        className="panel rail"
+        style={{ width: 'clamp(280px, 30vw, 360px)' }}
+        data-testid="commit-detail"
+      >
         {commit ? (
           <>
             <div className="ph">
@@ -174,9 +193,9 @@ export function LogView({
             <div className="fill">
               <div className="scroll">
                 <div className="stack" style={{ padding: 'var(--s4)', gap: 'var(--s3)' }}>
-                  <b>{commit.subject}</b>
+                  <b style={{ overflowWrap: 'anywhere' }}>{commit.subject}</b>
                   {commit.body && (
-                    <div className="t2 sm" style={{ whiteSpace: 'pre-wrap' }}>
+                    <div className="t2 sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                       {commit.body}
                     </div>
                   )}
