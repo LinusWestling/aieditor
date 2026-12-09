@@ -680,23 +680,35 @@ button.ag-picker > span {
 .ag-agentrow .mi .stack {
   min-width: 0;
 }
-/* Not enough room beside the menu: the model list opens inside it, under the harnesses. */
-@media (max-width: 960px) {
-  .ag-agent-pop {
-    overflow: auto;
-  }
-  .ag-agent-pop > .ag-model-pop {
-    position: static;
-    width: auto;
-    max-height: none;
-    box-shadow: none;
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
-    background: transparent;
-    backdrop-filter: none;
-    margin-top: 4px;
-  }
+/* Model list placement (AgentPicker measures the room): right of the harnesses, left, or inside. */
+.ag-model-pop.right {
+  left: calc(100% + 8px);
+  right: auto;
+}
+.ag-agent-pop.inline {
+  overflow: auto;
+}
+.ag-agent-pop > .ag-model-pop.inline {
+  position: static;
+  width: auto;
+  max-height: none;
+  box-shadow: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  margin-top: 4px;
+}
+.ag-model-desc {
+  white-space: normal;
+  line-height: 1.35;
+}
+.ag-model-pop .mi {
+  height: auto;
+  min-height: 34px;
+  padding-top: 5px;
+  padding-bottom: 5px;
 }
 .ag-prov {
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
@@ -739,4 +751,26 @@ button.ag-picker > span {
 .ag-elapsed {
   flex: none;
   font-variant-numeric: tabular-nums;
+}
+
+/* Messages sent during a running step (queued) or never delivered (the user stopped the turn). */
+.ag-user.queued .ag-bubble.me,
+.ag-user.not-sent .ag-bubble.me {
+  opacity: 0.62;
+  border: 1px dashed var(--line-2);
+}
+.ag-deliv {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+/* Resume: one chip per CLI, wrapping instead of running past the dialog. */
+[data-testid='resume-list'] > .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+  align-self: flex-start;
 }

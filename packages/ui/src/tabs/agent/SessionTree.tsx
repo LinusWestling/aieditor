@@ -1,4 +1,5 @@
-import type { PermissionRequest, SessionSummary } from '@aieditor/shared';
+import { type PermissionRequest, PROVIDERS, type SessionSummary } from '@aieditor/shared';
+import { useMemo } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { stateDot, treeOrder } from './useSessions.ts';
 
@@ -44,6 +45,7 @@ export function SessionTree({
 }) {
   const ids = new Set(sessions.map((s) => s.id));
   const sorted = [...sessions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const tags = useMemo(() => sameTitleTags(sorted), [sorted]);
   const kids = (id: string) => sorted.filter((s) => s.parentId === id);
   const roots = sorted.filter((s) => !s.parentId || !ids.has(s.parentId));
   const row = (s: SessionSummary) => {
@@ -65,7 +67,10 @@ export function SessionTree({
           <span className={`dot ${waiting ? 'wait' : stateDot(s.state)}`} />
           <Avatar provider={s.provider} />
           <div className="tx">
-            <div className="tt">{s.title}</div>
+            <div className="tt" title={tags.has(s.id) ? `${s.title} · ${tags.get(s.id)}` : s.title}>
+              {s.title}
+              {tags.has(s.id) && <span className="t3 ag-tt-tag"> · {tags.get(s.id)}</span>}
+            </div>
             <div className={`st ${sub.cls}`}>{sub.text}</div>
           </div>
           {s.mode === 'yolo' ? <YoloTag /> : <span />}
@@ -136,4 +141,33 @@ export function SessionRail({
       </button>
     </aside>
   );
+}
+
+/**
+ * Sessions that share a title (two "Permission kinds", a handoff) get a short tag made of what differs
+ * among them: the agent, then the worktree, and "#2", "#3" (start order) where that still collides.
+ */
+export function sameTitleTags(sessions: SessionSummary[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const groups = new Map<string, SessionSummary[]>();
+  for (const s of sessions) {
+    const k = s.title.trim().toLowerCase();
+    groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  const agent = (s: SessionSummary) => PROVIDERS[s.provider].label;
+  const wt = (s: SessionSummary) => s.worktreePath.split(/[\\/]/).pop() ?? '';
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const parts = [agent, wt].filter((f) => new Set(g.map(f)).size > 1);
+    const base = new Map(g.map((s) => [s.id, parts.map((f) => f(s)).join(' · ')]));
+    const seen = new Map<string, number>();
+    for (const s of g) {
+      const b = base.get(s.id) ?? '';
+      const n = (seen.get(b) ?? 0) + 1;
+      seen.set(b, n);
+      const tag = n > 1 ? [b, `#${n}`].filter(Boolean).join(' ') : b;
+      if (tag) out.set(s.id, tag);
+    }
+  }
+  return out;
 }

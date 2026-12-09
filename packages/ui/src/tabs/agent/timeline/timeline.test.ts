@@ -1,9 +1,10 @@
-import type { ChatItem, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared';
+import type { ChatItem, SessionSummary, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { sameTitleTags } from '../SessionTree.tsx';
 import { editState } from '../ToolCard.tsx';
-import { elapsed, foldSummary, groupTimeline, makeRel } from './group.ts';
+import { elapsed, foldSummary, groupTimeline, makeRel, orderItems } from './group.ts';
 import { Markdown, safeHref } from './Markdown.tsx';
 
 let n = 0;
@@ -79,7 +80,7 @@ describe('groupTimeline', () => {
       (tool('read', 'failed') as Extract<ChatItem, { kind: 'tool' }>).toolCall,
       (tool('read') as Extract<ChatItem, { kind: 'tool' }>).toolCall,
     ]);
-    expect(s).toEqual({ text: '2 tool calls (2 read)', failed: 1 });
+    expect(s).toEqual({ text: '2 tool calls (2 read)', failed: 1, stopped: 0 });
   });
 });
 
@@ -137,5 +138,78 @@ describe('editState', () => {
     expect(editState('failed', false, false)).toBe('not applied');
     expect(editState('completed', false, true)).toBe('applied in worktree');
     expect(editState('completed', true, false)).toBe('reverted');
+  });
+});
+
+describe('orderItems', () => {
+  const t = (s: number) => new Date(Date.UTC(2026, 11, 9, 10, 0, s)).toISOString();
+  const u = (id: string, s: number, extra: object = {}): ChatItem => ({
+    kind: 'user',
+    id,
+    at: t(s),
+    text: id,
+    source: 'desktop',
+    ...extra,
+  });
+  const a = (id: string, s: number): ChatItem => ({ kind: 'agent', id, at: t(s), text: id });
+  it('keeps queued and not-sent messages after the live turn, hides discarded ones', () => {
+    const { main, pending } = orderItems([
+      u('go', 0),
+      a('a1', 1),
+      u('q', 2, { delivery: 'queued' }),
+      a('a2', 3),
+      u('x', 4, { delivery: 'discarded' }),
+      u('n', 5, { delivery: 'not-sent' }),
+    ]);
+    expect(main.map((i) => i.id)).toEqual(['go', 'a1', 'a2']);
+    expect(pending.map((i) => i.id)).toEqual(['q', 'n']);
+  });
+  it('puts a delivered queued message where the agent received it', () => {
+    const { main } = orderItems([
+      u('go', 0),
+      a('a1', 1),
+      u('q', 2, { delivery: 'sent', sentAt: t(4) }),
+      a('a2', 3),
+      a('reply', 5),
+    ]);
+    expect(main.map((i) => i.id)).toEqual(['go', 'a1', 'a2', 'q', 'reply']);
+  });
+});
+
+describe('sameTitleTags', () => {
+  const ses = (id: string, title: string, provider: 'claude' | 'codex', wt = '/r/app'): SessionSummary => ({
+    id,
+    repoId: 'r',
+    worktreePath: wt,
+    provider,
+    backend: provider === 'claude' ? 'claude-acp' : 'codex-acp',
+    title,
+    state: 'idle',
+    mode: 'ask',
+    origin: 'user',
+    depth: 0,
+    autoDelegate: false,
+    createdAt: id,
+    updatedAt: id,
+  });
+  it('tags repeated titles by agent, then worktree, then order', () => {
+    expect([
+      ...sameTitleTags([ses('1', 'Fix', 'claude'), ses('2', 'Fix', 'codex'), ses('3', 'Other', 'codex')]),
+    ]).toEqual([
+      ['1', 'Claude Code'],
+      ['2', 'Codex'],
+    ]);
+    expect([...sameTitleTags([ses('1', 'Fix', 'codex'), ses('2', 'fix', 'codex', '/r/app.wt/b')])]).toEqual([
+      ['1', 'app'],
+      ['2', 'b'],
+    ]);
+    expect([...sameTitleTags([ses('1', 'Fix', 'codex'), ses('2', 'Fix', 'codex')])]).toEqual([['2', '#2']]);
+    expect([
+      ...sameTitleTags([ses('1', 'Fix', 'codex'), ses('2', 'Fix', 'codex'), ses('3', 'Fix', 'claude')]),
+    ]).toEqual([
+      ['1', 'Codex'],
+      ['2', 'Codex #2'],
+      ['3', 'Claude Code'],
+    ]);
   });
 });

@@ -210,7 +210,61 @@ describe('W2 × W0 mock personas', () => {
     expect(calls.filter((c) => c.status === 'failed').length).toBe(1);
     expect(calls.filter((c) => c.status === 'completed').length).toBeGreaterThan(2);
     expect(r.reg.permissions(id)).toEqual([]);
+    // The denial is in the thread, not only on the failed card.
+    const denied = systems(r.reg.items(id), 'denied');
+    expect(denied).toHaveLength(1);
+    expect(JSON.stringify(denied[0])).toMatch(/You denied /);
   }, 30_000);
+
+  it('a message sent during a step is queued, then marked sent when the CLI picks it up', async () => {
+    const r = await rig({ speed: '1' });
+    const id = await start(r, 'codex-acp', '#scenario:markdown', 'accept-edits');
+    const t0 = Date.now();
+    while (!tools(r.reg.items(id)).some((c) => c.status === 'running')) {
+      if (Date.now() - t0 > 15_000) throw new Error('no running step');
+      await settle(50);
+    }
+    await r.reg.prompt(id, '#scenario:chat and one more thing', 'desktop');
+    const last = () =>
+      r.reg
+        .items(id)
+        .filter((i) => i.kind === 'user')
+        .at(-1);
+    expect(last()).toMatchObject({ delivery: 'queued' });
+    while (last()?.kind === 'user' && (last() as { delivery?: string }).delivery === 'queued') {
+      if (Date.now() - t0 > 25_000) throw new Error('never delivered');
+      await settle(50);
+    }
+    expect(last()).toMatchObject({ delivery: 'sent' });
+    expect((last() as { sentAt?: string }).sentAt).toBeTruthy();
+    await until(r.reg, id, ['idle']);
+  }, 40_000);
+
+  it('Stop with a queued message: "You stopped this turn", the message is not sent, Send / Discard', async () => {
+    const r = await rig({ speed: '1' });
+    const id = await start(r, 'codex-acp', '#scenario:long-output', 'accept-edits');
+    const t0 = Date.now();
+    while (!tools(r.reg.items(id)).some((c) => c.status === 'running' && c.output)) {
+      if (Date.now() - t0 > 15_000) throw new Error('no running output');
+      await settle(100);
+    }
+    await r.reg.prompt(id, '#scenario:chat also update the README', 'desktop');
+    await r.reg.cancel(id);
+    await until(r.reg, id, ['idle']);
+    await settle(200);
+    const last = () =>
+      r.reg
+        .items(id)
+        .filter((i) => i.kind === 'user')
+        .at(-1) as Extract<ChatItem, { kind: 'user' }>;
+    expect(last().delivery).toBe('not-sent');
+    expect(systems(r.reg.items(id), 'stopped')).toHaveLength(1);
+    await r.reg.unsent(id, last().id, 'send');
+    expect(last().delivery).toBe('sent');
+    await settle(300);
+    await until(r.reg, id, ['idle']);
+    await expect(r.reg.unsent(id, last().id, 'discard')).rejects.toThrow(/already sent/);
+  }, 40_000);
 
   it('claude + codex: nested sub-agent gets its own child session and transcript', async () => {
     for (const backend of ['claude-acp', 'codex-acp'] as const) {

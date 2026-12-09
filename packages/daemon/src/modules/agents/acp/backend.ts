@@ -488,7 +488,7 @@ function permDetail(call: AcpPermissionParams['toolCall'], cwd: string): Permiss
   return d;
 }
 
-type Turn = { text: string; resolve: () => void; reject: (e: unknown) => void };
+type Turn = { text: string; resolve: () => void; reject: (e: unknown) => void; onStart?: () => void };
 
 /** One live ACP session: the parent plus any sub-agent children the CLI starts. */
 interface RateMeta {
@@ -645,9 +645,9 @@ export class AcpSession implements BackendSession {
 
   /* ---------- prompts (serialized; hub messages queue behind the user's turn) ---------- */
 
-  prompt(text: string): Promise<void> {
+  prompt(text: string, _from?: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.#queue.push({ text, resolve, reject });
+      this.#queue.push({ text, resolve, reject, ...(hooks?.onStart ? { onStart: hooks.onStart } : {}) });
       void this.#drain();
     });
   }
@@ -657,6 +657,7 @@ export class AcpSession implements BackendSession {
     const turn = this.#queue.shift();
     if (!turn) return;
     this.#busy = true;
+    turn.onStart?.();
     this.#sink.state('running', 'working');
     try {
       const res = await this.#proc.peer.request<{ stopReason?: string }>('session/prompt', {

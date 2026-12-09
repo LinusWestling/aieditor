@@ -80,7 +80,9 @@ export interface SessionRegistry {
 
   /* ---- approvals ---- */
   permissions(sessionId?: string): PermissionRequest[];
-  respondPermission(requestId: string, optionId: string, by: PromptSource): Promise<void>;
+  respondPermission(requestId: string, optionId: string, by: PromptSource, note?: boolean): Promise<void>;
+  /** Send or drop a message that never reached the agent (the turn was stopped first). */
+  unsent(sessionId: string, itemId: string, action: 'send' | 'discard'): Promise<void>;
 
   /* ---- lifecycle (D14) ---- */
   /** Stop every CLI this registry started. Called from daemon stop. */
@@ -291,6 +293,9 @@ export class FakeSessionRegistry implements SessionRegistry {
   }
   async respondPermission(requestId: string): Promise<void> {
     if (!this.#perms.delete(requestId)) fail('not_found', 'no such permission request');
+  }
+  async unsent(): Promise<void> {
+    fail('not_found', 'this message was already sent or discarded');
   }
   /** Test helper: move a session to a state (wakes waitFor). */
   setState(sessionId: string, state: SessionState): void {

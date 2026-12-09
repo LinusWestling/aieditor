@@ -412,6 +412,12 @@ export function Chat({
             )}
             <Timeline
               items={items}
+              onUnsent={(itemId, action) => {
+                if (action === 'send') stick.current = true;
+                api
+                  .call('session.unsent', { sessionId: s.id, itemId, action })
+                  .catch((e: Error) => toast(e.message, 'error'));
+              }}
               agent={{
                 provider: s.provider,
                 label,

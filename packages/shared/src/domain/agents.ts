@@ -186,7 +186,20 @@ export interface PlanEntry {
 
 /** One row in the chat transcript of a session. */
 export type ChatItem =
-  | { kind: 'user'; id: string; at: string; text: string; source: 'desktop' | 'device' }
+  | {
+      kind: 'user';
+      id: string;
+      at: string;
+      text: string;
+      source: 'desktop' | 'device';
+      /**
+       * Sent while the agent was busy: `queued` until the agent picks it up (then `sent` with `sentAt`);
+       * `not-sent` when the user stopped the turn first (Send / Discard); `discarded` is hidden.
+       */
+      delivery?: 'queued' | 'sent' | 'not-sent' | 'discarded';
+      /** When a queued message was handed to the agent; the chat shows it at that point. */
+      sentAt?: string;
+    }
   | { kind: 'agent'; id: string; at: string; text: string; streaming?: boolean }
   | { kind: 'thought'; id: string; at: string; text: string }
   | { kind: 'tool'; id: string; at: string; toolCall: ToolCall }

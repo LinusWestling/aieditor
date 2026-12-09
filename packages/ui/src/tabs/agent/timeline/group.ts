@@ -7,6 +7,31 @@ import type { ChatItem, ToolCall, ToolKind } from '@aieditor/shared';
  */
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+export type UserItem = Extract<ChatItem, { kind: 'user' }>;
+
+/**
+ * Messages the user sent during a running step: until the CLI picks one up (`queued`) or after the
+ * user stopped the turn (`not-sent`) it is not part of the conversation yet, so it is shown after the
+ * live turn. Once sent, it sits where the agent actually received it (`sentAt`), so it never splits
+ * the turn that was running. Discarded messages are hidden.
+ */
+export function orderItems(items: ChatItem[]): { main: ChatItem[]; pending: UserItem[] } {
+  const main: ChatItem[] = [];
+  const pending: UserItem[] = [];
+  const moved: UserItem[] = [];
+  for (const it of items) {
+    if (it.kind === 'user' && it.delivery === 'discarded') continue;
+    if (it.kind === 'user' && (it.delivery === 'queued' || it.delivery === 'not-sent')) pending.push(it);
+    else if (it.kind === 'user' && it.delivery === 'sent' && it.sentAt) moved.push(it);
+    else main.push(it);
+  }
+  for (const u of moved) {
+    const t = u.sentAt as string;
+    const i = main.findIndex((x) => x.at > t);
+    main.splice(i < 0 ? main.length : i, 0, u);
+  }
+  return { main, pending };
+}
 
 export type Part =
   | { t: 'item'; item: ChatItem }
@@ -88,7 +113,7 @@ const LABEL: Record<ToolKind, string> = {
 };
 
 /** "6 tool calls (3 read, 2 shell, 1 edit)", plus how many failed. */
-export function foldSummary(calls: ToolCall[]): { text: string; failed: number } {
+export function foldSummary(calls: ToolCall[]): { text: string; failed: number; stopped: number } {
   const counts = new Map<string, number>();
   for (const c of calls)
     counts.set(LABEL[c.kind] ?? 'other', (counts.get(LABEL[c.kind] ?? 'other') ?? 0) + 1);
@@ -100,6 +125,7 @@ export function foldSummary(calls: ToolCall[]): { text: string; failed: number }
   return {
     text: `${n} tool call${n === 1 ? '' : 's'}${kinds ? ` (${kinds})` : ''}`,
     failed: calls.filter((c) => c.status === 'failed').length,
+    stopped: calls.filter((c) => c.status === 'cancelled').length,
   };
 }
 

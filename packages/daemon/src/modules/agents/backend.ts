@@ -75,7 +75,11 @@ export interface BackendStartOptions {
 
 export interface BackendSession {
   readonly externalId?: string;
-  prompt(text: string, from: 'desktop' | 'device'): Promise<void>;
+  /**
+   * Send a prompt. A backend that queues prompts behind a running turn calls `hooks.onStart` when this
+   * one actually goes to the CLI (the chat then drops its "Queued" label); otherwise settling counts.
+   */
+  prompt(text: string, from: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void>;
   cancel(): Promise<void>;
   setMode(mode: ApprovalMode): Promise<void>;
   /** Switch model mid-session (session.setModel). Absent: the model is fixed for the session. */

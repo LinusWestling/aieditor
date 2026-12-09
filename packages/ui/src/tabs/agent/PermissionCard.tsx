@@ -47,11 +47,11 @@ export function PermissionCard({
     req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind === 'reject_always');
   const others = req.options.filter((o) => o !== allowOnce && o !== allowAlways && o !== rejectOnce);
 
-  const answer = async (optionId: string | undefined) => {
+  const answer = async (optionId: string | undefined, note = false) => {
     if (!optionId || busy) return;
     setBusy(true);
     try {
-      await api.call('permission.respond', { requestId: req.id, optionId });
+      await api.call('permission.respond', { requestId: req.id, optionId, ...(note ? { note } : {}) });
     } catch (e) {
       toast((e as Error).message, 'error');
       setBusy(false);
@@ -180,7 +180,7 @@ export function PermissionCard({
               type="button"
               className="btn ghost"
               disabled={busy}
-              onClick={() => answer(rejectOnce.id).then(onDenyWithNote)}
+              onClick={() => answer(rejectOnce.id, true).then(onDenyWithNote)}
             >
               Deny with note…
             </button>

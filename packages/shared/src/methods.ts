@@ -296,6 +296,11 @@ export const METHODS = {
     'device',
   ),
   /** Switch a running session's model, where the backend supports it (`AgentBackendInfo.modelSwitch`). */
+  /** A message that was never delivered (the user stopped the turn first): send it now or drop it. */
+  'session.unsent': def<null>()(
+    z.object({ sessionId, itemId: z.string(), action: z.enum(['send', 'discard']) }).strict(),
+    'device',
+  ),
   'session.setModel': def<SessionSummary>()(
     z.object({ sessionId, model: z.string().min(1).max(100) }).strict(),
     'device',
@@ -319,7 +324,14 @@ export const METHODS = {
     'device',
   ),
   'permission.respond': def<null>()(
-    z.object({ requestId: z.string(), optionId: z.string() }).strict(),
+    z
+      .object({
+        requestId: z.string(),
+        optionId: z.string(),
+        /** A deny the user will explain in their next message ("Deny with note…"). */
+        note: z.boolean().optional(),
+      })
+      .strict(),
     'device',
   ),
 

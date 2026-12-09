@@ -2,7 +2,15 @@ import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/share
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { ToolCard } from '../ToolCard.tsx';
-import { elapsed, foldSummary, groupTimeline, type Part, timeLabel } from './group.ts';
+import {
+  elapsed,
+  foldSummary,
+  groupTimeline,
+  orderItems,
+  type Part,
+  timeLabel,
+  type UserItem,
+} from './group.ts';
 import { Markdown } from './Markdown.tsx';
 
 /** Who speaks in the agent turns. */
@@ -36,6 +44,7 @@ export function Timeline({
   statusLine,
   renderItem,
   tools = {},
+  onUnsent,
   children,
 }: {
   items: ChatItem[];
@@ -48,10 +57,13 @@ export function Timeline({
   /** Return a node to replace the default rendering of an item, or undefined to keep it. */
   renderItem?: (it: ChatItem) => ReactNode | undefined;
   tools?: TimelineToolActions;
+  /** Send or drop a message that never reached the agent (shown as "Not sent · Send · Discard"). */
+  onUnsent?: (itemId: string, action: 'send' | 'discard') => void;
   /** Rendered after the last turn (permission cards, spawn requests). */
   children?: ReactNode;
 }) {
-  const blocks = useMemo(() => groupTimeline(items, working), [items, working]);
+  const { main, pending } = useMemo(() => orderItems(items), [items]);
+  const blocks = useMemo(() => groupTimeline(main, working), [main, working]);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) =>
     setOpen((s) => {
@@ -60,16 +72,19 @@ export function Timeline({
       else n.add(id);
       return n;
     });
-  const lastItem = items[items.length - 1];
+  const lastItem = main[main.length - 1];
   const streaming = lastItem?.kind === 'agent' && Boolean(lastItem.streaming);
   // The working row with its timer, whenever the agent is busy and not visibly streaming text, so the chat
   // never looks frozen between transcript writes. Counted from the user message that started the turn.
   const showTyping = working && !streaming;
   const lastBlock = blocks[blocks.length - 1];
   const since = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) if (items[i]?.kind === 'user') return items[i]?.at;
+    for (let i = main.length - 1; i >= 0; i--) {
+      const it = main[i];
+      if (it?.kind === 'user') return it.sentAt ?? it.at;
+    }
     return lastBlock?.t === 'turn' ? lastBlock.at : undefined;
-  }, [items, lastBlock]);
+  }, [main, lastBlock]);
   const typing = <Typing line={statusLine} who={agent.label} since={since} />;
 
   const one = (it: ChatItem): ReactNode => {
@@ -90,7 +105,7 @@ export function Timeline({
     <div className="ag-tl" data-testid="timeline">
       {blocks.map((b) =>
         b.t === 'user' ? (
-          <UserBubble key={b.item.id} text={b.item.text} at={b.item.at} device={b.item.source === 'device'} />
+          <UserBubble key={b.item.id} item={b.item} />
         ) : (
           <section key={b.id} className="ag-turn" data-testid="turn">
             <TurnHeader agent={agent} at={b.at} live={b.last && working} />
@@ -107,22 +122,54 @@ export function Timeline({
           <div className="ag-turn-bd">{typing}</div>
         </section>
       )}
+      {pending.map((u) => (
+        <UserBubble key={u.id} item={u} onUnsent={onUnsent} />
+      ))}
       {children}
     </div>
   );
 }
 
-function UserBubble({ text, at, device }: { text: string; at: string; device: boolean }) {
-  const t = timeLabel(at);
+function UserBubble({
+  item,
+  onUnsent,
+}: {
+  item: UserItem;
+  onUnsent?: ((itemId: string, action: 'send' | 'discard') => void) | undefined;
+}) {
+  const t = timeLabel(item.at);
+  const d = item.delivery;
   return (
-    <div className="ag-user" data-testid="msg-user">
+    <div className={`ag-user${d === 'queued' || d === 'not-sent' ? ` ${d}` : ''}`} data-testid="msg-user">
       <div className="ag-bubble me" title={t.full}>
-        {text}
+        {item.text}
       </div>
-      <span className="ag-ts">
-        {device ? 'from phone · ' : ''}
-        {t.short}
-      </span>
+      {d === 'queued' ? (
+        <span className="ag-deliv" data-testid="msg-queued">
+          <Icon name="clock" size="s" />
+          Queued · sent when the step ends
+        </span>
+      ) : d === 'not-sent' ? (
+        <span className="ag-deliv warn-t" data-testid="msg-not-sent">
+          <Icon name="warn" size="s" />
+          Not sent · you stopped the turn
+          {onUnsent && (
+            <>
+              <button type="button" className="btn sm" onClick={() => onUnsent(item.id, 'send')}>
+                Send now
+              </button>
+              <button type="button" className="btn sm ghost" onClick={() => onUnsent(item.id, 'discard')}>
+                Discard
+              </button>
+            </>
+          )}
+        </span>
+      ) : (
+        <span className="ag-ts">
+          {item.source === 'device' ? 'from phone · ' : ''}
+          {t.short}
+        </span>
+      )}
     </div>
   );
 }
@@ -189,6 +236,7 @@ function Fold({
         <span className="ag-fold-t">
           <b>Finished</b> · {sum.text}
           {sum.failed > 0 && <span className="bad-t"> · {sum.failed} failed</span>}
+          {sum.stopped > 0 && <span className="warn-t"> · {sum.stopped} stopped</span>}
         </span>
       </button>
       {open && <div className="ag-fold-bd">{children}</div>}
@@ -208,7 +256,7 @@ function DefaultItem({
 }) {
   switch (it.kind) {
     case 'user':
-      return <UserBubble text={it.text} at={it.at} device={it.source === 'device'} />;
+      return <UserBubble item={it} />;
     case 'agent':
       return (
         <div className="ag-bubble ag-agent" data-testid="msg-agent" title={timeLabel(it.at).full}>

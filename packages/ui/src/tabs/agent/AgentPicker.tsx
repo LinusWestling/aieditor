@@ -5,7 +5,7 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { INSTALL } from '../../features/agents/AgentConnect.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -13,6 +13,8 @@ import { providerStatus } from './NewSession.tsx';
 import { useModels } from './useSessions.ts';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
+/** Width of the model list (agent.css .ag-model-pop). */
+const MODEL_W = 280;
 
 /**
  * Composer agent picker (ag-empty): the harness, then its model. Hovering or clicking a harness opens its
@@ -32,6 +34,25 @@ export function AgentPicker({
   const [open, setOpen] = useState(false);
   const [row, setRow] = useState<ProviderId | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  // The model list goes where there is room: right of the harnesses (clear of the composer), else left,
+  // else inside the menu under them.
+  const [side, setSide] = useState<'right' | 'left' | 'inline'>('right');
+  // Open above the whole composer, not over its text: lift by the picker's distance from the composer top.
+  const [lift, setLift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const me = ref.current?.getBoundingClientRect();
+    const box = ref.current?.closest('.cmp')?.getBoundingClientRect();
+    setLift(me && box ? Math.max(0, me.top - box.top) : 0);
+  }, [open]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure after the lift moved the menu
+  useLayoutEffect(() => {
+    if (!open || !pop.current) return;
+    const r = pop.current.getBoundingClientRect();
+    const need = MODEL_W + 16;
+    setSide(window.innerWidth - r.right >= need ? 'right' : r.left >= need ? 'left' : 'inline');
+  }, [open, lift]);
   const info = agents?.find((a) => a.backend === providerStatus(provider, agents).backend);
   const models = useModels(info);
   useEffect(() => {
@@ -71,7 +92,13 @@ export function AgentPicker({
         <Icon name="cd" size="s" />
       </button>
       {open && (
-        <div className="pop ag-agent-pop" role="menu" data-testid="agent-menu">
+        <div
+          ref={pop}
+          className={`pop ag-agent-pop${side === 'inline' ? ' inline' : ''}`}
+          role="menu"
+          data-testid="agent-menu"
+          style={lift ? { bottom: `calc(100% + ${lift + 6}px)` } : undefined}
+        >
           <div className="cap" style={{ padding: 'var(--s1) var(--s2) var(--s2)' }}>
             Who does it · model
           </div>
@@ -107,6 +134,7 @@ export function AgentPicker({
           {row && providerStatus(row, agents).ok && (
             <ModelMenu
               key={row}
+              side={side}
               info={agents?.find((a) => a.backend === providerStatus(row, agents).backend)}
               cur={row === provider ? model : undefined}
               onPick={(m) => {
@@ -125,15 +153,17 @@ export function AgentPicker({
 function ModelMenu({
   info,
   cur,
+  side,
   onPick,
 }: {
   info: AgentBackendInfo | undefined;
+  side: 'right' | 'left' | 'inline';
   cur: string | undefined;
   onPick: (model: string | undefined) => void;
 }) {
   const models = useModels(info);
   return (
-    <div className="pop ag-model-pop" role="menu" data-testid="model-menu">
+    <div className={`pop ag-model-pop ${side}`} role="menu" data-testid="model-menu">
       <ModelRows models={models} cur={cur} onPick={onPick} />
     </div>
   );
@@ -192,8 +222,14 @@ export function ModelRows({
           {cur === m.id ? <Icon name="check" size="s" /> : <span />}
           <span className="stack" style={{ gap: 1 }}>
             <span className="sm">{m.label}</span>
-            {(m.description || m.label !== m.id) && (
-              <span className="t3 xs mono ell">{m.description ?? m.id}</span>
+            {m.description ? (
+              <span className="t3 xs ag-model-desc">{m.description}</span>
+            ) : (
+              m.label !== m.id && (
+                <span className="t3 xs mono ell" title={m.id}>
+                  {m.id}
+                </span>
+              )
             )}
           </span>
           <span className="m" />

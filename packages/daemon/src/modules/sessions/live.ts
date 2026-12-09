@@ -615,7 +615,17 @@ export class LiveSessionRegistry implements SessionRegistry {
   async prompt(sessionId: string, text: string, from: PromptSource): Promise<void> {
     const e = this.#entry(sessionId);
     if (e.childExternalId) fail('unsupported', 'a sub-agent cannot be prompted; message its parent');
-    this.#item(e, 'append', { kind: 'user', id: randomUUID(), at: now(), text, source: from });
+    // Sent during a running step: the CLI picks it up when the step ends; the chat labels it "Queued".
+    const queued = Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
+    const id = randomUUID();
+    this.#item(e, 'append', {
+      kind: 'user',
+      id,
+      at: now(),
+      text,
+      source: from,
+      ...(queued ? { delivery: 'queued' as const } : {}),
+    });
     if (!e.live) {
       // Not running: keep the message; signed-out sessions send it after sign-in (ag-login).
       e.pendingPrompt = text;
@@ -624,13 +634,52 @@ export class LiveSessionRegistry implements SessionRegistry {
       await this.retry(sessionId);
       return;
     }
-    this.#runPrompt(e, text, from, false);
+    this.#runPrompt(e, text, from, false, queued ? id : undefined);
+  }
+
+  /** A queued user message changed delivery (sent to the CLI / never sent because the turn was stopped). */
+  #deliver(e: Entry, itemId: string, delivery: 'sent' | 'not-sent'): void {
+    const at = e.index.get(itemId);
+    const it = at === undefined ? undefined : e.items[at];
+    if (it?.kind !== 'user' || it.delivery !== 'queued') return;
+    this.#item(e, 'replace', { ...it, delivery, ...(delivery === 'sent' ? { sentAt: now() } : {}) });
+  }
+
+  /** session.unsent: send or drop a message that was never delivered because the user stopped the turn. */
+  async unsent(sessionId: string, itemId: string, action: 'send' | 'discard'): Promise<void> {
+    const e = this.#entry(sessionId);
+    const at = e.index.get(itemId);
+    const it = at === undefined ? undefined : e.items[at];
+    if (it?.kind !== 'user' || it.delivery !== 'not-sent')
+      return fail('not_found', 'this message was already sent or discarded');
+    if (action === 'discard') {
+      this.#item(e, 'replace', { ...it, delivery: 'discarded' });
+      return;
+    }
+    const queued = Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
+    this.#item(e, 'replace', {
+      ...it,
+      ...(queued ? { delivery: 'queued' as const } : { delivery: 'sent' as const, sentAt: now() }),
+    });
+    if (!e.live) {
+      e.pendingPrompt = it.text;
+      this.#save(e);
+      if (e.summary.statusLine === 'signed out' || e.starting) return;
+      await this.retry(sessionId);
+      return;
+    }
+    this.#runPrompt(e, it.text, it.source, false, queued ? it.id : undefined);
   }
 
   /** Send a prompt to the live backend without awaiting the turn; failures land in the transcript. */
-  #runPrompt(e: Entry, text: string, from: PromptSource, isRetry: boolean): void {
+  #runPrompt(e: Entry, text: string, from: PromptSource, isRetry: boolean, queuedId?: string): void {
     const live = e.live;
     if (!live) return;
+    let waiting = queuedId;
+    const started = () => {
+      if (waiting) this.#deliver(e, waiting, 'sent');
+      waiting = undefined;
+    };
     const notes = e.notes?.length ? `${e.notes.join('\n')}\n\n` : '';
     if (notes) {
       e.notes = [];
@@ -640,8 +689,9 @@ export class LiveSessionRegistry implements SessionRegistry {
       clearTimeout(e.rate.timer);
       e.rate = undefined;
     }
-    live.prompt(notes + text, from).then(
+    live.prompt(notes + text, from, { onStart: started }).then(
       () => {
+        started();
         if (e.rate && !isRetry) e.rate = undefined;
         if (isRetry && e.rate) {
           clearTimeout(e.rate.timer);
@@ -649,7 +699,13 @@ export class LiveSessionRegistry implements SessionRegistry {
         }
       },
       (err: Error & { failure?: ErrorClass; cancelled?: boolean }) => {
+        if (err.cancelled && waiting) {
+          // Stopped before the CLI ever saw it: say so and offer Send / Discard (never lose it silently).
+          this.#deliver(e, waiting, 'not-sent');
+          return;
+        }
         if (err.cancelled || e.closing || !e.live) return;
+        started();
         const f = err.failure ?? { code: 'agent-error' };
         if (f.code === 'auth-expired') {
           e.pendingPrompt = text;
@@ -780,6 +836,8 @@ export class LiveSessionRegistry implements SessionRegistry {
       return;
     }
     if (!e.live) return;
+    if (e.summary.state === 'running' || e.summary.state === 'waiting')
+      this.#system(e, 'info', 'You stopped this turn.', 'stopped');
     await e.live.cancel();
   }
 
@@ -935,7 +993,12 @@ export class LiveSessionRegistry implements SessionRegistry {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  async respondPermission(requestId: string, optionId: string, by: PromptSource): Promise<void> {
+  async respondPermission(
+    requestId: string,
+    optionId: string,
+    by: PromptSource,
+    note = false,
+  ): Promise<void> {
     const p = this.#perms.get(requestId);
     if (!p) return fail('not_found', 'this request was already answered');
     if (!p.options.some((o) => o.id === optionId)) fail('bad_request', 'unknown option');
@@ -957,6 +1020,16 @@ export class LiveSessionRegistry implements SessionRegistry {
     });
     const opt = p.options.find((o) => o.id === optionId);
     const asker = this.#entry(p.sessionId);
+    if (opt?.kind.startsWith('reject')) {
+      // The denial is part of the conversation: say what was denied and whether a note is expected.
+      const who = PROVIDERS[asker.summary.provider].label;
+      this.#system(
+        asker,
+        'info',
+        note ? `You denied ${p.title} · tell ${who} why (optional)` : `You denied ${p.title}`,
+        note ? 'denied-note' : 'denied',
+      );
+    }
     if (opt && this.permissions(p.sessionId).length === 0 && asker.summary.state === 'waiting') {
       this.#update(asker, {
         state: 'running',

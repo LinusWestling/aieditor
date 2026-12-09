@@ -119,7 +119,11 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
 
   router.register('permission.list', (p) => reg.permissions(p.sessionId));
   router.register('permission.respond', async (p, caller) => {
-    await reg.respondPermission(p.requestId, p.optionId, caller.role);
+    await reg.respondPermission(p.requestId, p.optionId, caller.role, p.note ?? false);
+    return null;
+  });
+  router.register('session.unsent', async (p) => {
+    await reg.unsent(p.sessionId, p.itemId, p.action);
     return null;
   });
 }

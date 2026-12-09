@@ -149,7 +149,7 @@ export function NewSessionDialog({
           </button>
         </div>
         {tab === 'resume' ? (
-          <ResumeList repoId={repoId} agents={agents} onCreated={onCreated} />
+          <ResumeList repoId={repoId} agents={agents} onCreated={onCreated} onNew={() => setTab('new')} />
         ) : (
           <>
             <div className="bd">
@@ -344,13 +344,21 @@ function ResumeList({
   repoId,
   agents,
   onCreated,
+  onNew,
 }: {
   repoId: string;
   agents: AgentBackendInfo[] | null;
   onCreated: (s: SessionSummary) => void;
+  onNew: () => void;
 }) {
   const { api, toast } = useApp();
   const can = useMemo(() => (agents ?? []).filter((a) => a.installed && a.capabilities.list), [agents]);
+  // Two backends of one CLI (Claude native and ACP) need telling apart.
+  const chip = (b: BackendId) => {
+    const p = can.find((a) => a.backend === b)?.provider;
+    const twin = can.filter((a) => a.provider === p).length > 1;
+    return twin ? `${CLI_LABEL[b]} · ${b.endsWith('-native') ? 'native' : 'ACP'}` : CLI_LABEL[b];
+  };
   const [backend, setBackend] = useState<BackendId | undefined>(can[0]?.backend);
   useEffect(() => {
     if (!backend && can[0]) setBackend(can[0].backend);
@@ -378,14 +386,29 @@ function ResumeList({
                 onClick={() => setBackend(a.backend)}
               >
                 <Avatar provider={a.provider} size="s" />
-                {CLI_LABEL[a.backend]}
+                {chip(a.backend)}
               </button>
             ))}
           </span>
           <div className="stack ag-resume">
             {err && <div className="bad-t sm">{err}</div>}
             {!list && !err && <div className="t3 sm">Asking the CLI…</div>}
-            {list?.length === 0 && <div className="t3 sm">No past sessions for this repository.</div>}
+            {list?.length === 0 && backend && (
+              <div
+                className="stack t3 sm"
+                style={{ gap: 8, alignItems: 'flex-start' }}
+                data-testid="resume-empty"
+              >
+                <span>
+                  No past {chip(backend)} sessions in this repository yet. Sessions you run here, in the app
+                  or with the CLI in this folder, show up in this list.
+                </span>
+                <button type="button" className="btn sm" onClick={onNew}>
+                  <Icon name="plus" size="s" />
+                  Start a new session
+                </button>
+              </div>
+            )}
             {list?.map((x) => (
               <button
                 type="button"
