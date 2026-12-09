@@ -69,6 +69,10 @@ npm run qa:serve   # seeded demo repo with mock agents, for clicking through the
 
 Layout: `packages/shared` (API types, `APP_NAME`), `packages/daemon` (Node service), `packages/ui` (React), `apps/desktop` (Electron). The product name lives only in `packages/shared/src/app.ts`.
 
+Docs: `docs/` holds the brief, architecture, decisions (D1…), research notes and the current UI designs (`docs/ui-rework/`, open the `.html` wireframes in the app's Preview tab). `docs/archive/` (handovers and screenshots from the first build phases) stays on disk only and is git-ignored.
+
+Working on aieditor in aieditor: open this folder (the one with `package.json`) as the repository, not its parent, so agents see the git history.
+
 Version: there is only one, the latest `vX.Y.Z` git tag. Tag and push it to release; the app, the installers and a source checkout all read it from there (between tags a checkout shows e.g. `0.1.1-3-gabc1234`). The `version` fields in package.json are unused placeholders.
 
 Packaging: `npm run package:win` (NSIS installer), `package:mac`, `package:linux`, `package:win:store` (Microsoft Store). A pushed `vX.Y.Z` tag builds all three installers in GitHub Actions and attaches them to a Release (`.github/workflows/release.yml`).

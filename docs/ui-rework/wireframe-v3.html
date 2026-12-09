@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI rework v3 – minimal sidebar</title>
+<style>
+  :root{
+    --page:#030406;
+    --bg:radial-gradient(620px 440px at 8% 108%,#13806f30,transparent 70%),radial-gradient(700px 480px at 92% -10%,#2b3f7a40,transparent 70%),#06070a;
+    --glass:linear-gradient(180deg,#ffffff0c,#ffffff05); --glass-bd:1px solid #ffffff10;
+    --hover:#ffffff0a; --sel:#ffffff10; --sunk:#00000033;
+    --line:#ffffff0f; --line-2:#ffffff1a;
+    --text:#e6ebf2; --text-2:#a1aaba; --text-3:#6f788c;
+    --ac:#3cf2d4; --ac-ink:#03261f; --ac-soft:#3cf2d412; --ac-text:#7ff8e4;
+    --warn:#ffb547; --bad:#ff6b81;
+    --p-cl:#ff9270; --p-cx:#b9a2ff; --p-gm:#74abff;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  .light{
+    --bg:linear-gradient(160deg,#f3f4fa,#e6e8f2);
+    --glass:#ffffffd9; --glass-bd:1px solid #fff;
+    --hover:#1a1f4d08; --sel:#1a1f4d0d; --sunk:#f3f4f9;
+    --line:#e7e9f2; --line-2:#d9dcea;
+    --text:#171a2b; --text-2:#4f5576; --text-3:#7a7f9c;
+    --ac:#2f4bff; --ac-ink:#fff; --ac-soft:#2f4bff10; --ac-text:#2f4bff;
+    --warn:#b86200; --bad:#c8203d;
+    --p-cl:#c2491f; --p-cx:#5a3fd0; --p-gm:#1d5bd0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--page);color:#e6ebf2;font:13px/1.5 var(--font);padding:32px 36px 80px}
+  h1{font-size:20px;font-weight:650;margin:0 0 6px;letter-spacing:-.01em}
+  h2{font-size:14px;font-weight:600;margin:52px 0 6px}
+  .lead,.note{color:#a1aaba;max-width:820px;margin:0 0 16px}
+  .rules{display:flex;gap:22px;flex-wrap:wrap;color:#a1aaba;margin:14px 0 4px;font-size:12.5px}
+  .rules b{color:#e6ebf2;font-weight:600}
+
+  .app{background:var(--bg);color:var(--text);border:1px solid #ffffff1a;border-radius:14px;padding:10px;display:flex;gap:10px;overflow:hidden}
+  .panel{background:var(--glass);border:var(--glass-bd);border-radius:14px;display:flex;flex-direction:column;min-height:0}
+  .side{width:330px;flex:none;position:relative}
+  .head{display:flex;align-items:center;gap:4px;padding:14px 14px 10px 18px}
+  .head b{font-size:13px;font-weight:600;flex:1}
+  .ib{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--text-3);font-size:14px}
+  .ib.on{background:var(--sel);color:var(--text)}
+  .list{flex:1;overflow:auto;padding:0 8px 12px}
+  .list::-webkit-scrollbar{width:6px} .list::-webkit-scrollbar-thumb{background:#ffffff18;border-radius:6px}
+  .edge{position:absolute;top:0;bottom:0;right:-6px;width:3px;border-radius:3px;background:var(--ac);opacity:.55}
+
+  .av{width:18px;height:18px;border-radius:5px;display:inline-grid;place-items:center;font:700 8.5px var(--font);flex:none;background:var(--sel)}
+  .cl{color:var(--p-cl)} .cx{color:var(--p-cx)} .gm{color:var(--p-gm)}
+
+  /* top-level row */
+  .row{display:grid;grid-template-columns:18px 1fr auto;column-gap:10px;padding:8px 10px;border-radius:9px;align-items:center}
+  .row .t{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .r{color:var(--text-3);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .row .s{grid-column:2/4;color:var(--text-3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row.sel{background:var(--sel)}
+  .row.hov{background:var(--hover)}
+  .row .acts{display:flex;gap:2px}
+
+  /* state shown as a tiny dot left of the time */
+  .st{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px;vertical-align:1px}
+  .run{background:var(--ac);box-shadow:0 0 0 3px var(--ac-soft)}
+  .need{background:var(--warn)} .done{background:var(--text-3);opacity:.6} .bad{background:var(--bad)}
+
+  /* sub-agents */
+  .kids{margin:2px 0 8px 19px;border-left:1px solid var(--line-2);padding-left:10px}
+  .kid{padding:7px 10px 7px 8px;border-radius:8px}
+  .kid.sel{background:var(--sel)}
+  .kid .l1{display:flex;align-items:center;gap:8px}
+  .kid .n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+  .kid .r{color:var(--text-3);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .k{color:var(--text-3);font-size:11px}
+  .cmd{font:11.5px/1.55 var(--mono);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .cmd.now{color:var(--ac-text)}
+  .cmd.now::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ac);margin-right:7px;vertical-align:1px;animation:p 1.4s ease-in-out infinite}
+  @keyframes p{50%{opacity:.25}}
+  .hist{margin-top:5px;display:flex;flex-direction:column;gap:1px}
+  .hist div{display:flex;gap:8px;font:11.5px/1.6 var(--mono);color:var(--text-3)}
+  .hist div span:first-child{width:10px;flex:none}
+  .hist div .c{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hist .x{color:var(--bad)}
+  .ask{display:flex;gap:14px;margin-top:6px;font-size:12px}
+  .ask a{color:var(--text-2);text-decoration:none} .ask a.p{color:var(--warn);font-weight:600}
+  .fin{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;color:var(--text-3);font-size:12px}
+  .fin .sp{flex:1} .fin a{color:var(--text-2);text-decoration:none}
+  .sect{padding:16px 10px 6px;color:var(--text-3);font-size:12px;display:flex;align-items:center;gap:6px}
+
+  /* chat (kept as is, dimmed so the sidebar is the subject) */
+  .chat{flex:1;min-width:0}
+  .chat .hd{display:flex;align-items:center;gap:10px;padding:14px 18px}
+  .chat .hd .t{font-weight:600}
+  .chat .hd .m{color:var(--text-3);font-size:12px}
+  .feed{flex:1;padding:8px 32px;display:flex;flex-direction:column;gap:12px}
+  .me{align-self:flex-end;background:var(--sel);border-radius:14px;padding:8px 13px;max-width:60%}
+  .say{color:var(--text-2);max-width:620px}
+  .tool{font:12px var(--mono);color:var(--text-3)}
+  .composer{margin:12px 16px 16px;border:1px solid var(--line-2);background:var(--sunk);border-radius:14px;padding:12px 12px 10px}
+  .composer .ph{color:var(--text-3);margin-bottom:14px}
+  .composer .bar{display:flex;align-items:center;gap:6px;color:var(--text-3);font-size:12px}
+  .composer .bar .sp{flex:1}
+  .chip{padding:3px 8px;border-radius:7px;color:var(--text-2)}
+  .chip:hover,.chip.on{background:var(--hover)}
+  .send{width:28px;height:28px;border-radius:50%;background:var(--ac);color:var(--ac-ink);display:grid;place-items:center;font-weight:700}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:1400px}
+  .cap{color:#a1aaba;font-size:12.5px;margin:10px 2px 0;max-width:640px}
+  .cap b{color:#e6ebf2}
+  .tok{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;max-width:1200px;margin-top:10px}
+  .tok div{color:#a1aaba;font-size:12.5px;border-top:1px solid #ffffff1a;padding-top:10px}
+  .tok b{color:#e6ebf2;display:block;margin-bottom:2px;font-weight:600}
+</style>
+</head>
+<body>
+<h1>UI rework v3: a quieter sidebar</h1>
+<p class="lead">Same idea as v2 (a bigger, scrollable sidebar where sub-agents show what they are running), with everything that is not information taken out: no card borders, no badges, no filter chips, one accent colour. Details appear on hover or selection.</p>
+<div class="rules">
+  <span><b>One line of state.</b> Each sub-agent shows only its current command.</span>
+  <span><b>History on demand.</b> Hover or select to see the last commands.</span>
+  <span><b>Colour means something.</b> Teal = running, amber = needs you, red = failed. Nothing else is coloured.</span>
+  <span><b>Finished work folds away.</b></span>
+</div>
+
+<!-- 1 -->
+<h2>1 · Default</h2>
+<p class="note">The sidebar is 330 px by default and can be dragged (240–520). The list scrolls; the header stays. Finished sub-agents fold into one line with an Archive link.</p>
+<div class="app" style="height:640px">
+  <aside class="panel side">
+    <div class="head"><b>Sessions</b><span class="ib">⌕</span><span class="ib">＋</span></div>
+    <div class="list">
+      <div class="row sel"><span class="av cl">CC</span><span class="t">UI rework</span><span class="r"><span class="st run"></span>24m</span><span class="s">Waiting on 2 sub-agents</span></div>
+      <div class="kids">
+        <div class="kid">
+          <div class="l1"><span class="n">Build session archiving</span><span class="r"><span class="st run"></span>3:12</span></div>
+          <div class="cmd now">npx vitest run packages/daemon</div>
+        </div>
+        <div class="kid">
+          <div class="l1"><span class="n">Fix message order</span><span class="r"><span class="st need"></span>0:40</span></div>
+          <div class="cmd">rm -rf dist/</div>
+          <div class="ask"><a class="p" href="#">Allow</a><a href="#">Deny</a><a href="#">Open</a></div>
+        </div>
+        <div class="fin"><span class="st done"></span>2 finished<span class="sp"></span><a href="#">Archive</a></div>
+      </div>
+
+      <div class="row"><span class="av cx">Cx</span><span class="t">Review PR #1</span><span class="r"><span class="st run"></span>5s</span><span class="s" style="font-family:var(--mono);font-size:11.5px;color:var(--ac-text)">Read packages/hub/diff.ts</span></div>
+      <div class="row"><span class="av gm">Gm</span><span class="t">Refactor hub</span><span class="r">1h</span><span class="s">Idle</span></div>
+      <div class="row"><span class="av cl">CC</span><span class="t">Bump dependencies</span><span class="r"><span class="st bad"></span>3h</span><span class="s">tsc failed · 2 errors</span></div>
+      <div class="row"><span class="av cl">CC</span><span class="t">Testing</span><span class="r">yesterday</span><span class="s">Done</span></div>
+
+      <div class="sect">Archived · 12</div>
+    </div>
+    <div class="edge"></div>
+  </aside>
+  <section class="panel chat">
+    <div class="hd"><span class="av cl">CC</span><span class="t">UI rework</span><span class="m">main checkout</span><span style="flex:1"></span><span class="ib">⋯</span></div>
+    <div class="feed">
+      <div class="me">Keep it minimalistic and modern.</div>
+      <div class="say">I've split the work into two sub-agents and kept the sidebar to one line of state each.</div>
+      <div class="tool">▸ Write docs/ui-rework/wireframe-v3.html</div>
+    </div>
+    <div class="composer"><div class="ph">Message Claude Code…</div><div class="bar"><span class="chip">📎</span><span class="chip">Accept edits</span><span class="sp"></span><span class="chip">Opus 5.5</span><span class="send">↑</span></div></div>
+  </section>
+</div>
+
+<!-- 2 -->
+<h2>2 · Hover and select</h2>
+<div class="grid2">
+  <div>
+    <div class="app" style="height:400px">
+      <aside class="panel side" style="width:100%">
+        <div class="head"><b>Sessions</b><span class="ib">⌕</span><span class="ib">＋</span></div>
+        <div class="list">
+          <div class="row"><span class="av cl">CC</span><span class="t">UI rework</span><span class="r"><span class="st run"></span>24m</span><span class="s">Waiting on 2 sub-agents</span></div>
+          <div class="kids">
+            <div class="kid sel">
+              <div class="l1"><span class="n">Build session archiving</span><span class="r"><span class="st run"></span>3:12</span></div>
+              <div class="cmd now">npx vitest run packages/daemon</div>
+              <div class="hist">
+                <div><span>✓</span><span class="c">Edit hub/service.ts</span><span>1m</span></div>
+                <div><span class="x">✗</span><span class="c x">npm run typecheck</span><span>2m</span></div>
+                <div><span>✓</span><span class="c">Edit live.ts</span><span>3m</span></div>
+                <div><span>✓</span><span class="c">grep -rn "archived" packages/ui</span><span>3m</span></div>
+                <div><span></span><span class="c" style="font-family:var(--font)">13 more · Open chat</span><span></span></div>
+              </div>
+            </div>
+            <div class="fin"><span class="st done"></span>2 finished<span class="sp"></span><a href="#">Archive</a></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <p class="cap"><b>Selected sub-agent.</b> Clicking a sub-agent opens its chat and unfolds its last commands under the current one. Click a command to jump to it in the chat.</p>
+  </div>
+  <div>
+    <div class="app" style="height:400px">
+      <aside class="panel side" style="width:100%">
+        <div class="head"><b>Sessions</b><span class="ib">⌕</span><span class="ib">＋</span></div>
+        <div class="list">
+          <div class="row hov"><span class="av cl">CC</span><span class="t">Testing</span><span class="acts"><span class="ib" title="Archive">⊟</span><span class="ib">⋯</span></span><span class="s">Done</span></div>
+          <div class="row"><span class="av cl">CC</span><span class="t">UI rework</span><span class="r"><span class="st run"></span>24m</span><span class="s">Waiting on 2 sub-agents</span></div>
+          <div class="kids">
+            <div class="fin" style="color:var(--text-2)"><span class="st done"></span>2 finished<span class="sp"></span><a href="#">Show</a><a href="#">Archive</a></div>
+          </div>
+          <div class="sect">Archived · 12 <span style="flex:1"></span>▾</div>
+          <div class="row" style="opacity:.55"><span class="av cl">CC</span><span class="t">Fix image attach</span><span class="r">3h</span><span class="s">Archived</span></div>
+          <div class="row" style="opacity:.55"><span class="av cl">CC</span><span class="t">general-purpose</span><span class="r">3h</span><span class="s">Archived</span></div>
+        </div>
+      </aside>
+    </div>
+    <p class="cap"><b>Hover.</b> The time is replaced by two quiet icons: Archive and More. Archived sessions sit under one dimmed heading; opening one is read-only until you send a message.</p>
+  </div>
+</div>
+
+<!-- 3 -->
+<h2>3 · New session: no popup</h2>
+<p class="note">＋ or ⌘N opens an empty chat with the cursor in the composer. Agent, model and permission mode are the same quiet controls every chat has, already set to your defaults. Nothing starts until you send. "Resume a CLI session" lives in the ＋ button's menu (right-click or long-press).</p>
+<div class="app" style="height:440px">
+  <aside class="panel side" style="width:280px">
+    <div class="head"><b>Sessions</b><span class="ib">⌕</span><span class="ib on">＋</span></div>
+    <div class="list">
+      <div class="row sel"><span class="av cl">CC</span><span class="t" style="color:var(--text-2)">New session</span><span class="r"></span><span class="s">Draft</span></div>
+      <div class="row"><span class="av cl">CC</span><span class="t">UI rework</span><span class="r"><span class="st run"></span>24m</span><span class="s">Waiting on 2 sub-agents</span></div>
+    </div>
+  </aside>
+  <section class="panel chat">
+    <div class="feed" style="justify-content:center;align-items:center">
+      <div style="font-size:17px;font-weight:600;color:var(--text)">What should we work on?</div>
+    </div>
+    <div class="composer" style="margin:16px 60px 60px"><div class="ph">Describe the task…</div>
+      <div class="bar"><span class="chip">📎</span><span class="chip">Accept edits</span><span class="chip">Main checkout</span><span class="sp"></span><span class="chip">Claude Code · Opus 5.5</span><span class="send">↑</span></div>
+    </div>
+  </section>
+</div>
+
+<!-- 4 -->
+<h2>4 · Light theme</h2>
+<div class="grid2">
+  <div class="app light" style="height:330px">
+    <aside class="panel side" style="width:100%">
+      <div class="head"><b>Sessions</b><span class="ib">⌕</span><span class="ib">＋</span></div>
+      <div class="list">
+        <div class="row sel"><span class="av cl">CC</span><span class="t">UI rework</span><span class="r"><span class="st run"></span>24m</span><span class="s">Waiting on 2 sub-agents</span></div>
+        <div class="kids">
+          <div class="kid"><div class="l1"><span class="n">Build session archiving</span><span class="r"><span class="st run"></span>3:12</span></div><div class="cmd now">npx vitest run packages/daemon</div></div>
+          <div class="kid"><div class="l1"><span class="n">Fix message order</span><span class="r"><span class="st need"></span>0:40</span></div><div class="cmd">rm -rf dist/</div><div class="ask"><a class="p" href="#">Allow</a><a href="#">Deny</a><a href="#">Open</a></div></div>
+          <div class="fin"><span class="st done"></span>2 finished<span class="sp"></span><a href="#">Archive</a></div>
+        </div>
+        <div class="row"><span class="av cx">Cx</span><span class="t">Review PR #1</span><span class="r"><span class="st run"></span>5s</span><span class="s">Read packages/hub/diff.ts</span></div>
+      </div>
+    </aside>
+  </div>
+  <div class="tok">
+    <div><b>Type</b>13 px names, 11.5 px mono for commands, 12 px muted status. No uppercase labels.</div>
+    <div><b>Space</b>8 px row padding, one 1 px guide line for nesting, no boxes around sub-agents.</div>
+    <div><b>Colour</b>Grey by default. A 6 px dot next to the time carries state; only the running command is tinted.</div>
+    <div><b>Motion</b>The running command's dot breathes. Rows unfold in 150 ms. Nothing else moves.</div>
+  </div>
+</div>
+</body>
+</html>
