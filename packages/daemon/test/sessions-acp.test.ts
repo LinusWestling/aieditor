@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ChatItem, EventMap, EventTopic, PermissionRequest } from '@aieditor/shared';
+import {
+  type ChatItem,
+  type EventMap,
+  type EventTopic,
+  HUB_MCP_NAME,
+  type PermissionRequest,
+} from '@aieditor/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -156,6 +162,32 @@ describe('ACP sessions against the fixture agent', () => {
     await waitIdle(reg, s.id);
     expect(texts(reg.items(s.id)).at(-1)).toBe('agent:Denied, skipping.');
     expect(reg.permissions()).toEqual([]);
+  });
+
+  it("answers the agent's own prompt for the hub's tools, so the user is asked once (by the hub), not twice", async () => {
+    const { reg, permission } = await make();
+    const s = await reg.create({
+      repoId: 'r',
+      cwd: repo.dir,
+      provider: 'codex',
+      backend: 'codex-acp',
+      mode: 'ask',
+    });
+    await waitIdle(reg, s.id);
+    const asked: PermissionRequest[] = [];
+    void permission().then((p) => asked.push(p));
+    await reg.prompt(s.id, `shell ${HUB_MCP_NAME}/spawn_session`, 'desktop');
+    await waitIdle(reg, s.id);
+    expect(asked).toEqual([]);
+    expect(reg.permissions()).toEqual([]);
+    expect(tool(reg.items(s.id))).toMatchObject({ kind: 'hub', status: 'completed' });
+    // Another server whose name merely contains "hub" still asks.
+    const other = permission();
+    await reg.prompt(s.id, 'shell github-hub/wait', 'desktop');
+    const p = await other;
+    expect(p.kind).toBe('shell');
+    await reg.respondPermission(p.id, 'deny', 'desktop');
+    await waitIdle(reg, s.id);
   });
 
   it('ask mode asks for edits; yolo needs confirmYolo and then asks nothing', async () => {

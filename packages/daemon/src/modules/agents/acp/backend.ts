@@ -921,8 +921,16 @@ export class AcpSession implements BackendSession {
     if (!t || this.#closing) return Promise.resolve({ outcome: { outcome: 'cancelled' } });
     if (p.toolCall?.toolCallId) t.ensureTool(p.toolCall);
     const toolCallId = p.toolCall?.toolCallId;
-    t.awaitingPermission(toolCallId);
     const known = toolCallId ? t.toolCall(toolCallId) : undefined;
+    // The agent asking before it calls aieditor's own hub tools is a second prompt for what the hub
+    // already asks about itself (spawn_session raises the spawn card, the rest only touch the user's
+    // own sessions). Say yes here so the user answers once.
+    if (known?.kind === 'hub' && known.title.toLowerCase().includes(HUB_MCP_NAME.toLowerCase())) {
+      const yes =
+        p.options?.find((o) => o.kind === 'allow_once') ?? p.options?.find((o) => o.kind === 'allow_always');
+      if (yes) return Promise.resolve({ outcome: { outcome: 'selected', optionId: yes.optionId } });
+    }
+    t.awaitingPermission(toolCallId);
     const id = randomUUID();
     const req: Omit<PermissionRequest, 'sessionId'> = {
       id,
