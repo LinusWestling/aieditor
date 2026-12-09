@@ -14,6 +14,7 @@ import { Chat } from './Chat.tsx';
 import { Composer } from './Composer.tsx';
 import { YoloConfirm } from './Modes.tsx';
 import { NewSessionDialog, providerStatus } from './NewSession.tsx';
+import { NativeSessionView } from './native/NativeSessionView.tsx';
 import { SessionRail, SessionTree } from './SessionTree.tsx';
 import {
   useAgents,
@@ -118,7 +119,10 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
   return (
     <>
       {tree}
-      {cur ? (
+      {cur && cur.backend === 'claude-native' && !cur.parentId ? (
+        // Claude native mode: Claude's own TUI in a terminal plus the activity rail (W3).
+        <NativeSessionView key={cur.id} s={cur} sessions={list} onSelect={select} />
+      ) : cur ? (
         <Chat
           key={cur.id}
           s={cur}
