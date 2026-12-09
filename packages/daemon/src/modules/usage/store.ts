@@ -186,7 +186,12 @@ export class UsageStore {
     out.available =
       provider !== 'kimi' &&
       Boolean(windows.length || out.context || out.cache || out.spend || out.limitHit || out.bySession);
-    if (!out.available) out.unavailableReason = UNAVAILABLE[provider];
+    if (!out.available) {
+      out.unavailableReason =
+        backend === 'antigravity-acp'
+          ? `Antigravity does not report usage to ${APP_NAME}, so there is nothing to show.`
+          : UNAVAILABLE[provider];
+    }
     return out;
   }
 

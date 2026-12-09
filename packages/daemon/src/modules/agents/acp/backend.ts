@@ -351,6 +351,8 @@ function classifyStartError(e: unknown, proc: AgentProcess): RpcFailure {
 export interface ErrorClass {
   code: 'auth-expired' | 'rate-limited' | 'limit' | 'agent-error';
   retryAfterSec?: number;
+  /** ISO time the used-up window resets, when the agent says (usage limit). */
+  resetsAt?: string;
 }
 
 /** Sort an agent error into the failure screens: login (ag-login), 429 (ag-rate), used-up window (ag-limit). */
@@ -374,7 +376,11 @@ export function classify(e: unknown): ErrorClass {
     /usage limit|quota (exceeded|reached)|limit reached/i.test(msg)
   ) {
     if (!(kind === 'rate_limit' || code === 429))
-      return { code: 'limit', ...(retry > 0 ? { retryAfterSec: retry } : {}) };
+      return {
+        code: 'limit',
+        ...(retry > 0 ? { retryAfterSec: retry } : {}),
+        ...(typeof data?.resetsAt === 'string' ? { resetsAt: data.resetsAt } : {}),
+      };
   }
   if (
     kind === 'rate_limit' ||

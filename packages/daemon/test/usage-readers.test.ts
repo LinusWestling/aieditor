@@ -131,6 +131,32 @@ describe('ACP readers', () => {
     expect(readAcpUsage(limits, 'codex-acp')?.windows).toEqual(want);
   });
 
+  it('Codex windows ride in usage_update._meta.codex.rateLimits (windowMinutes), as the mock sends them', () => {
+    const r = readAcpUsage(
+      {
+        sessionUpdate: 'usage_update',
+        used: 138400,
+        size: 272000,
+        _meta: {
+          codex: {
+            rateLimits: {
+              primary: { usedPercent: 56, windowMinutes: 300, resetsAt: '2026-12-09T15:00:00Z' },
+              secondary: { usedPercent: 31, windowMinutes: 10080, resetsAt: '2026-12-15T00:00:00Z' },
+              planType: 'plus',
+            },
+          },
+        },
+      },
+      'codex-acp',
+      NOW,
+    );
+    expect(r?.context).toEqual({ usedTokens: 138400, limitTokens: 272000 });
+    expect(r?.windows?.map((w) => [w.id, w.label, w.usedPct])).toEqual([
+      ['session', '5-hour', 56],
+      ['weekly', '7-day', 31],
+    ]);
+  });
+
   it('Gemini CLI: tokens only, windows and spend stripped', () => {
     expect(
       readAcpUsage({ usage: { promptTokenCount: 800, totalTokenCount: 900 } }, 'gemini-cli-acp'),

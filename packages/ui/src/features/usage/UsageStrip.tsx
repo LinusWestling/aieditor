@@ -5,7 +5,7 @@ import {
   type ProviderUsage,
   type SessionSummary,
 } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import {
@@ -39,6 +39,24 @@ function useNarrow(): boolean {
     return () => mq.removeEventListener('change', fn);
   }, []);
   return m;
+}
+
+/** Compact below this strip width (the Agent pane can be narrow on a wide screen), or on a small viewport. */
+const COMPACT_BELOW = 560;
+
+function useCompact(): [(el: HTMLElement | null) => void, boolean] {
+  const viewport = useNarrow();
+  const [width, setWidth] = useState<number | null>(null);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLElement | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    if (!el) return;
+    setWidth(el.getBoundingClientRect().width);
+    ro.current = new ResizeObserver(() => setWidth(el.getBoundingClientRect().width));
+    ro.current.observe(el);
+  }, []);
+  return [ref, viewport || (width !== null && width < COMPACT_BELOW)];
 }
 
 function useNow(ms: number, active: boolean): number {
@@ -133,7 +151,7 @@ interface Props {
  */
 export function UsageStrip({ sessionId, provider, steps }: Props) {
   const snap = useUsage();
-  const narrow = useNarrow();
+  const [stripRef, narrow] = useCompact();
   const [open, setOpen] = useState(false);
   const [hintGone, setHintGone] = useState<string | null>(() => localStorage.getItem(HINT_KEY));
   const handoff = useHandoff();
@@ -183,6 +201,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
           }}
           data-testid="usage-strip"
           data-tone="limit"
+          ref={stripRef}
         >
           <div className="row">
             <span className="dot err" />
@@ -202,13 +221,14 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
               </>
             )}
             <span className="sp" />
-            {others.map((p) =>
-              otherChip(
-                snap.usage.find((x) => x.provider === p),
-                p,
-                warnPct,
-              ),
-            )}
+            {!narrow &&
+              others.map((p) =>
+                otherChip(
+                  snap.usage.find((x) => x.provider === p),
+                  p,
+                  warnPct,
+                ),
+              )}
           </div>
           {u.limitHit.message && (
             <div className="out mono xs t2" style={{ whiteSpace: 'pre-wrap' }} data-testid="limit-message">
@@ -312,6 +332,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
           tabIndex={0}
           title="Usage · click for all providers"
           data-testid="usage-strip"
+          ref={stripRef}
           data-tone={tone}
           data-na={na ? '1' : undefined}
           onClick={() => setOpen((o) => !o)}

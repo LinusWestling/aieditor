@@ -79,7 +79,15 @@ function readUsageUpdate(raw: Record<string, unknown>): UsageReport | null {
       };
     }
   }
-  return r.context || r.spend ? r : null;
+  // Codex has no stable ACP field for its rate windows; they ride along in `_meta.codex.rateLimits`.
+  const meta = isObj(raw._meta) ? raw._meta : undefined;
+  const codex =
+    meta && isObj(meta.codex) && isObj(meta.codex.rateLimits) ? readCodex(meta.codex.rateLimits) : null;
+  if (codex?.windows) {
+    r.windows = codex.windows;
+    r.source = 'acp-quota';
+  }
+  return r.context || r.spend || r.windows ? r : null;
 }
 
 /** Codex rate limits: `{ primary, secondary }` with `usedPercent`, `windowDurationMins`, `resetsAt`. */
@@ -92,7 +100,7 @@ function readCodex(raw: Record<string, unknown>): UsageReport | null {
     const w = raw[key];
     if (!isObj(w)) continue;
     const used = num(w.usedPercent ?? w.used_percent);
-    const mins = num(w.windowDurationMins ?? w.window_minutes);
+    const mins = num(w.windowDurationMins ?? w.windowMinutes ?? w.window_minutes);
     const out: UsageWindow = { id, label: mins ? durationLabel(mins) : fallback, usedPct: used ?? null };
     const at = toIso(w.resetsAt ?? w.resets_at);
     if (at) out.resetsAt = at;

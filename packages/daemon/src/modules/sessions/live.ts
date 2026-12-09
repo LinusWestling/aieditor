@@ -625,6 +625,17 @@ export class LiveSessionRegistry implements SessionRegistry {
           return;
         }
         if (f.code === 'limit') {
+          // The usage strip shows the limit banner (with the CLI's own message and the reset time).
+          this.#usage?.(e.summary, {
+            limitHit: {
+              message: err.message,
+              ...(f.resetsAt
+                ? { resetsAt: f.resetsAt }
+                : f.retryAfterSec
+                  ? { retryAfter: f.retryAfterSec }
+                  : {}),
+            },
+          });
           e.pendingPrompt = text;
           this.#system(e, 'error', err.message, 'limit');
           this.#update(e, { state: 'error', statusLine: 'limit reached' });
