@@ -315,6 +315,21 @@ describe('W2 × W0 mock personas', () => {
     expect(JSON.stringify(cards[0])).toContain('Still signed out after the retry');
   }, 60_000);
 
+  it('login expires on the first prompt; after the terminal login the queued message is sent', async () => {
+    const r = await rig({ speed: '1' });
+    const id = await start(r, 'claude-acp', '#scenario:login-expired-once Draw the curve');
+    await until(r.reg, id, ['error']);
+    expect(r.reg.get(id)?.statusLine).toBe('signed out');
+    const cmd = (await r.reg.probeAll(true)).find((i) => i.backend === 'claude-acp')?.loginCommand ?? [];
+    execFileSync(cmd[0] ?? '', cmd.slice(1), { env: { ...process.env, ...r.env }, stdio: 'ignore' });
+    await r.reg.retry(id);
+    for (let t = 0; t < 100 && r.reg.get(id)?.state !== 'idle'; t++)
+      await new Promise((res) => setTimeout(res, 100));
+    expect(r.reg.get(id)?.state).toBe('idle');
+    expect(systems(r.reg.items(id), 'auth-expired')).toHaveLength(1);
+    expect(agentText(r.reg.items(id)).length).toBeGreaterThan(0);
+  }, 60_000);
+
   it('rate limit: the CLI retries on its own; ag-rate card, then the turn finishes', async () => {
     const r = await rig();
     const id = await start(r, 'gemini-cli-acp', '#scenario:rate-limit', 'accept-edits');
