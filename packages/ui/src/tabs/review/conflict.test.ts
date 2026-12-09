@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { around, parseConflicts, takeAll, takeBlock } from './conflict.ts';
+
+const TEXT = [
+  'a',
+  '<<<<<<< HEAD',
+  'ours 1',
+  '=======',
+  'theirs 1',
+  '>>>>>>> feature',
+  'b',
+  '<<<<<<< HEAD',
+  'ours 2',
+  '||||||| merged common ancestors',
+  'base 2',
+  '=======',
+  'theirs 2',
+  'theirs 2b',
+  '>>>>>>> feature',
+  'c',
+].join('\n');
+
+describe('conflict markers', () => {
+  it('parses plain and diff3 blocks with labels', () => {
+    const b = parseConflicts(TEXT);
+    expect(b).toHaveLength(2);
+    expect(b[0]).toMatchObject({
+      start: 1,
+      end: 5,
+      ours: ['ours 1'],
+      theirs: ['theirs 1'],
+      base: null,
+      oursLabel: 'HEAD',
+      theirsLabel: 'feature',
+    });
+    expect(b[1]).toMatchObject({ ours: ['ours 2'], base: ['base 2'], theirs: ['theirs 2', 'theirs 2b'] });
+  });
+
+  it('takes ours, theirs or both for one block and leaves the others', () => {
+    expect(takeBlock(TEXT, 0, 'ours').split('\n').slice(0, 3)).toEqual(['a', 'ours 1', 'b']);
+    expect(parseConflicts(takeBlock(TEXT, 0, 'theirs'))).toHaveLength(1);
+    expect(takeBlock(TEXT, 1, 'both')).toContain('ours 2\ntheirs 2\ntheirs 2b\nc');
+    expect(takeAll(TEXT, 'ours')).toBe(['a', 'ours 1', 'b', 'ours 2', 'c'].join('\n'));
+  });
+
+  it('gives surrounding context lines that stop at markers', () => {
+    const b = parseConflicts(TEXT);
+    const ctx = around(TEXT, b[1] as (typeof b)[number]);
+    expect(ctx.before).toEqual(['b']);
+    expect(ctx.after).toEqual(['c']);
+  });
+
+  it('ignores an unterminated block', () => {
+    expect(parseConflicts('x\n<<<<<<< HEAD\nours\n=======\ntheirs')).toEqual([]);
+  });
+});

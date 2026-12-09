@@ -508,5 +508,9 @@ describe('merge and conflicts', () => {
     const [c] = await ops.conflicts(r.ref);
     expect(c).toMatchObject({ kind: 'deleted-by-them', theirs: null });
     expect(c?.ours).toBe('x\nchanged\n');
+    const del = await ops.resolve(r.ref, 'a.txt', '', true);
+    expect(del.ok).toBe(true);
+    expect(del.status?.counts.conflicted).toBe(0);
+    expect(await ops.conflicts(r.ref)).toEqual([]);
   });
 });

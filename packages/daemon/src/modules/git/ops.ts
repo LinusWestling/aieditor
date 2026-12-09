@@ -598,8 +598,14 @@ export async function conflicts(repo: RepoRef): Promise<ConflictFile[]> {
 }
 
 /** Write the resolved content of one conflicted file and mark it resolved (`git add`). */
-export async function resolve(repo: RepoRef, rel: string, content: string): Promise<GitOpResult> {
+export async function resolve(
+  repo: RepoRef,
+  rel: string,
+  content: string,
+  remove?: boolean,
+): Promise<GitOpResult> {
   const abs = await resolveInside(repo.path, rel);
+  if (remove) return act(repo, ['rm', '-q', '--', rel], { display: `git rm ${rel}` });
   const { writeFile } = await import('node:fs/promises');
   await writeFile(abs, content, 'utf8');
   return act(repo, ['add', '--', rel], { display: `git add ${rel}` });

@@ -187,7 +187,15 @@ export const METHODS = {
   'git.merge.abort': def<GitOpResult>()(repoOnly, 'desktop'),
   'git.conflicts': def<ConflictFile[]>()(repoOnly, 'desktop'),
   'git.resolve': def<GitOpResult>()(
-    z.object({ repoId, path: relPath, content: z.string().max(10_000_000) }).strict(),
+    z
+      .object({
+        repoId,
+        path: relPath,
+        content: z.string().max(10_000_000),
+        /** Resolve a modify/delete conflict by deleting the file (`content` is ignored). */
+        remove: z.boolean().optional(),
+      })
+      .strict(),
     'desktop',
   ),
 

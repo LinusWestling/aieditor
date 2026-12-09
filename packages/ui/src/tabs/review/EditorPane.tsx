@@ -1,0 +1,197 @@
+import type { FileContent } from '@aieditor/shared';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '../../api/client.ts';
+import { Icon } from '../../design/Icon.tsx';
+import { useApp } from '../../state/app.tsx';
+import { CodeEditor, type CursorInfo, languageFor } from './CodeEditor.tsx';
+import { pushToast } from './gitToast.tsx';
+
+/** Unsaved edits survive switching files (kept per repo + path until saved or discarded). */
+const drafts = new Map<string, string>();
+export const hasDraft = (repoId: string, path: string): boolean => drafts.has(`${repoId}:${path}`);
+
+/** Gutter marks for lines changed vs HEAD (cr-editor). Untracked files are all new. */
+async function loadMarks(
+  api: ReturnType<typeof useApp>['api'],
+  repoId: string,
+  path: string,
+  lineCount: number,
+): Promise<Map<number, 'add' | 'mod'>> {
+  const marks = new Map<number, 'add' | 'mod'>();
+  try {
+    const status = await api.call('git.status', { repoId });
+    const entry = status.entries.find((e) => e.path === path);
+    if (entry?.index === 'untracked' || entry?.index === 'added') {
+      for (let i = 1; i <= lineCount; i++) marks.set(i, 'add');
+      return marks;
+    }
+    const files = await api.call('git.diff', { repoId, path, base: 'HEAD' });
+    for (const h of files[0]?.hunks ?? []) {
+      const hasDel = h.lines.some((l) => l.kind === 'del');
+      for (const l of h.lines) if (l.kind === 'add' && l.newNo) marks.set(l.newNo, hasDel ? 'mod' : 'add');
+    }
+  } catch {
+    // marks are decoration only
+  }
+  return marks;
+}
+
+/** The light editor: Edit view of the selected file with save (⌘S), find (⌘F) and an mtime conflict check. */
+export function EditorPane({
+  path,
+  onDirty,
+  onSaved,
+}: {
+  path: string;
+  onDirty: (dirty: boolean) => void;
+  onSaved: () => void;
+}) {
+  const { api, repo } = useApp();
+  const repoId = repo?.id ?? '';
+  const key = `${repoId}:${path}`;
+  const [file, setFile] = useState<FileContent | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const [text, setText] = useState('');
+  const [rev, setRev] = useState(0);
+  const [cursor, setCursor] = useState<CursorInfo>({ line: 1, col: 1 });
+  const [marks, setMarks] = useState<Map<number, 'add' | 'mod'>>(new Map());
+  const [stale, setStale] = useState(false);
+  const current = useRef({ file, text });
+  current.current = { file, text };
+
+  const load = useCallback(
+    async (discardDraft: boolean) => {
+      try {
+        const f = await api.call('fs.read', { repoId, path });
+        if (discardDraft) drafts.delete(key);
+        setFile(f);
+        setError(undefined);
+        const draft = drafts.get(key);
+        setText(draft ?? f.content);
+        setRev((r) => r + 1);
+        setStale(false);
+        onDirty(draft !== undefined && draft !== f.content);
+        setMarks(await loadMarks(api, repoId, path, f.content.split('\n').length));
+      } catch (e) {
+        setFile(undefined);
+        setError(
+          e instanceof ApiError && e.code === 'not_found'
+            ? 'This file no longer exists on disk.'
+            : (e as Error).message,
+        );
+      }
+    },
+    [api, repoId, path, key, onDirty],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the file changes
+  useEffect(() => {
+    void load(false);
+  }, [repoId, path]);
+
+  // Disk changes (agents, terminals) while the file is open: reload when clean, warn when edited.
+  useEffect(() => {
+    return api.on('fs.changed', (e) => {
+      if (e.repoId !== repoId || !e.paths.includes(path)) return;
+      const { file: f, text: tx } = current.current;
+      if (!f || tx === f.content) void load(true);
+      else setStale(true);
+    });
+  }, [api, repoId, path, load]);
+
+  const dirty = file !== undefined && text !== file.content;
+  const save = useCallback(
+    async (overwrite = false) => {
+      const { file: f, text: tx } = current.current;
+      if (!f || tx === f.content) return;
+      try {
+        const saved = await api.call('fs.write', {
+          repoId,
+          path,
+          content: tx,
+          ...(overwrite ? {} : { expectedMtimeMs: f.mtimeMs }),
+        });
+        drafts.delete(key);
+        setFile(saved);
+        setStale(false);
+        onDirty(false);
+        onSaved();
+        setMarks(await loadMarks(api, repoId, path, tx.split('\n').length));
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'conflict') setStale(true);
+        pushToast({
+          ok: false,
+          title:
+            e instanceof ApiError && e.code === 'conflict'
+              ? 'Not saved: the file changed on disk'
+              : 'Could not save',
+          output: (e as Error).message,
+        });
+      }
+    },
+    [api, repoId, path, key, onDirty, onSaved],
+  );
+
+  const lang = useMemo(() => languageFor(path).name, [path]);
+  if (error) return <div className="empty t3 sm">{error}</div>;
+  if (!file) return <div className="empty t3 sm">Loading…</div>;
+  if (file.binary) return <div className="empty t3 sm">Binary or very large file: not editable here.</div>;
+  const eol = text.includes('\r\n') ? 'CRLF' : 'LF';
+  return (
+    <>
+      {stale && (
+        <div className="banner warn" data-testid="editor-stale">
+          <Icon name="warn" size="s" />
+          <span>This file changed on disk while you were editing.</span>
+          <span className="sp" />
+          <button type="button" className="btn sm ghost" onClick={() => void load(true)}>
+            Reload from disk
+          </button>
+          <button type="button" className="btn sm" onClick={() => void save(true)}>
+            Overwrite
+          </button>
+        </div>
+      )}
+      <div className="fill" style={{ paddingTop: 'var(--s2)' }}>
+        <CodeEditor
+          docKey={`${key}:${rev}`}
+          value={text}
+          path={path}
+          marks={marks}
+          onChange={(v) => {
+            setText(v);
+            if (v === current.current.file?.content) drafts.delete(key);
+            else drafts.set(key, v);
+            onDirty(v !== current.current.file?.content);
+          }}
+          onSave={() => void save()}
+          onCursor={setCursor}
+        />
+      </div>
+      <div
+        className="row t3 xs"
+        style={{
+          height: 30,
+          padding: '0 var(--s4)',
+          borderTop: '1px solid var(--line)',
+          flex: 'none',
+          gap: 'var(--s4)',
+        }}
+        data-testid="editor-status"
+      >
+        <span>{lang}</span>
+        <span>UTF-8</span>
+        <span>{eol}</span>
+        <span>
+          Ln {cursor.line}, Col {cursor.col}
+        </span>
+        <span className="sp" />
+        {dirty && (
+          <button type="button" className="btn sm pri" onClick={() => void save()} data-testid="save-btn">
+            Save <span className="k">⌘S</span>
+          </button>
+        )}
+        <span>⌘F find</span>
+      </div>
+    </>
+  );
+}

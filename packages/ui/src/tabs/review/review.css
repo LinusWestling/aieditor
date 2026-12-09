@@ -1,0 +1,19 @@
+/* Code review tab (W1). Everything uses the design tokens: both themes come from tokens.css. */
+.toasts{position:absolute;right:var(--s4);bottom:var(--s4);z-index:40;display:flex;flex-direction:column;gap:var(--s2);align-items:flex-end;pointer-events:none}
+.toasts .toast{position:relative;right:auto;bottom:auto;pointer-events:auto;max-height:60vh;overflow:auto}
+.toasts .toast .out{max-height:180px;overflow:auto}
+.toasts .toast.bad .out{border-top-color:var(--bad-line)}
+
+/* CodeMirror colours, shared by both themes (see tokens.css for the base palette). */
+html[data-theme=dark]{--cm-kw:#c49bff;--cm-str:#9be3a8;--cm-num:#ffc27a;--cm-fn:#7fc4ff;--cm-type:#ffb6a0}
+html[data-theme=light]{--cm-kw:#7a3bd6;--cm-str:#1d7a3c;--cm-num:#b35c00;--cm-fn:#1d5fd1;--cm-type:#b3441f}
+
+.review-file-pill{max-width:340px}
+.btn.on{background:var(--tab-on);color:var(--tab-on-tx)}
+.frow .chk{margin-right:2px}
+.frow .gst.A{color:var(--add-mk)}
+.review-diff .code{min-width:0}
+.review-split-scroll{overflow:auto;height:100%}
+.bad-t{color:var(--bad)}.warn-t{color:var(--warn)}
+select.pill{appearance:none;-webkit-appearance:none;padding-right:var(--s2);cursor:pointer;color:var(--text)}
+select.pill option{background:var(--pop);color:var(--text)}
