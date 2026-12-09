@@ -78,6 +78,11 @@ export function Shell() {
           {conn === 'unauthorized'
             ? 'Not authorized: reopen from the app or pair this device'
             : `Daemon ${conn}…`}
+          {conn === 'offline' && (
+            <button type="button" className="btn sm" onClick={() => api.connect()} data-testid="conn-retry">
+              Retry
+            </button>
+          )}
         </span>
       )}
       <div className="body">

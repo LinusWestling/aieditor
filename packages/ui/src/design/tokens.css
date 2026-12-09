@@ -19,7 +19,7 @@ html[data-theme=dark]{
   --glass:linear-gradient(180deg,#ffffff0f,#ffffff07);
   --glass-bd:1px solid #ffffff14;
   --glass-sh:inset 0 1px #ffffff10;
-  --pop:#12151bf7;--pop-bd:1px solid #ffffff1f;--pop-sh:0 24px 60px -12px #000c,inset 0 1px #ffffff12;
+  --pop:#12151bf7;--pop-solid:#12151b;--pop-bd:1px solid #ffffff1f;--pop-sh:0 24px 60px -12px #000c,inset 0 1px #ffffff12;
   --sunk:#00000040;--sunk-bd:1px solid #ffffff10;--sunk-sh:none;
   --hover:#ffffff0d;--sel:#ffffff12;--sel-ring:inset 0 0 0 1px #3cf2d440;
   --line:#ffffff12;--line-2:#ffffff20;
@@ -49,7 +49,7 @@ html[data-theme=light]{
   --glass:#ffffffd9;
   --glass-bd:1px solid #ffffff;
   --glass-sh:0 2px 6px #1a1f4d0d,0 28px 56px -30px #1a1f4d59;
-  --pop:#fffffff2;--pop-bd:1px solid #ffffff;--pop-sh:0 2px 6px #1a1f4d14,0 34px 64px -20px #1a1f4d73;
+  --pop:#fffffff2;--pop-solid:#fff;--pop-bd:1px solid #ffffff;--pop-sh:0 2px 6px #1a1f4d14,0 34px 64px -20px #1a1f4d73;
   --sunk:#ffffff;--sunk-bd:1px solid #eceef6;--sunk-sh:0 1px 2px #1a1f4d0f,0 8px 18px -14px #1a1f4d4d;
   --hover:#1a1f4d08;--sel:#ffffff;--sel-ring:0 0 0 1px #2f4bff26,0 10px 22px -14px #1a1f4d66;
   --line:#e7e9f2;--line-2:#d9dcea;
