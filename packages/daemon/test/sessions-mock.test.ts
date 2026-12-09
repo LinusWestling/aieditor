@@ -2,7 +2,7 @@
 // Covers the §W2 done list: prompt, streaming, tool calls, real edits, permission allow/deny in all
 // four modes, a sub-agent, cancel, resume, crash, expired login, rate limit (+ quota).
 import { execFileSync } from 'node:child_process';
-import { cp, mkdtemp, readFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ beforeAll(async () => {
     stdio: 'ignore',
   });
 }, 60_000);
+afterAll(() => rm(seed, { recursive: true, force: true }));
 
 interface Rig {
   reg: LiveSessionRegistry;
