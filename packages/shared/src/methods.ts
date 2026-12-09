@@ -157,6 +157,11 @@ export const METHODS = {
     z.object({ repoId, name: gitRef, from: gitRef.optional(), checkout: z.boolean().optional() }).strict(),
     'desktop',
   ),
+  /** Delete a local branch. Without `force` git refuses a branch that is not merged (`git branch -d`). */
+  'git.branch.delete': def<GitOpResult>()(
+    z.object({ repoId, name: gitRef, force: z.boolean().optional() }).strict(),
+    'desktop',
+  ),
   'git.log': def<GitCommit[]>()(
     z
       .object({

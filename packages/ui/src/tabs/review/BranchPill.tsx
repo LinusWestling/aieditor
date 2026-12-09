@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
 import { useApp } from '../../state/app.tsx';
-import { GitToasts } from './gitToast.tsx';
+import { GitToasts, pushToast } from './gitToast.tsx';
+import { Modal } from './Modal.tsx';
 import { useGit } from './useGit.ts';
 import { REVIEW_CMD, type ReviewCmd } from './util.ts';
 
@@ -21,6 +22,9 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   const [from, setFrom] = useState<string | null>(null);
   const [dirtyCount, setDirtyCount] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(0);
+  const [navigated, setNavigated] = useState(false);
+  const [deleting, setDeleting] = useState<{ b: GitBranch; unmerged: boolean } | null>(null);
 
   const load = useCallback(async () => {
     if (!repo) return;
@@ -35,6 +39,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   useEffect(() => {
     if (pop.open) {
       setQ('');
+      setNavigated(false);
       setFrom(null);
       void load();
       setTimeout(() => input.current?.focus(), 0);
@@ -60,6 +65,15 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
     () => branches.filter((b) => b.remote && b.name.toLowerCase().includes(needle)),
     [branches, needle],
   );
+  const flat = useMemo(
+    () => [...local, ...remote].filter((b) => !b.current && !(b.worktreePath && !b.remote)),
+    [local, remote],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts at the first match
+  useEffect(() => {
+    setActive(0);
+    setNavigated(false);
+  }, [needle]);
   const current = head?.branch ?? null;
   const base = from ?? current ?? 'HEAD';
   const exists = branches.some((b) => b.name === q.trim());
@@ -68,6 +82,37 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   const checkout = async (name: string) => {
     pop.setOpen(false);
     await run('git.checkout', { ref: name });
+  };
+  const del = async (b: GitBranch, force: boolean) => {
+    if (!repo) return;
+    const r = await api.call('git.branch.delete', { repoId: repo.id, name: b.name, force });
+    const out = `${r.stderr}\n${r.stdout}`;
+    if (r.ok) {
+      setDeleting(null);
+      const oid = b.lastCommit?.oid;
+      pushToast({
+        ok: true,
+        title: `Deleted ${b.name}`,
+        output: oid ? `It pointed at ${oid.slice(0, 7)}.` : '',
+        ...(oid
+          ? {
+              actions: [
+                {
+                  label: 'Undo',
+                  icon: 'undo',
+                  primary: true,
+                  run: () => void run('git.branch.create', { name: b.name, from: oid, checkout: false }),
+                },
+              ],
+            }
+          : {}),
+      });
+      void load();
+    } else if (!force && /not fully merged/i.test(out)) setDeleting({ b, unmerged: true });
+    else {
+      setDeleting(null);
+      pushToast({ ok: false, title: `Could not delete ${b.name}`, command: r.command, output: out.trim() });
+    }
   };
   const create = async () => {
     pop.setOpen(false);
@@ -114,10 +159,16 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && canCreate && local.length === 0 && remote.length === 0)
-                    void create();
-                  else if (e.key === 'Enter' && local.length + remote.length === 1)
-                    void checkout((local[0] ?? remote[0])?.name as string);
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setNavigated(true);
+                    if (flat.length > 0)
+                      setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + flat.length) % flat.length);
+                  } else if (e.key === 'Enter') {
+                    const pick = flat[active];
+                    if (pick && (needle || navigated)) void checkout(pick.name);
+                    else if (canCreate && flat.length === 0) void create();
+                  }
                 }}
               />
             </label>
@@ -125,28 +176,43 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
               <div className="cap">Local</div>
               {local.map((b) => {
                 const held = !!b.worktreePath && !b.current;
+                const kb = (needle || navigated) && flat[active]?.name === b.name;
                 return (
-                  <button
-                    type="button"
-                    key={b.name}
-                    className={`it${b.current ? ' on' : ''}${held ? ' t3' : ''}`}
-                    disabled={held}
-                    onClick={() => !b.current && void checkout(b.name)}
-                    data-testid="branch-item"
-                  >
-                    {b.current ? <Icon name="check" size="s" /> : <span style={{ width: 16 }} />}
-                    <span className="mono sm">{b.name}</span>
-                    <span className="sp" />
-                    {held ? (
-                      <span className="xs">in use by a session</span>
-                    ) : (
-                      ((b.ahead ?? 0) > 0 || (b.behind ?? 0) > 0) && (
-                        <span className="t3 xs">
-                          {b.ahead ? `↑${b.ahead}` : ''} {b.behind ? `↓${b.behind}` : ''}
-                        </span>
-                      )
+                  <div key={b.name} className="brow">
+                    <button
+                      type="button"
+                      className={`it${b.current ? ' on' : ''}${held ? ' t3' : ''}${kb ? ' kb' : ''}`}
+                      disabled={held}
+                      onClick={() => !b.current && void checkout(b.name)}
+                      data-testid="branch-item"
+                      aria-current={b.current ? 'true' : undefined}
+                    >
+                      {b.current ? <Icon name="check" size="s" /> : <span style={{ width: 16 }} />}
+                      <span className="mono sm ell">{b.name}</span>
+                      <span className="sp" />
+                      {held ? (
+                        <span className="xs">in use by a session</span>
+                      ) : (
+                        ((b.ahead ?? 0) > 0 || (b.behind ?? 0) > 0) && (
+                          <span className="t3 xs">
+                            {b.ahead ? `↑${b.ahead}` : ''} {b.behind ? `↓${b.behind}` : ''}
+                          </span>
+                        )
+                      )}
+                    </button>
+                    {!b.current && !held && (
+                      <button
+                        type="button"
+                        className="btn icon sm ghost hov"
+                        title={`Delete ${b.name}…`}
+                        aria-label={`Delete branch ${b.name}`}
+                        data-testid="branch-delete"
+                        onClick={() => setDeleting({ b, unmerged: false })}
+                      >
+                        <Icon name="trash" size="s" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 );
               })}
               {local.length === 0 && (
@@ -159,7 +225,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
                 <button
                   type="button"
                   key={b.name}
-                  className="it"
+                  className={`it${(needle || navigated) && flat[active]?.name === b.name ? ' kb' : ''}`}
                   onClick={() => void checkout(b.name)}
                   data-testid="branch-item-remote"
                 >
@@ -217,6 +283,38 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
           </div>
         )}
       </div>
+      {deleting && (
+        <Modal
+          title={deleting.unmerged ? 'Delete an unmerged branch?' : `Delete ${deleting.b.name}?`}
+          glyph="trash"
+          danger
+          width={460}
+          onClose={() => setDeleting(null)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setDeleting(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn danger fillb"
+                data-testid="branch-delete-confirm"
+                onClick={() => void del(deleting.b, deleting.unmerged)}
+              >
+                {deleting.unmerged ? 'Delete anyway' : 'Delete branch'}
+              </button>
+            </>
+          }
+        >
+          <div className="mono sm">{deleting.b.name}</div>
+          <div className="t2 sm">
+            {deleting.unmerged
+              ? `It has commits that are not in any other branch${deleting.b.lastCommit ? ` (latest: “${deleting.b.lastCommit.subject}”)` : ''}. They stay reachable only by their hash.`
+              : 'Only the branch name goes away; its commits stay if another branch has them.'}
+            {deleting.b.lastCommit && ' Undo is offered right after.'}
+          </div>
+        </Modal>
+      )}
       <GitToasts />
     </>
   );

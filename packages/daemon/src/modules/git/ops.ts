@@ -411,6 +411,10 @@ export async function createBranch(
   return act(repo, args);
 }
 
+export async function deleteBranch(repo: RepoRef, name: string, force = false): Promise<GitOpResult> {
+  return act(repo, ['branch', force ? '-D' : '-d', '--', name]);
+}
+
 /* ------------------------------------------------------------ log / show */
 
 export async function log(

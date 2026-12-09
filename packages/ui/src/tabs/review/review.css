@@ -38,3 +38,9 @@ button.frow:hover:not(:disabled) {
 .ln>span{min-width:0}
 /* The staged/unstaged diff keeps its hunk bar visible while a long hunk scrolls. */
 .review-diff .hunk{position:sticky;top:0;z-index:1;backdrop-filter:blur(12px);background:var(--pop)}
+
+/* Branch picker rows: row + hover/focus delete button; keyboard highlight. */
+.brow{display:flex;align-items:center;gap:2px}
+.brow>.it{flex:1;min-width:0}
+.brow:is(:hover,:focus-within) .hov{opacity:1}
+.pop .it.kb{background:var(--hover);box-shadow:inset 0 0 0 1px var(--ac-line)}

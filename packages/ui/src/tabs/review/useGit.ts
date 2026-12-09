@@ -15,6 +15,7 @@ type OpMethod =
   | 'git.push'
   | 'git.checkout'
   | 'git.branch.create'
+  | 'git.branch.delete'
   | 'git.stash.push'
   | 'git.stash.pop'
   | 'git.stash.apply'
@@ -28,7 +29,12 @@ const QUIET = new Set<OpMethod>(['git.stage', 'git.unstage', 'git.discard', 'git
 
 const outputOf = (r: GitOpResult): string => [r.stderr, r.stdout].filter(Boolean).join('\n');
 
-function successTitle(m: OpMethod, r: GitOpResult, status: GitStatus | undefined): string {
+function successTitle(
+  m: OpMethod,
+  r: GitOpResult,
+  status: GitStatus | undefined,
+  params?: Record<string, unknown>,
+): string {
   switch (m) {
     case 'git.fetch':
       return `Fetched ${remoteOf(status?.branch.upstream)}`;
@@ -43,7 +49,9 @@ function successTitle(m: OpMethod, r: GitOpResult, status: GitStatus | undefined
     case 'git.checkout':
       return `Switched to ${status?.branch.branch ?? 'detached HEAD'}`;
     case 'git.branch.create':
-      return `Created ${status?.branch.branch ?? 'branch'}`;
+      return `Created ${typeof params?.name === 'string' ? params.name : (status?.branch.branch ?? 'branch')}`;
+    case 'git.branch.delete':
+      return 'Deleted branch';
     case 'git.stash.push':
       return /No local changes/i.test(r.stdout) ? 'Nothing to stash' : 'Stashed changes';
     case 'git.discard':
@@ -83,6 +91,10 @@ function failureTitle(m: OpMethod, r: GitOpResult): string {
         : 'Merge failed';
     case 'git.checkout':
       return 'Could not switch branch';
+    case 'git.branch.delete':
+      return /not fully merged/i.test(out)
+        ? 'Branch not deleted: it has unmerged commits'
+        : 'Could not delete the branch';
     case 'git.commit':
       return /nothing (added )?to commit/i.test(out) ? 'Nothing to commit' : 'Commit failed';
     case 'git.fetch':
@@ -157,7 +169,7 @@ export function useGit() {
           const actions = opts.successActions?.(r) ?? [];
           pushToast({
             ok: true,
-            title: successTitle(method, r, r.status),
+            title: successTitle(method, r, r.status, params as Record<string, unknown>),
             command: r.command,
             output: outputOf(r),
             ...(actions.length ? { actions } : {}),
