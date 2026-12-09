@@ -15,7 +15,8 @@ export const Markdown = memo(function Markdown({
   /** Rewrites absolute paths for display (repo-relative, ~). */
   rel?: (s: string) => string;
 }) {
-  const tokens = marked.lexer(text, { gfm: true });
+  // breaks: agents write single newlines on purpose ("one per line"); the CLI shows them, so do we.
+  const tokens = marked.lexer(text, { gfm: true, breaks: true });
   return <div className="ag-md">{blocks(tokens, rel)}</div>;
 });
 
