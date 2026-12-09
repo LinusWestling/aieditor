@@ -6,6 +6,9 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .phone.app .ptabs>button.on{color:var(--ac-text)}
 .phone.app .ptabs>button .badge{position:absolute;top:-4px;right:18px;height:15px;min-width:15px;font-size:9px}
 .phone.app button.btn,.phone.app button.opt,.phone.app button.prow,.phone.app button.mi,.phone.app button.pus,.phone.app button.pmode,.phone.app button.card{font:inherit;color:inherit;text-align:left;border:0}
+/* the mode chip is a <button>: without this it keeps the browser's grey button face (4.45:1, looks disabled) */
+.phone.app button.pmode{background:var(--btn);border:var(--btn-bd);color:var(--text-2)}
+.phone.app button.pmode.yolo{color:#fff;background:var(--bad);border-color:var(--bad)}
 .phone.app button.btn{border:var(--btn-bd);color:var(--text)}
 .phone.app button.btn.pri{color:var(--ac-ink);border-color:var(--ac)}
 .phone.app button.btn.ghost{color:var(--text-2)}
