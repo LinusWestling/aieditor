@@ -5,6 +5,28 @@ import { WorktreeSection } from '../features/worktrees/WorktreeSection.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
 
+/** "feat/tide-chart ↑2 ↓1 · 4", "dev · clean": that repository's own Git status; the path while it cannot be read. */
+function RepoStatus({ repoId, path }: { repoId: string; path: string }) {
+  const st = useRpc('git.status', { repoId });
+  const s = st.data;
+  if (!s) {
+    return (
+      <span className="t3 mono xs ell" style={{ maxWidth: 200 }}>
+        {st.loading ? '' : path}
+      </span>
+    );
+  }
+  const n = s.entries.length;
+  const sync = [s.branch.ahead ? `↑${s.branch.ahead}` : '', s.branch.behind ? `↓${s.branch.behind}` : '']
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <span className="t3 mono xs ell" style={{ maxWidth: 220 }} title={path} data-testid="repo-status">
+      {[s.branch.branch ?? 'detached', sync].filter(Boolean).join(' ')} · {n === 0 ? 'clean' : n}
+    </span>
+  );
+}
+
 /** sh-switcher: repositories with status, plus the current repo's worktrees (W4: features/worktrees). */
 export function RepoSwitcher({ onClose }: { onClose: () => void }) {
   const { api, repo, setRepo, toast } = useApp();
@@ -70,9 +92,7 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
           <Icon name="folder" size="s" />
           {repo?.id === r.id ? <b>{r.name}</b> : r.name}
           <span className="sp" />
-          <span className="t3 mono xs ell" style={{ maxWidth: 200 }}>
-            {r.path}
-          </span>
+          <RepoStatus repoId={r.id} path={r.path} />
         </button>
       ))}
       {isDesktop && (
