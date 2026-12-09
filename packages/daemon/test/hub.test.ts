@@ -614,7 +614,9 @@ describe('hub with the W0 mock agents (real MCP client → shim → hub)', () =>
       status: 'completed',
       rawOutput: { status: 'started', session_id: childId },
     });
-    const waited = done('Wait for Verify curve') as { rawOutput: { finished: boolean; reports: string[] } };
+    const waited = done('Wait for Verify curve') as unknown as {
+      rawOutput: { finished: boolean; reports: string[] };
+    };
     expect(waited.rawOutput.finished).toBe(true);
     expect(waited.rawOutput.reports[0]).toContain('Verified the cosine interpolation');
     expect(r.sessions.items(parent.id).at(-1)).toMatchObject({
