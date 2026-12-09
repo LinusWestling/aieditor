@@ -220,6 +220,8 @@ export function UsagePanel({
         gap: 'var(--s3)',
         maxHeight: maxH,
         overflowY: 'auto',
+        // Opaque: the chat's own cards and hints sit right behind it.
+        background: 'var(--us-bg)',
       }}
       data-testid="usage-panel"
     >
