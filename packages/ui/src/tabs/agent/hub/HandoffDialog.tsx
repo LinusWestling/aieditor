@@ -104,7 +104,7 @@ export function HandoffDialog({
                   aria-label="Read this chat"
                   onClick={() => setReadChat((v) => !v)}
                 />
-                Read this chat via <span className="mono">hub.read_session</span>
+                Let it read this chat first <span className="t3 xs">(read-only)</span>
               </label>
               <label className="row sm" style={{ cursor: 'pointer' }}>
                 <button

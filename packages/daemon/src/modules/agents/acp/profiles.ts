@@ -40,7 +40,7 @@ export const ACP_PROFILES: Record<AcpProfile['backend'], AcpProfile> = {
     modes: [
       m('ask', 'read-only', 'Asks before any write'),
       m('accept-edits', 'workspace-write', 'Sandboxed shell commands run without asking'),
-      m('plan', null, 'No plan mode over ACP'),
+      m('plan', null, 'Codex has no plan mode'),
       m('yolo', 'agent-full-access'),
     ],
     launchModeEnv: (native) => ({ INITIAL_AGENT_MODE: native }),
