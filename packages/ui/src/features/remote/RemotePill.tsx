@@ -1,11 +1,32 @@
 import { Icon } from '../../design/Icon.tsx';
+import { openRemote } from './RemoteOverlay.tsx';
+import { useRemoteStatus } from './useRemote.ts';
 
-/** Remote-access pill (st-remote shortcut). W5 owns this folder: status from remote.status + remote.status events. */
+/** Remote-access pill in the top bar: status dot + connected phone count. Opens st-remote. */
 export function RemotePill() {
+  const s = useRemoteStatus();
+  const dot = s.state === 'on' ? 'ok' : s.state === 'starting' ? 'run' : s.state === 'error' ? 'err' : 'idle';
+  const name = s.provider === 'cloudflare' ? 'Cloudflare' : s.provider === 'tailscale' ? 'Tailscale' : '';
+  const title =
+    s.state === 'on'
+      ? `Remote access: ${name}, ${s.connectedDevices} device${s.connectedDevices === 1 ? '' : 's'} connected`
+      : s.state === 'starting'
+        ? `Remote access: starting ${name}…`
+        : s.state === 'error'
+          ? `Remote access: ${s.error ?? 'error'}`
+          : 'Remote access: off';
   return (
-    <button type="button" className="pill ghost desk" title="Remote access: off">
-      <span className="dot idle" />
+    <button
+      type="button"
+      className="pill ghost desk"
+      title={title}
+      aria-label={title}
+      onClick={() => openRemote('settings')}
+      data-testid="remote-pill"
+    >
+      <span className={`dot ${dot}`} />
       <Icon name="phone" size="s" />
+      {s.state === 'on' && s.connectedDevices > 0 && <span className="n">{s.connectedDevices}</span>}
     </button>
   );
 }

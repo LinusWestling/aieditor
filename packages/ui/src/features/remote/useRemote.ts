@@ -1,0 +1,61 @@
+import type { PairedDevice, PendingPairing, RemoteProviderInfo, RemoteStatus } from '@aieditor/shared';
+import { useEffect, useState } from 'react';
+import { useEvent, useRpc } from '../../api/hooks.ts';
+
+const OFF: RemoteStatus = { provider: null, state: 'off', connectedDevices: 0 };
+
+/** Live `remote.status` (pill, settings, onboarding). */
+export function useRemoteStatus(): RemoteStatus {
+  const rpc = useRpc('remote.status', {});
+  const [s, setS] = useState<RemoteStatus>(OFF);
+  useEffect(() => {
+    if (rpc.data) setS(rpc.data);
+  }, [rpc.data]);
+  useEvent('remote.status', setS);
+  return s;
+}
+
+/** Paired devices (desktop only), live via `devices.changed`. */
+export function useDevices(): { list: PairedDevice[]; reload: () => void } {
+  const rpc = useRpc('devices.list', {});
+  const [list, setList] = useState<PairedDevice[]>([]);
+  useEffect(() => {
+    if (rpc.data) setList(rpc.data);
+  }, [rpc.data]);
+  useEvent('devices.changed', setList);
+  return { list, reload: rpc.reload };
+}
+
+/** What's installed (ob-remote). Re-detects on demand ("Check again"). */
+export function useProviders(): {
+  info: Partial<Record<'tailscale' | 'cloudflare', RemoteProviderInfo>>;
+  loading: boolean;
+  reload: () => void;
+} {
+  const rpc = useRpc('remote.providers', {});
+  const info: Partial<Record<'tailscale' | 'cloudflare', RemoteProviderInfo>> = {};
+  for (const p of rpc.data ?? []) info[p.id] = p;
+  return { info, loading: rpc.loading, reload: rpc.reload };
+}
+
+/** Phones waiting for the word check on this computer. */
+export function usePendingPairings(): PendingPairing[] {
+  const [list, setList] = useState<PendingPairing[]>([]);
+  useEvent('pairing.pending', (p) =>
+    setList((cur) => [...cur.filter((x) => x.pairingId !== p.pairingId), p]),
+  );
+  useEvent('pairing.resolved', (r) => setList((cur) => cur.filter((x) => x.pairingId !== r.pairingId)));
+  return list;
+}
+
+export function ago(iso: string | undefined, now = Date.now()): string {
+  if (!iso) return 'never';
+  const s = Math.max(0, (now - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  const d = Math.floor(s / 86400);
+  if (d === 0) return 'today';
+  if (d === 1) return 'yesterday';
+  if (d < 14) return `${d} days ago`;
+  return `${Math.round(d / 7)} weeks ago`;
+}

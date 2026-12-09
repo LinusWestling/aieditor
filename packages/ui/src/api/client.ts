@@ -14,6 +14,14 @@ import {
 
 export type ConnState = 'connecting' | 'open' | 'unauthorized' | 'offline';
 
+/** Where a paired phone keeps its device token (its own storage: the installed iOS app is separate). */
+export const DEVICE_TOKEN_KEY = 'deviceToken';
+
+export interface PairingProgress {
+  /** The daemon accepted the code; compare these words with the computer. */
+  onWords(words: string[], expiresAt: string): void;
+}
+
 export class ApiError extends Error {
   readonly code: RpcError['code'];
   readonly data: unknown;
@@ -44,13 +52,22 @@ export class ApiClient {
   #retry = 0;
   #token: string | null;
   #closed = false;
+  /** Close code + reason of the last disconnect (4401 unauthorized, 4410 revoked, 4429 rate limited). */
+  lastClose: { code: number; reason: string } | null = null;
+  /** Last time a welcome arrived (ph-offline "Last seen"). */
+  lastOpenAt: number | null = null;
 
   constructor(token: string | null) {
     this.#token = token;
   }
 
+  get hasToken(): boolean {
+    return !!this.#token;
+  }
+
   connect(): void {
     this.#closed = false;
+    if (this.#ws && this.#ws.readyState <= WebSocket.OPEN) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}${WS_PATH}`);
     this.#ws = ws;
@@ -59,9 +76,17 @@ export class ApiClient {
       ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION, token: this.#token ?? undefined }));
     ws.onmessage = (ev) => this.#onFrame(JSON.parse(String(ev.data)) as ServerFrame);
     ws.onclose = (ev) => {
+      if (this.#ws !== ws) return;
+      this.#ws = null;
+      this.lastClose = { code: ev.code, reason: ev.reason };
       for (const p of this.#pending.values()) p.reject(new Error('disconnected'));
       this.#pending.clear();
-      if (ev.code === 4401 || ev.code === 4410) {
+      if (ev.code === 4401 || ev.code === 4410 || ev.code === 4429) {
+        // A device token the daemon no longer knows (revoked, unpaired) is useless: forget it.
+        if (ev.code !== 4429 && this.#token && this.#token === localStorage.getItem(DEVICE_TOKEN_KEY)) {
+          localStorage.removeItem(DEVICE_TOKEN_KEY);
+          this.#token = null;
+        }
         this.#setState('unauthorized');
         return;
       }
@@ -76,6 +101,81 @@ export class ApiClient {
   close(): void {
     this.#closed = true;
     this.#ws?.close();
+  }
+
+  /**
+   * Pair this device (ph-pair → ph-confirm): hello with the one-time code, wait while the computer
+   * compares words, then keep the device token in this app's own storage and stay connected.
+   * Rejects with the close reason on a wrong code, a "they don't match", or a timeout.
+   */
+  pair(code: string, deviceName: string, progress: PairingProgress): Promise<void> {
+    this.#closed = true;
+    this.#ws?.close();
+    this.#closed = false;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}${WS_PATH}`);
+    this.#ws = ws;
+    this.#setState('connecting');
+    const standalone =
+      matchMedia('(display-mode: standalone)').matches ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    return new Promise((resolve, reject) => {
+      let welcomed = false;
+      ws.onopen = () =>
+        ws.send(
+          JSON.stringify({
+            type: 'hello',
+            protocol: PROTOCOL_VERSION,
+            pairing: { code, deviceName, kind: standalone ? 'installed-app' : 'browser' },
+          }),
+        );
+      ws.onmessage = (ev) => {
+        const f = JSON.parse(String(ev.data)) as ServerFrame;
+        if (f.type === 'pairing') progress.onWords(f.words, f.expiresAt);
+        else if (f.type === 'welcome') {
+          if (f.deviceToken) {
+            localStorage.setItem(DEVICE_TOKEN_KEY, f.deviceToken);
+            this.#token = f.deviceToken;
+          }
+          welcomed = true;
+          this.#adopt(ws);
+          this.#onFrame(f);
+          resolve();
+        }
+      };
+      ws.onclose = (ev) => {
+        if (welcomed) return;
+        if (this.#ws === ws) this.#ws = null;
+        this.lastClose = { code: ev.code, reason: ev.reason };
+        this.#setState('unauthorized');
+        reject(new Error(ev.reason || 'pairing failed'));
+      };
+    });
+  }
+
+  /** Forget this device's pairing locally (after unpair). */
+  forgetDevice(): void {
+    localStorage.removeItem(DEVICE_TOKEN_KEY);
+    this.#token = null;
+  }
+
+  /** Install the normal handlers on a socket that finished pairing. */
+  #adopt(ws: WebSocket): void {
+    ws.onmessage = (ev) => this.#onFrame(JSON.parse(String(ev.data)) as ServerFrame);
+    ws.onclose = (ev) => {
+      if (this.#ws !== ws) return;
+      this.#ws = null;
+      this.lastClose = { code: ev.code, reason: ev.reason };
+      for (const p of this.#pending.values()) p.reject(new Error('disconnected'));
+      this.#pending.clear();
+      if (ev.code === 4401 || ev.code === 4410) {
+        this.forgetDevice();
+        this.#setState('unauthorized');
+        return;
+      }
+      this.#setState('offline');
+      if (!this.#closed) setTimeout(() => this.connect(), Math.min(10_000, 400 * 2 ** this.#retry++));
+    };
   }
 
   call<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
@@ -111,6 +211,7 @@ export class ApiClient {
       this.role = f.role;
       this.app = f.app;
       this.#retry = 0;
+      this.lastOpenAt = Date.now();
       this.#setState('open');
       this.#syncTopics();
     } else if (f.type === 'res') {
@@ -150,6 +251,15 @@ export class ApiClient {
  * 3. `<meta name="dev-token">` (npm run dev only).
  * 4. localStorage device token (paired phone, written by the pairing flow, W5).
  */
+/** True when this window holds a desktop token (Electron launch or `npm run dev`): the desktop UI. */
+export function hasDesktopToken(): boolean {
+  readToken();
+  return !!(
+    sessionStorage.getItem('desktopToken') ??
+    document.querySelector<HTMLMetaElement>('meta[name="dev-token"]')?.content
+  );
+}
+
 export function readToken(): string | null {
   const key = 'desktopToken';
   const m = /(?:^#|&)token=([^&]+)/.exec(location.hash);
@@ -160,6 +270,6 @@ export function readToken(): string | null {
   return (
     sessionStorage.getItem(key) ??
     document.querySelector<HTMLMetaElement>('meta[name="dev-token"]')?.content ??
-    localStorage.getItem('deviceToken')
+    localStorage.getItem(DEVICE_TOKEN_KEY)
   );
 }

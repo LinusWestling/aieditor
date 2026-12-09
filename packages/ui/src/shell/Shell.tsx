@@ -1,6 +1,7 @@
 import type { GitStatus } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { useEvent, useRpc } from '../api/hooks.ts';
+import { RemoteOverlay } from '../features/remote/RemoteOverlay.tsx';
 import { TerminalDrawer } from '../features/terminal/Terminal.tsx';
 import { useApp } from '../state/app.tsx';
 import { AgentTab } from '../tabs/agent/AgentTab.tsx';
@@ -10,7 +11,7 @@ import { TopBar } from './TopBar.tsx';
 
 /** App frame: top bar + the active tab's body (+ drawer and overlays later). */
 export function Shell() {
-  const { conn, repo, tab, toastMsg } = useApp();
+  const { api, conn, repo, tab, toastMsg } = useApp();
   const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
@@ -32,6 +33,7 @@ export function Shell() {
         {tab === 'preview' && <PreviewTab />}
       </div>
       <TerminalDrawer />
+      {api.role === 'desktop' && <RemoteOverlay />}
       {toastMsg && (
         <div className={`toast app ${toastMsg.level}`} role="status">
           {toastMsg.text}
