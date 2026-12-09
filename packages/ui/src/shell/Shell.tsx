@@ -47,7 +47,7 @@ function useFirstRun(): { show: boolean; done: () => void } {
 /** App frame: top bar + the active tab's body (or settings), plus the shell's overlays. */
 export function Shell() {
   const { api, conn, repo, tab, toastMsg } = useApp();
-  const { settings: settingsPage } = useOverlays();
+  const { settings: settingsPage, onboarding } = useOverlays();
   const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   const firstRun = useFirstRun();
@@ -68,6 +68,7 @@ export function Shell() {
   );
 
   if (firstRun.show) return <Onboarding onDone={firstRun.done} />;
+  if (onboarding) return <Onboarding again onDone={overlays.closeOnboarding} />;
 
   return (
     <div className="win app">

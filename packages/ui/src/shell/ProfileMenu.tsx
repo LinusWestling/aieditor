@@ -9,6 +9,13 @@ import {
 import { useEffect } from 'react';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
+import {
+  BACKEND_NAME,
+  ConnectButtons,
+  connectState,
+  statusText,
+  useConnect,
+} from '../features/agents/AgentConnect.tsx';
 import { useAgents } from '../features/settings/useAgents.ts';
 import { fmtMoney, roundPct } from '../features/usage/format.ts';
 import { Meter } from '../features/usage/UsagePanel.tsx';
@@ -75,7 +82,8 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void refresh().catch(() => {});
   }, []);
-  const { agents } = useAgents();
+  const { agents, recheck } = useAgents();
+  const connect = useConnect(recheck);
   const devices = useRpc('devices.list', api.role === 'desktop' ? {} : null);
   const update = useUpdate();
   const themes: Array<[ThemePref, string, string]> = [
@@ -111,6 +119,16 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
       <div className="row" style={{ padding: '0 var(--s2)' }}>
         <span className="cap">Providers</span>
         <span className="sp" />
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={connect.checking}
+          title="Check every agent again"
+          onClick={() => void connect.check()}
+        >
+          <Icon name="refresh" size="s" />
+          Re-check
+        </button>
         {isDesktop && (
           <button type="button" className="btn sm ghost" onClick={go(() => overlays.openSettings('agents'))}>
             Manage
@@ -121,13 +139,6 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
         const u = usage.find((x) => x.provider === p);
         const chips = loginChips(u);
         const w = u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? [];
-        // Gemini is one provider with two backends (D32): show the one not in use.
-        const alt =
-          p === 'gemini'
-            ? agents?.find(
-                (a) => a.provider === 'gemini' && a.backend !== u?.backend && a.login.status !== 'signed-in',
-              )
-            : undefined;
         return (
           <div key={p} className="provrow" data-testid={`prov-${p}`}>
             <Avatar provider={p} size="l" />
@@ -136,19 +147,16 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
                 <b className="sm">{PROVIDERS[p].label}</b>
                 <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
                 <span className="sp" />
-                <span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  {chips.map((chip) => (
-                    <span
-                      key={chip.key}
-                      className={`chip${chip.ac ? ' ac' : ''}`}
-                      style={{ height: 20 }}
-                      title={chips.length > 1 && chip.ac ? 'In use' : undefined}
-                    >
-                      <Icon name={chip.icon} size="s" />
-                      {chip.text}
-                    </span>
-                  ))}
-                </span>
+                {!agents && (
+                  <span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {chips.map((chip) => (
+                      <span key={chip.key} className={`chip${chip.ac ? ' ac' : ''}`} style={{ height: 20 }}>
+                        <Icon name={chip.icon} size="s" />
+                        {chip.text}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </div>
               {w.length > 0 ? (
                 w.map((x) => (
@@ -177,15 +185,34 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
                   <span className="rs">not reported</span>
                 </div>
               )}
-              {alt && (
-                <div className="row xs t3" style={{ gap: 5 }}>
-                  <Icon name="lock" size="s" />
-                  <span className="ell">
-                    {alt.backend === 'antigravity-acp' ? 'Antigravity · Google account' : alt.backend} · not
-                    signed in
-                  </span>
-                </div>
-              )}
+              {PROVIDERS[p].backends.map((b) => {
+                const info = agents?.find((x) => x.backend === b);
+                if (!info) return null;
+                const st = connectState(info);
+                const inUse = PROVIDERS[p].backends.length > 1 && u?.backend === b && st === 'ok';
+                return (
+                  <div key={b} className="row xs" style={{ gap: 6 }} data-testid={`conn-${b}`}>
+                    <span className={`dot ${st === 'ok' ? 'ok' : st === 'missing' ? 'idle' : 'warn'}`} />
+                    <span
+                      className="ell"
+                      style={{ minWidth: 0, flex: '1 1 0' }}
+                      title={`${BACKEND_NAME[b]} · ${statusText(info)}`}
+                    >
+                      <span
+                        className={inUse ? undefined : 't2'}
+                        style={inUse ? { color: 'var(--ac)' } : undefined}
+                      >
+                        {BACKEND_NAME[b]}
+                      </span>{' '}
+                      <span className="t3">{statusText(info)}</span>
+                      {inUse && <span className="t3"> · in use</span>}
+                    </span>
+                    {st !== 'ok' && (
+                      <ConnectButtons info={info} connect={connect} compact onSignIn={onClose} />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         );

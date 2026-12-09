@@ -8,9 +8,11 @@ export interface Overlays {
   palette: boolean;
   quit: boolean;
   update: boolean;
+  /** Onboarding opened again from Settings (the first run shows it on its own). */
+  onboarding: boolean;
 }
 
-let state: Overlays = { settings: null, palette: false, quit: false, update: false };
+let state: Overlays = { settings: null, palette: false, quit: false, update: false, onboarding: false };
 const subs = new Set<() => void>();
 
 function set(patch: Partial<Overlays>): void {
@@ -23,6 +25,8 @@ export const overlays = {
   closeSettings: () => set({ settings: null }),
   setPalette: (open: boolean) => set({ palette: open }),
   setQuit: (open: boolean) => set({ quit: open, palette: false }),
+  openOnboarding: () => set({ onboarding: true, settings: null, palette: false }),
+  closeOnboarding: () => set({ onboarding: false }),
   setUpdate: (open: boolean) => set({ update: open }),
 };
 

@@ -14,6 +14,7 @@ import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
 
+import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
 import { RemoteOnboardingPair, RemoteOnboardingRemote } from '../settings/remoteSlot.tsx';
 
 const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
@@ -217,25 +218,19 @@ const BACKEND_NAME: Record<string, string> = {
   'gemini-cli-acp': 'Gemini CLI · API key / enterprise',
   'kimi-acp': 'ACP',
 };
-const INSTALL: Record<ProviderId, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  codex: 'npm install -g @openai/codex',
-  gemini: 'npm install -g @google/gemini-cli',
-  kimi: 'npm install -g @moonshot-ai/kimi-code',
-};
 
 function loginText(a: AgentBackendInfo): string {
   const l = a.login;
   if (l.status === 'signed-in')
     return `${l.plan ? `${l.plan} · ` : ''}signed in, as reported by ${PROVIDERS[a.provider].label}`;
-  if (l.status === 'expired') return 'login expired: sign in again inside the CLI';
-  if (l.status === 'signed-out') return 'not signed in: sign in inside the CLI';
+  if (l.status === 'expired') return 'login expired';
+  if (l.status === 'signed-out') return 'not signed in';
   return 'sign-in status unknown';
 }
 
 function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  const { agents, pending, reload } = useAgents();
-  const { toast } = useApp();
+  const { agents, pending, recheck } = useAgents();
+  const connect = useConnect(recheck);
   const providers = Object.keys(PROVIDERS) as ProviderId[];
   const ready = (p: ProviderId) =>
     agents?.some((a) => a.provider === p && a.installed && a.login.status === 'signed-in');
@@ -286,28 +281,11 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
                   <Icon name="check" size="s" />
                   ready
                 </span>
-              ) : found.length ? (
-                <span className="chip">needs sign-in</span>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    className="btn sm ghost"
-                    onClick={() =>
-                      navigator.clipboard?.writeText(INSTALL[p]).then(
-                        () => toast('Install command copied'),
-                        () => toast(INSTALL[p]),
-                      )
-                    }
-                  >
-                    <Icon name="copy" size="s" />
-                    Copy install command
-                  </button>
-                  <button type="button" className="btn sm" onClick={reload}>
-                    <Icon name="refresh" size="s" />
-                    Re-check
-                  </button>
-                </>
+                <ConnectButtons
+                  info={found.find((a) => a.login.status !== 'signed-in') ?? list[0]}
+                  connect={connect}
+                />
               )}
             </div>
           </div>
@@ -362,16 +340,36 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
   );
 }
 
-/** First run (ob-*): shown on the desktop until `settings.onboarded` is true. Never shown on a paired phone. */
-export function Onboarding({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState(0);
-  return step === 0 ? (
-    <RepoStep onNext={() => setStep(1)} />
-  ) : step === 1 ? (
-    <AgentsStep onBack={() => setStep(0)} onNext={() => setStep(2)} />
-  ) : step === 2 ? (
-    <RemoteStep kind="remote" onBack={() => setStep(1)} onNext={() => setStep(3)} onSkip={onDone} />
-  ) : (
-    <RemoteStep kind="pair" onBack={() => setStep(2)} onNext={onDone} onSkip={onDone} />
+/**
+ * First run (ob-*): shown on the desktop until `settings.onboarded` is true. Never shown on a paired phone.
+ * `again`: opened from Settings → Agents → Run onboarding again; starts at the agents step and can be closed.
+ */
+export function Onboarding({ onDone, again }: { onDone: () => void; again?: boolean }) {
+  const [step, setStep] = useState(again ? 1 : 0);
+  const body =
+    step === 0 ? (
+      <RepoStep onNext={() => setStep(1)} />
+    ) : step === 1 ? (
+      <AgentsStep onBack={() => setStep(0)} onNext={() => setStep(2)} />
+    ) : step === 2 ? (
+      <RemoteStep kind="remote" onBack={() => setStep(1)} onNext={() => setStep(3)} onSkip={onDone} />
+    ) : (
+      <RemoteStep kind="pair" onBack={() => setStep(2)} onNext={onDone} onSkip={onDone} />
+    );
+  if (!again) return body;
+  return (
+    <>
+      {body}
+      <button
+        type="button"
+        className="btn sm ghost"
+        style={{ position: 'fixed', top: 10, right: 14, zIndex: 50 }}
+        onClick={onDone}
+        data-testid="ob-close"
+      >
+        <Icon name="x" size="s" />
+        Close
+      </button>
+    </>
   );
 }

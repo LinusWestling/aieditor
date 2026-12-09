@@ -1,7 +1,14 @@
-import { type AgentBackendInfo, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import {
+  type AgentBackendInfo,
+  APP_NAME,
+  type BackendId,
+  PROVIDERS,
+  type ProviderId,
+} from '@aieditor/shared';
 import { useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { overlays } from '../../shell/overlays.ts';
+import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
 import { useUsage } from '../usage/useUsage.ts';
 import { useAgents } from './useAgents.ts';
 import { useSettings } from './useSettings.ts';
@@ -55,7 +62,15 @@ function loginText(a: AgentBackendInfo | undefined): string {
   return [a.version, l.plan, base].filter(Boolean).join(' · ');
 }
 
-function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | undefined }) {
+function BackendRow({
+  id,
+  info,
+  connect,
+}: {
+  id: BackendId;
+  info: AgentBackendInfo | undefined;
+  connect: ReturnType<typeof useConnect>;
+}) {
   const { settings, patch } = useSettings();
   const [open, setOpen] = useState(false);
   const cfg = settings?.backends[id];
@@ -70,15 +85,13 @@ function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | unde
         </span>
         <span
           className="mono xs t3 ell"
-          style={{ maxWidth: 240, minWidth: 0, flex: '0 1 auto' }}
+          style={{ maxWidth: 420, minWidth: 0, flex: '0 1 auto' }}
           title={info?.command ?? BACKEND[id].cmd}
         >
           {info?.command ?? BACKEND[id].cmd}
         </span>
-        <span className="t3 xs ell" style={{ minWidth: 0, flex: '1 1 0' }}>
-          {loginText(info)} · {BACKEND[id].usage}
-        </span>
         <span className="sp" />
+        <ConnectButtons info={info} connect={connect} />
         <button
           type="button"
           className="btn sm ghost"
@@ -95,6 +108,9 @@ function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | unde
           style={{ border: 0 }}
           onClick={() => patch({ backends: { [id]: { ...(cfg ?? {}), enabled: !enabled } } })}
         />
+      </div>
+      <div className="t3 xs" style={{ paddingLeft: 36 }}>
+        {loginText(info)} · {BACKEND[id].usage}
       </div>
       {open && (
         <div className="row xs" style={{ paddingLeft: 36 }}>
@@ -122,7 +138,8 @@ function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | unde
 
 /** st-agents: per-agent connection, plan and usage source, plus delegation limits (D22, D24, D31–D33). */
 export function AgentsSettings() {
-  const { agents, pending } = useAgents();
+  const { agents, pending, recheck } = useAgents();
+  const connect = useConnect(recheck);
   const { usage } = useUsage();
   const { settings, patch } = useSettings();
   return (
@@ -133,6 +150,20 @@ export function AgentsSettings() {
           Agent detection is not available yet; showing the supported agents without their login state.
         </div>
       )}
+      <div className="row t3 xs">
+        <span className="grow">
+          Sign-in runs the CLI’s own login in the terminal drawer; {APP_NAME} never sees a token.
+        </span>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={connect.checking}
+          onClick={() => void connect.check()}
+        >
+          <Icon name="refresh" size="s" />
+          Re-check all
+        </button>
+      </div>
       {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => {
         const u = usage.find((x) => x.provider === p);
         return (
@@ -154,7 +185,7 @@ export function AgentsSettings() {
               </div>
             </div>
             {PROVIDERS[p].backends.map((b) => (
-              <BackendRow key={b} id={b} info={agents?.find((a) => a.backend === b)} />
+              <BackendRow key={b} id={b} info={agents?.find((a) => a.backend === b)} connect={connect} />
             ))}
           </div>
         );
@@ -261,6 +292,16 @@ export function AgentsSettings() {
             </option>
           ))}
         </select>
+      </div>
+      <div className="sh3">Setup</div>
+      <div className="card pad row" data-testid="rerun-onboarding">
+        <div className="grow">
+          <div className="sm">Welcome tour</div>
+          <div className="t3 xs">Open the first-run screens again: agents, phone access, pairing</div>
+        </div>
+        <button type="button" className="btn sm" onClick={() => overlays.openOnboarding()}>
+          Run onboarding again
+        </button>
       </div>
     </>
   );
