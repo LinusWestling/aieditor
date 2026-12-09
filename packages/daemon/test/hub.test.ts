@@ -638,3 +638,122 @@ describe('hub with the W0 mock agents (real MCP client → shim → hub)', () =>
     expect(await turn).toEqual({ stopReason: 'end_turn' });
   }, 30_000);
 });
+
+/** Runs a session as a W0 mock agent wired to the hub; children the hub starts are run the same way. */
+function mockWorld(r: Rig, opts: { approve?: boolean; runChildren?: boolean } = {}) {
+  const started = new Set<string>();
+  const turns: Array<Promise<unknown>> = [];
+  const run = async (s: SessionSummary, text: string) => {
+    started.add(s.id);
+    const a = startInProcess({ as: s.provider });
+    cleanups.push(() => a.close());
+    await a.initialize();
+    const { sessionId } = await a.newSession(s.worktreePath ?? r.repoPath, [mcpSpec(r.rt.launchFor(s))]);
+    const turn = a.prompt(sessionId, text);
+    // A turn still running at cleanup rejects with "connection closed".
+    turn.catch(() => {});
+    turns.push(turn);
+    return { a, sessionId, turn };
+  };
+  let stop = false;
+  cleanups.push(() => {
+    stop = true;
+  });
+  void (async () => {
+    while (!stop) {
+      if (opts.approve) {
+        for (const q of (await r.call('hub.spawn.list', {})) as SpawnRequest[])
+          if (q.state !== 'queued')
+            await r.call('hub.spawn.respond', { requestId: q.id, approve: true }).catch(() => {});
+      }
+      if (opts.runChildren) {
+        for (const c of r.sessions.list())
+          if (c.parentId && !started.has(c.id)) {
+            const task = r.sessions.items(c.id).find((i) => i.kind === 'hub') as { text: string } | undefined;
+            if (task) await run(c, task.text);
+          }
+      }
+      await new Promise((res) => setTimeout(res, 20));
+    }
+  })();
+  return { run, turns };
+}
+
+/** Rows the hub-report child scenario reads and edits, committed on the base branch. */
+async function seedTideFiles(r: Rig) {
+  const fs = await import('node:fs/promises');
+  await fs.mkdir(path.join(r.repo.dir, 'src/lib'), { recursive: true });
+  await fs.mkdir(path.join(r.repo.dir, 'src/chart'), { recursive: true });
+  await r.repo.write('src/lib/interpolate.ts', 'export const x = 1;\n');
+  await r.repo.write('src/chart/TideChart.tsx', '<svg>\n      {/* curve */}\n</svg>\n');
+  r.repo.git('add', '.');
+  r.repo.git('commit', '-qm', 'tide files');
+}
+
+const toolOut = (a: ReturnType<typeof startInProcess>, sid: string, title: string) => {
+  const call = a.of(sid, 'tool_call').find((c) => c.title === title);
+  return (
+    a
+      .of(sid, 'tool_call_update')
+      .filter((u) => u.toolCallId === call?.toolCallId)
+      // biome-ignore lint/suspicious/noExplicitAny: loosely typed MCP results in tests
+      .at(-1) as { status: string; rawOutput?: any } | undefined
+  );
+};
+
+describe('W0 hub scenarios against the real hub', () => {
+  it('hub-deep: child spawns a grandchild; the grandchild is refused at depth 2 and reports up', async () => {
+    const r = await rig();
+    await seedTideFiles(r);
+    const w = mockWorld(r, { approve: true, runChildren: true });
+    const parent = await r.session({});
+    const p = await w.run(parent, '#scenario:hub-deep');
+    expect(await p.turn).toEqual({ stopReason: 'end_turn' });
+    const child = r.sessions.list().find((s) => s.parentId === parent.id)!;
+    const grand = r.sessions.list().find((s) => s.parentId === child.id)!;
+    expect(grand).toMatchObject({ depth: 2, autoDelegate: false });
+    expect(r.sessions.list().some((s) => s.parentId === grand.id)).toBe(false);
+    const waited = toolOut(p.a, p.sessionId, 'Wait for Plan import');
+    expect(waited?.rawOutput).toMatchObject({ finished: true });
+    expect(waited?.rawOutput.reports[0]).toContain('Planned the import');
+  }, 30_000);
+
+  it('hub-fanout: four start under auto-delegate, the fifth gets the limit card', async () => {
+    const r = await rig();
+    const w = mockWorld(r);
+    const parent = await r.session({});
+    await r.call('hub.autoDelegate.set', { sessionId: parent.id, enabled: true });
+    const p = await w.run(parent, '#scenario:hub-fanout');
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({ title: 'Import region 5', limitReached: true, runningChildren: 4 });
+    expect(r.sessions.list().filter((s) => s.parentId === parent.id)).toHaveLength(4);
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
+    expect(await p.turn).toEqual({ stopReason: 'end_turn' });
+    expect(r.sessions.list().filter((s) => s.parentId === parent.id)).toHaveLength(5);
+  }, 30_000);
+
+  it('hub-read and hub-message: list, read another session, message it (same repo only)', async () => {
+    const r = await rig();
+    const w = mockWorld(r);
+    const other = await r.session({
+      title: 'Interpolation tests',
+      provider: 'claude',
+      prompt: 'Run the interpolation tests.',
+    });
+    const me = await r.session({});
+    const read = await w.run(me, '#scenario:hub-read');
+    expect(await read.turn).toEqual({ stopReason: 'end_turn' });
+    const listed = toolOut(
+      read.a,
+      read.sessionId,
+      read.a.of(read.sessionId, 'tool_call')[0]!.title as string,
+    );
+    expect(listed?.rawOutput.sessions.map((s: { title: string }) => s.title).sort()).toEqual([
+      'Interpolation tests',
+      'Tide chart view',
+    ]);
+    const msg = await w.run(me, '#scenario:hub-message');
+    expect(await msg.turn).toEqual({ stopReason: 'end_turn' });
+    expect(r.sessions.delivered.at(-1)).toMatchObject({ toSessionId: other.id, direction: 'message' });
+  }, 30_000);
+});
