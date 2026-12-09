@@ -102,9 +102,14 @@ export class ClaudeNativeBackend implements AgentBackend {
     const env = { ...ptyEnv(process.env), ...(launch.env ?? {}) };
     const run = (args: string[]) =>
       new Promise<string | null>((resolve) => {
-        execFile(launch.command, [...launch.args, ...args], { timeout: 8000, env }, (err, stdout) =>
-          resolve(stdout?.trim() ? stdout.trim() : err ? null : ''),
-        );
+        try {
+          execFile(launch.command, [...launch.args, ...args], { timeout: 8000, env }, (err, stdout) =>
+            resolve(stdout?.trim() ? stdout.trim() : err ? null : ''),
+          );
+        } catch {
+          // Windows throws EINVAL at once for a .cmd/.bat the launcher could not unwrap.
+          resolve(null);
+        }
       });
     const [versionOut, authOut] = await Promise.all([run(['--version']), run(['auth', 'status', '--json'])]);
     const version = versionOut?.split(/\s+/)[0] || null;
