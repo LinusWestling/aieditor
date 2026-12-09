@@ -10,6 +10,9 @@ import { useApp } from '../../state/app.tsx';
  * Keystrokes typed here go straight to the PTY: this is the user's own keyboard, the one writer
  * the input gate exempts (ARCHITECTURE §4.3 rule 3).
  */
+/** Open overlays that take the keyboard from the terminal. */
+const OVERLAY = '.veil, [aria-modal="true"], [role="dialog"], .pop';
+
 export function XtermView({
   terminalId,
   autoFocus,
@@ -61,6 +64,17 @@ export function XtermView({
       .catch(() => {
         painted = true;
       });
+
+    // An overlay opened while the terminal had focus (a modal from a shortcut, a popover, a dialog)
+    // owns the keyboard: its Esc must never reach the shell or Claude ("Interrupted by user").
+    term.attachCustomKeyEventHandler(() => {
+      const overlay = document.querySelector<HTMLElement>(OVERLAY);
+      if (!overlay) return true;
+      // Hand the keyboard to the overlay, so the next key (Esc to close it) lands there.
+      term.blur();
+      overlay.querySelector<HTMLElement>('input, textarea, button, [tabindex]')?.focus();
+      return false;
+    });
 
     const input = term.onData((data) => {
       api.call('terminal.write', { terminalId, data }).catch(() => {});

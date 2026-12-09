@@ -43,7 +43,12 @@ export function toolPath(input: Input): string | undefined {
 }
 
 /** One-line title in Claude's own style: `Bash(npm test)`, `Read(src/a.ts)`. */
-export function toolTitle(name: string, input: Input, cwd: string): string {
+/**
+ * `Bash(npm test)` (Claude's own idiom: status line, approval question), or with `bare` just the
+ * argument for the chat row, whose kind chip (SHELL, READ, EDIT…) already names a built-in tool.
+ * MCP and unknown tools keep their name.
+ */
+export function toolTitle(name: string, input: Input, cwd: string, bare = false): string {
   const rel = (p: string) => (path.isAbsolute(p) && isWithin(cwd, p) ? path.relative(cwd, p) : p);
   const arg =
     str(input.command) ??
@@ -54,6 +59,7 @@ export function toolTitle(name: string, input: Input, cwd: string): string {
     str(input.query) ??
     '';
   const short = name.startsWith('mcp__') ? name.split('__').slice(2).join('__') || name : name;
+  if (bare && arg && !name.startsWith('mcp__') && toolKind(name) !== 'other') return oneLine(arg, 120);
   return arg ? `${short}(${oneLine(arg, 120)})` : short;
 }
 

@@ -158,6 +158,7 @@ export class NativeSession implements BackendSession, HookTarget {
   #files: SessionFiles | null = null;
   #state: SessionState = 'starting';
   #closed = false;
+  #statusLine: string | undefined;
   /** The model alias in use: `--model` at launch, then `/model` switches (survives a restart). */
   #model: string | undefined;
   readonly #launchedAt = Date.now() - 1000;
@@ -419,8 +420,14 @@ export class NativeSession implements BackendSession, HookTarget {
         // Normal startup takes a moment: only a dialog, or a slow start, makes it a visible queue.
         if (!this.#queued && (screen.dialog !== null || Date.now() - t0 > 3000)) {
           this.#queued = q;
-          this.#setState('waiting', 'Answer Claude in its terminal: your message is queued');
           this.#emitAttention();
+        }
+        if (this.#queued === q) {
+          // The dialog card sits above the chat's composer (and above the TUI): point there.
+          const line = screen.dialog
+            ? 'Waiting for your answer'
+            : 'Claude is starting: your message is queued';
+          if (line !== this.#statusLine) this.#setState('waiting', line);
         }
         await sleep(150);
       }
@@ -778,7 +785,7 @@ export class NativeSession implements BackendSession, HookTarget {
       id,
       sessionId,
       kind: toolKind(name),
-      title: toolTitle(name, input, this.#opts.cwd),
+      title: toolTitle(name, input, this.#opts.cwd, true),
       status: 'running',
       locations: fp ? [{ path: fp }] : undefined,
       changes: toolChanges(name, input, this.#opts.cwd),
@@ -789,7 +796,8 @@ export class NativeSession implements BackendSession, HookTarget {
     if (DIALOG_TOOLS.has(name)) this.gate.dialogTools.set(id, name);
     this.#callSinks.set(id, sink);
     emitTool(sink, call);
-    if (!agentId) this.#setState(this.#perms.size ? 'waiting' : 'running', call.title);
+    if (!agentId)
+      this.#setState(this.#perms.size ? 'waiting' : 'running', toolTitle(name, input, this.#opts.cwd));
     return {};
   }
 
@@ -999,6 +1007,7 @@ export class NativeSession implements BackendSession, HookTarget {
 
   #setState(state: SessionState, statusLine?: string): void {
     this.#state = state;
+    this.#statusLine = statusLine;
     this.#sink.state(state, statusLine);
   }
 
