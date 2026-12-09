@@ -68,7 +68,7 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
           data-testid="remote-toggle"
         >
           <span className={`tog${on ? ' on' : ''}`} />
-          On while {APP_NAME} is open
+          {on ? `On while ${APP_NAME} is open` : 'Off'}
         </button>
       </div>
       {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
