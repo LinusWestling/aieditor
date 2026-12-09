@@ -44,7 +44,7 @@ export function CommitBar({
           style={{ all: 'unset', width: '100%', minHeight: 40, whiteSpace: 'pre-wrap' }}
         />
       </label>
-      <div className="row">
+      <div className="row" style={{ flexWrap: 'wrap', rowGap: 'var(--s2)' }}>
         <span className="t3 xs">{stagedCount ? `${stagedCount} staged` : ''}</span>
         <span className="sp" />
         <button
