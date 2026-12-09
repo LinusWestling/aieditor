@@ -467,16 +467,20 @@ export function ReviewTab({
     if (!sel || !file) {
       const loading = unstaged.loading || staged.loading || baseDiff.loading;
       return (
-        <div className="empty t3 sm">
-          {sidebar === 'base' && !baseRef
-            ? 'Pick a base branch.'
-            : items.length === 0
-              ? sidebar === 'base'
-                ? `No changes since ${baseRef}.`
-                : 'Nothing to show.'
-              : loading
-                ? 'Loading…'
-                : 'Select a file to see its diff.'}
+        // The empty state is absolutely placed: keep it inside the body so it can't cover the
+        // worktree banner or the review bar above it.
+        <div className="fill" style={{ position: 'relative' }}>
+          <div className="empty t3 sm">
+            {sidebar === 'base' && !baseRef
+              ? 'Pick a base branch.'
+              : items.length === 0
+                ? sidebar === 'base'
+                  ? `No changes since ${baseRef}.`
+                  : 'Nothing to show.'
+                : loading
+                  ? 'Loading…'
+                  : 'Select a file to see its diff.'}
+          </div>
         </div>
       );
     }
