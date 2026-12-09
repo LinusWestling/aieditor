@@ -95,6 +95,24 @@ function useTick(on: boolean) {
   return n;
 }
 
+/** What happened to an edit: only a completed call was applied. */
+export function editState(status: ToolCall['status'], reverted: boolean, inWorktree: boolean): string {
+  if (reverted) return 'reverted';
+  switch (status) {
+    case 'awaiting-permission':
+      return 'needs your approval';
+    case 'pending':
+    case 'running':
+      return 'applying…';
+    case 'failed':
+      return 'not applied';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return inWorktree ? 'applied in worktree' : 'applied';
+  }
+}
+
 const sumChanges = (c: FileChange[]) => ({
   a: c.reduce((n, x) => n + x.additions, 0),
   d: c.reduce((n, x) => n + x.deletions, 0),
@@ -139,12 +157,12 @@ export function ToolCard({
     meta = (
       <>
         <span className="acc">+{a}</span> {d > 0 && <span className="bad-t">−{d}</span>} ·{' '}
-        {reverted ? 'reverted' : inWorktree ? 'applied in worktree' : 'applied'}
+        {editState(call.status, reverted, inWorktree)}
         {ranUnasked && <span className="bad-t"> · ran without asking</span>}
       </>
     );
     const first = changes[0] as FileChange;
-    const revertable = changes.find((c) => c.revertible && c.patch);
+    const revertable = call.status === 'completed' ? changes.find((c) => c.revertible && c.patch) : undefined;
     body = first.patch ? <DiffLines rows={patchRows(first.patch, 10)} /> : null;
     hov = (
       <>

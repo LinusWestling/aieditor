@@ -2,6 +2,7 @@ import type { ChatItem, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared'
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { editState } from '../ToolCard.tsx';
 import { elapsed, foldSummary, groupTimeline, makeRel } from './group.ts';
 import { Markdown, safeHref } from './Markdown.tsx';
 
@@ -126,5 +127,15 @@ describe('elapsed', () => {
     expect(elapsed(125_000)).toBe('2m 05s');
     expect(elapsed(3_780_000)).toBe('1h 03m');
     expect(elapsed(-5)).toBe('0s');
+  });
+});
+
+describe('editState', () => {
+  it('says applied only once the call completed', () => {
+    expect(editState('awaiting-permission', false, false)).toBe('needs your approval');
+    expect(editState('running', false, false)).toBe('applying…');
+    expect(editState('failed', false, false)).toBe('not applied');
+    expect(editState('completed', false, true)).toBe('applied in worktree');
+    expect(editState('completed', true, false)).toBe('reverted');
   });
 });

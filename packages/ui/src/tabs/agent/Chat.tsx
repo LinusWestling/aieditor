@@ -40,7 +40,13 @@ const wtLabel = (s: SessionSummary, repoPath: string | undefined) =>
 function changedFiles(items: ChatItem[]) {
   const files = new Map<string, { a: number; d: number }>();
   for (const it of items) {
-    if (it.kind !== 'tool') continue;
+    // Proposed edits still waiting for approval are not in the files yet.
+    if (
+      it.kind !== 'tool' ||
+      it.toolCall.status === 'awaiting-permission' ||
+      it.toolCall.status === 'pending'
+    )
+      continue;
     for (const c of it.toolCall.changes ?? []) {
       if (c.reverted || (it.toolCall.status === 'completed' && c.additions + c.deletions === 0)) continue;
       const f = files.get(c.path) ?? { a: 0, d: 0 };
@@ -249,7 +255,7 @@ export function Chat({
   const rel = useMemo(() => makeRel([s.worktreePath, repoPath]), [s.worktreePath, repoPath]);
   const models = useModels(info);
 
-  const meta = [label, s.backend.replace(/-acp$/, '').replace('claude', 'ACP'), wtLabel(s, repoPath)];
+  const meta = [label, s.backend.endsWith('-native') ? 'native' : 'ACP', wtLabel(s, repoPath)];
   return (
     <section className="panel grow ag-main" style={{ position: 'relative' }} data-testid="chat">
       <div className="ph ag-ph">
