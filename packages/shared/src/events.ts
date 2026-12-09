@@ -13,6 +13,7 @@ import type {
 import type { GitStatus, RepoInfo } from './domain/git.ts';
 import type {
   DevServerState,
+  NativeAttention,
   PairedDevice,
   PendingPairing,
   PreviewItem,
@@ -50,6 +51,8 @@ export interface EventMap {
   'terminal.opened': TerminalInfo;
   'terminal.data': { terminalId: string; data: string };
   'terminal.exit': { terminalId: string; exitCode: number | null };
+  /** Claude native mode (W3): a terminal dialog to answer and/or a queued message. */
+  'native.attention': NativeAttention;
 
   'remote.status': RemoteStatus;
   /** Desktop only: a phone entered a valid code; compare words and confirm (ob-pair). */

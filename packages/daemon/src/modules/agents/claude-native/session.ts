@@ -4,6 +4,7 @@ import {
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
+  type NativeAttention,
   type SessionState,
   type ToolCall,
 } from '@aieditor/shared';
@@ -13,12 +14,14 @@ import { type Pty, ptyEnv, spawnPty } from '../../terminal/pty.ts';
 import type { TerminalService } from '../../terminal/service.ts';
 import type { BackendSession, BackendSink, BackendStartOptions, LaunchSpec } from '../backend.ts';
 import {
+  analyzeScreen,
   BLOCK_MESSAGES,
   DIALOG_TOOLS,
   type GateBlock,
   GateError,
   GateState,
   isTerminalReport,
+  parseDialog,
   planInjection,
   promptMatches,
   sanitizePrompt,
@@ -68,10 +71,10 @@ export interface NativeTiming {
   settleMs: number;
   /** How long UserPromptSubmit may take to confirm a delivered prompt (rule 5). */
   confirmMs: number;
-  /** How long a prompt waits for SessionStart and a readable input box after launch. */
-  readyMs: number;
   /** How long a prompt waits for the input box to be drawn when the screen is not readable yet. */
   screenWaitMs: number;
+  /** How long a message stays queued behind Claude's startup/terminal dialogs before it fails. */
+  queueMs: number;
   /** asyncRewake long-poll keep-alive. */
   rewakePollMs: number;
 }
@@ -79,8 +82,8 @@ export interface NativeTiming {
 export const DEFAULT_TIMING: NativeTiming = {
   settleMs: 120,
   confirmMs: 5000,
-  readyMs: 30_000,
   screenWaitMs: 3000,
+  queueMs: 30 * 60_000,
   rewakePollMs: 50_000,
 };
 
@@ -100,6 +103,8 @@ export interface NativeDeps {
   timing?: Partial<NativeTiming>;
   repoId?: string;
   onClosed?: () => void;
+  /** A terminal dialog to answer and/or a queued message changed (`native.attention`). */
+  onAttention?: (a: NativeAttention) => void;
   /** Terminal size before the view reports its own. */
   cols?: number;
   rows?: number;
@@ -152,6 +157,10 @@ export class NativeSession implements BackendSession, HookTarget {
   #files: SessionFiles | null = null;
   #state: SessionState = 'starting';
   #closed = false;
+  /** The message held until Claude's input box is free (a dialog or startup in the way). */
+  #queued: { text: string; dropped: boolean } | null = null;
+  #attention = 'null';
+  #attentionTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #transcript: TranscriptTail;
   #agentTextThisTurn = false;
   readonly #fallbackTexts = new Set<string>();
@@ -274,7 +283,9 @@ export class NativeSession implements BackendSession, HookTarget {
     this.gate.exited = false;
     this.gate.ready = false;
     pty.onData((d) => {
-      if (gen === this.#generation) this.#screen.write(d);
+      if (gen !== this.#generation) return;
+      this.#screen.write(d);
+      this.#scheduleAttention();
     });
     void this.#watchReady(gen);
     pty.onExit(({ exitCode }) => {
@@ -321,8 +332,7 @@ export class NativeSession implements BackendSession, HookTarget {
     } catch (e) {
       throw new RpcFailure('bad_request', (e as Error).message);
     }
-    await this.#waitUntilReady();
-    const block = await this.#checkScreen();
+    const block = await this.#waitForInput(clean);
     if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
     this.gate.injecting = true;
     let confirm: { text: string; from: 'desktop' | 'device'; resolve: () => void } | null = null;
@@ -362,25 +372,84 @@ export class NativeSession implements BackendSession, HookTarget {
   }
 
   /**
-   * The gate's verdict before a write. Two blocks pass on their own and are waited out briefly,
-   * writing nothing meanwhile: an input box not drawn yet (SessionStart can come first on a loaded
-   * machine) and a key pressed in Claude's terminal a moment ago (answering the trust dialog right
-   * before the initial task goes in). A dialog or a draft still refuses at once (rules 1, 4).
+   * The gate's verdict before a write, waiting where waiting is safe (nothing is written meanwhile):
+   * - Claude still starting, or a dialog on screen with no hook behind it (trust, the startup
+   *   promos, pickers): the message is queued, the session shows `waiting` and the view a card,
+   *   and it goes in by itself once the user has answered and the input box is free.
+   * - An input box not drawn yet, or a key pressed in Claude's terminal a moment ago: brief.
+   * A draft, an approval or a question from a hook still refuses at once (rules 1, 4).
    */
-  async #checkScreen(): Promise<GateBlock | null> {
-    const deadline = Date.now() + this.#timing.screenWaitMs;
-    for (;;) {
-      const block = this.gate.check(await this.#screen.state(), Date.now());
-      const passing = block === 'screen-unknown' || block === 'typing';
-      if (!passing || Date.now() >= deadline || this.gate.exited) return block;
-      await sleep(100);
+  async #waitForInput(text: string): Promise<GateBlock | null> {
+    const q = { text, dropped: false };
+    const t0 = Date.now();
+    let transientSince = 0;
+    try {
+      for (;;) {
+        if (this.#closed) return 'exited';
+        const screen = await this.#screen.state();
+        const block = this.gate.check(screen, Date.now());
+        if (!block || block === 'exited') return block;
+        if (q.dropped) throw new RpcFailure('conflict', 'The queued message was cancelled');
+        const held = block === 'not-ready' || block === 'screen-dialog';
+        const transient = block === 'screen-unknown' || block === 'typing';
+        if (!held && !transient) return block;
+        if (transient) {
+          transientSince ||= Date.now();
+          if (Date.now() - transientSince >= this.#timing.screenWaitMs) return block;
+        } else transientSince = 0;
+        if (held && Date.now() - t0 >= this.#timing.queueMs) return block;
+        // Normal startup takes a moment: only a dialog, or a slow start, makes it a visible queue.
+        if (!this.#queued && (screen.dialog !== null || Date.now() - t0 > 3000)) {
+          this.#queued = q;
+          this.#setState('waiting', 'Answer Claude in its terminal: your message is queued');
+          this.#emitAttention();
+        }
+        await sleep(150);
+      }
+    } finally {
+      if (this.#queued === q) {
+        this.#queued = null;
+        this.#emitAttention();
+      }
     }
   }
 
-  async #waitUntilReady(): Promise<void> {
-    const deadline = Date.now() + this.#timing.readyMs;
-    // Only startup is waited for; once ready, a dialog or draft is refused at once (rule 1, 4).
-    while (!this.gate.exited && !this.gate.ready && Date.now() < deadline) await sleep(100);
+  /** Current dialog / queued message, for a view that mounts later. */
+  async attention(): Promise<NativeAttention> {
+    return this.#readAttention();
+  }
+
+  #scheduleAttention(): void {
+    if (this.#attentionTimer || this.#closed) return;
+    this.#attentionTimer = setTimeout(() => {
+      this.#attentionTimer = null;
+      this.#emitAttention();
+    }, 150);
+  }
+
+  #emitAttention(): void {
+    if (!this.#deps.onAttention || this.#closed) return;
+    void this.#readAttention().then((a) => {
+      const key = JSON.stringify([a.dialog, a.queued]);
+      if (key === this.#attention || this.#closed) return;
+      this.#attention = key;
+      this.#deps.onAttention?.(a);
+    });
+  }
+
+  async #readAttention(): Promise<NativeAttention> {
+    await this.#screen.flushed();
+    const rows = this.#screen.rows();
+    // Approvals and questions that come through hooks have their own cards (rail): not repeated here.
+    const hooked = this.gate.permissions.size + this.gate.elicitations.size + this.gate.dialogTools.size > 0;
+    const st = analyzeScreen(rows);
+    const dialog = st.dialog && !hooked ? (parseDialog(rows) ?? { title: null, options: [] }) : null;
+    return {
+      sessionId: this.#opts.sessionId,
+      terminalId: this.#pty ? this.#terminalId : null,
+      dialog,
+      queued: this.#queued?.text ?? null,
+    };
   }
 
   /**
@@ -407,6 +476,11 @@ export class NativeSession implements BackendSession, HookTarget {
 
   /** Esc interrupts a running turn. Never sent while idle: a double Esc opens Claude's rewind panel. */
   async cancel(): Promise<void> {
+    // A queued message is just dropped: Esc into a startup dialog could answer it (trust: "exit").
+    if (this.#queued) {
+      this.#queued.dropped = true;
+      return;
+    }
     if (this.#state !== 'running' && this.#state !== 'waiting') return;
     this.#requirePty().write('\x1b');
   }
@@ -462,6 +536,7 @@ export class NativeSession implements BackendSession, HookTarget {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    if (this.#attentionTimer) clearTimeout(this.#attentionTimer);
     this.#deps.onClosed?.();
     this.#failPending('cancelled');
     this.#rewakeWaiter?.('gone');

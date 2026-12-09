@@ -29,6 +29,7 @@ export function registerTerminal(router: Router, ctx: DaemonContext): void {
     baseUrl: () => baseUrl,
     resolveLaunch: () => launcher('claude-native'),
     repoOf: (id) => ctx.sessions.get(id)?.repoId,
+    onAttention: (a) => ctx.bus.emit('native.attention', a),
   });
   ctx.sessions.registerBackend(native);
   ctx.onStop.push(async () => {
@@ -53,5 +54,6 @@ export function registerTerminal(router: Router, ctx: DaemonContext): void {
     terminals.close(terminalId);
     return null;
   });
+  router.register('native.attention', ({ sessionId }) => native.attention(sessionId));
   router.register('terminal.snapshot', ({ terminalId }) => terminals.snapshot(terminalId));
 }

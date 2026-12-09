@@ -17,3 +17,11 @@
 .native-vert{writing-mode:vertical-rl;margin-top:var(--s2)}
 .native-btn{border:0;background:transparent;width:100%;text-align:left;font:inherit;color:inherit}
 .native-reverted{text-decoration:line-through;opacity:.6}
+/* "Claude is asking you something": a dialog in Claude's terminal with no hook behind it. */
+.native-ask{margin:var(--s2) var(--s3) 0;padding:var(--s3) var(--s4);border-radius:var(--r2,10px);background:var(--warn-soft);box-shadow:inset 0 0 0 1px var(--warn-line);display:flex;flex-direction:column;gap:var(--s3);flex:none}
+.native-ask-hd{gap:var(--s3);align-items:center}
+.native-ask-hd .glyph{width:32px;height:32px;border-radius:10px;flex:none}
+.native-ask-txt{min-width:0;display:flex;flex-direction:column;gap:2px}
+.native-ask-opts{gap:var(--s2);flex-wrap:wrap}
+.native-queued{border-top:1px solid var(--line)}
+.native-ask-cur::before{content:'❯';margin-right:6px;opacity:.6}

@@ -122,7 +122,13 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
       {tree}
       {cur && cur.backend === 'claude-native' && !cur.parentId ? (
         // Claude native mode: Claude's own TUI in a terminal plus the activity rail (W3).
-        <NativeSessionView key={cur.id} s={cur} sessions={list} onSelect={select} />
+        <NativeSessionView
+          key={cur.id}
+          s={cur}
+          sessions={list}
+          info={byBackend.get(cur.backend)}
+          onSelect={select}
+        />
       ) : cur ? (
         <Chat
           key={cur.id}

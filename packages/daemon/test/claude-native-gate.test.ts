@@ -8,6 +8,7 @@ import {
   LONG_PASTE_LEAD,
   PASTE_END,
   PASTE_START,
+  parseDialog,
   planInjection,
   promptMatches,
   type ScreenState,
@@ -310,5 +311,89 @@ describe('terminal replies are not typing (rule 4)', () => {
   it('keys, text, paste and mixtures still count as typing', () => {
     for (const k of ['a', '\r', '\x1b', '\x1b[A', '\x1b[D', '\x1b[3~', '\x1b[200~hi\x1b[201~', '\x1b[Ix', ''])
       expect(isTerminalReport(k), JSON.stringify(k)).toBe(false);
+  });
+});
+
+describe('parseDialog (the “Claude is asking you something” card)', () => {
+  const read = async (bytes: string) => {
+    const s = new HeadlessScreen(100, 30);
+    s.write(bytes);
+    await s.flushed();
+    const d = parseDialog(s.rows());
+    s.dispose();
+    return d;
+  };
+
+  it('numbered permission dialog: question and options, the cursor row selected', async () => {
+    expect(await read(tui({ dialog: PERMISSION_DIALOG }))).toEqual({
+      title: 'Do you want to proceed?',
+      options: [
+        { n: 1, label: 'Yes', selected: true },
+        { n: 2, label: "Yes, and don't ask again for npm test commands", selected: false },
+        { n: 3, label: 'No, and tell Claude what to do differently (esc)', selected: false },
+      ],
+    });
+  });
+
+  it('plain selector (trust dialog with “No, exit” pre-selected)', async () => {
+    const d = await read(
+      tui({
+        dialog: [
+          ' Do you trust the files in this folder?',
+          '',
+          '   Yes, proceed',
+          ' ❯ No, exit',
+          '',
+          ' Enter to confirm · Esc to exit',
+        ],
+      }),
+    );
+    expect(d).toEqual({
+      title: 'Do you trust the files in this folder?',
+      options: [
+        { n: 1, label: 'Yes, proceed', selected: false },
+        { n: 2, label: 'No, exit', selected: true },
+      ],
+    });
+  });
+
+  it('real 2.1.337 trust dialog: the question mid-row, a link row in between', async () => {
+    const d = await read(
+      tui({
+        dialog: [
+          ' Accessing workspace:',
+          ' /tmp/hello',
+          ' Quick safety check: Is this a project you created or one you trust? (Like',
+          ' your own code, a well-known open source project, or work from your team).',
+          " Claude Code'll be able to read, edit, and execute files here.",
+          ' Security guide',
+          '',
+          ' ❯ No, exit',
+          '   Yes, I trust this folder',
+          '',
+          ' Enter to confirm · Esc to cancel',
+        ],
+      }),
+    );
+    expect(d?.title).toBe('Quick safety check: Is this a project you created or one you trust?');
+    expect(d?.options).toEqual([
+      { n: 1, label: 'No, exit', selected: true },
+      { n: 2, label: 'Yes, I trust this folder', selected: false },
+    ]);
+  });
+
+  it('a promo with numbered options and a description column', async () => {
+    const d = await read(
+      tui({
+        dialog: [' Try the new fullscreen renderer?', '', ' ❯ 1. Yes      switch now', '   2. Not now'],
+      }),
+    );
+    expect(d?.title).toBe('Try the new fullscreen renderer?');
+    expect(d?.options.map((o) => o.label)).toEqual(['Yes', 'Not now']);
+  });
+
+  it('no options: the plain input box is not a dialog', async () => {
+    expect(await read(tui({ input: 'hello' }))).toBeNull();
+    expect(await read(tui())).toBeNull();
   });
 });

@@ -40,6 +40,7 @@ import type {
   DevServerState,
   DiscoveredRepo,
   InstructionFileInfo,
+  NativeAttention,
   PairedDevice,
   PairingCode,
   PreviewItem,
@@ -426,6 +427,8 @@ export const METHODS = {
   ),
   'terminal.close': def<null>()(z.object({ terminalId: z.string() }).strict(), 'desktop'),
   /** Recent output (bounded scrollback) so a re-mounted view can repaint before live `terminal.data`. */
+  /** Claude native mode (W3): the current `native.attention` of a session, for a fresh view. */
+  'native.attention': def<NativeAttention | null>()(z.object({ sessionId }).strict(), 'device'),
   'terminal.snapshot': def<{ info: TerminalInfo; data: string }>()(
     z.object({ terminalId: z.string() }).strict(),
     'desktop',

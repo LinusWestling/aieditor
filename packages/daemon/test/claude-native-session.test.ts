@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { NativeAttention } from '@aieditor/shared';
 import { HUB_MCP_NAME } from '@aieditor/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
@@ -15,6 +16,7 @@ import {
 } from '../src/modules/agents/claude-native/gate.ts';
 import { HookRouter } from '../src/modules/agents/claude-native/hooks.ts';
 import type { NativeSession } from '../src/modules/agents/claude-native/session.ts';
+
 import { HOOK_TOKEN_ENV, HOOK_TOKEN_HEADER } from '../src/modules/agents/claude-native/settings.ts';
 import { TerminalService } from '../src/modules/terminal/service.ts';
 import {
@@ -45,7 +47,13 @@ afterEach(async () => {
 });
 
 async function rig(
-  o: { env?: Record<string, string>; hub?: boolean; claudeEchoes?: boolean; drawn?: boolean } = {},
+  o: {
+    env?: Record<string, string>;
+    hub?: boolean;
+    claudeEchoes?: boolean;
+    drawn?: boolean;
+    onAttention?: (a: NativeAttention) => void;
+  } = {},
 ): Promise<Rig> {
   const bus = new EventBus();
   const terminals = new TerminalService(bus, log);
@@ -67,7 +75,8 @@ async function rig(
       pty.spawned = opts;
       return pty;
     },
-    timing: { settleMs: 5, confirmMs: 300, readyMs: 300, rewakePollMs: 200 },
+    timing: { settleMs: 5, confirmMs: 300, queueMs: 3000, rewakePollMs: 200 },
+    ...(o.onAttention ? { onAttention: o.onAttention } : {}),
   });
   const { sink, log: sinkLog } = recordingSink();
   await backend.start(
@@ -176,6 +185,34 @@ describe('prompt delivery through the gate', () => {
     expect(r.pty.written).toEqual([`${PASTE_START}fix the test${PASTE_END}`, ENTER]);
     // session.prompt already recorded it in the registry: no second user item.
     expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toHaveLength(0);
+  });
+
+  it('a startup dialog holds the message as queued; it goes in by itself once the box is free', async () => {
+    const seen: NativeAttention[] = [];
+    const r = await rig({ drawn: false, onAttention: (a) => seen.push(a) });
+    r.pty.emit(tui({ dialog: [' Try the new fullscreen renderer?', '', ' ❯ 1. Yes', '   2. Not now'] }));
+    const sent = r.session.prompt('Reply with only: hi', 'desktop');
+    await until(() => seen.some((a) => a.queued === 'Reply with only: hi' && a.dialog !== null));
+    expect(r.pty.written).toEqual([]);
+    expect(r.sinkLog.states.at(-1)?.[0]).toBe('waiting');
+    // The user answers in the terminal; SessionStart follows and the box is back.
+    r.pty.emit(tui());
+    await start(r.session);
+    await sent;
+    expect(r.pty.written).toEqual([`${PASTE_START}Reply with only: hi${PASTE_END}`, ENTER]);
+    await until(() => seen.at(-1)?.queued === null && seen.at(-1)?.dialog === null);
+  });
+
+  it('Stop on a queued message drops it and never sends Esc into the dialog', async () => {
+    const r = await rig({ drawn: false });
+    r.pty.emit(
+      tui({ dialog: [' Do you trust the files in this folder?', '', ' ❯ No, exit', '   Yes, proceed'] }),
+    );
+    const sent = r.session.prompt('hi', 'desktop');
+    await new Promise((res) => setTimeout(res, 100));
+    await r.session.cancel();
+    await expect(sent).rejects.toMatchObject({ message: 'The queued message was cancelled' });
+    expect(r.pty.written).toEqual([]);
   });
 
   it('SessionStart before the input box is drawn: waits for the box, writes nothing meanwhile', async () => {

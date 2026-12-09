@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, open, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentBackendInfo, ExternalSession, ModeMapping } from '@aieditor/shared';
+import type { AgentBackendInfo, ExternalSession, ModeMapping, NativeAttention } from '@aieditor/shared';
 import type { Logger } from '../../../core/log.ts';
 import { ptyEnv, type spawnPty } from '../../terminal/pty.ts';
 import type { TerminalService } from '../../terminal/service.ts';
@@ -42,6 +42,8 @@ export interface ClaudeNativeOptions {
   timing?: Partial<NativeTiming>;
   /** Repo id of a session, for its terminal's `TerminalInfo.repoId`. */
   repoOf?: (sessionId: string) => string | undefined;
+  /** `native.attention`: a terminal dialog to answer and/or a queued message. */
+  onAttention?: (a: NativeAttention) => void;
 }
 
 /**
@@ -93,16 +95,26 @@ export class ClaudeNativeBackend implements AgentBackend {
         login: { status: 'signed-in', method: 'native', plan: 'Mock' },
       };
     }
-    // `--version` never starts a login. Login state stays unknown: only Claude Code knows it.
-    const version = await new Promise<string | null>((resolve) => {
-      execFile(
-        launch.command,
-        [...launch.args, '--version'],
-        { timeout: 5000, env: { ...ptyEnv(process.env), ...(launch.env ?? {}) } },
-        (err, stdout) => resolve(err ? null : stdout.trim().split(/\s+/)[0] || null),
-      );
-    });
-    return version ? { ...base, installed: true, version, command: launch.command } : base;
+    // Neither command starts a login. `auth status` prints JSON (exit 1 when signed out); only
+    // loggedIn / authMethod / subscriptionType are read, never the email or org.
+    const env = { ...ptyEnv(process.env), ...(launch.env ?? {}) };
+    const run = (args: string[]) =>
+      new Promise<string | null>((resolve) => {
+        execFile(launch.command, [...launch.args, ...args], { timeout: 8000, env }, (err, stdout) =>
+          resolve(stdout?.trim() ? stdout.trim() : err ? null : ''),
+        );
+      });
+    const [versionOut, authOut] = await Promise.all([run(['--version']), run(['auth', 'status', '--json'])]);
+    const version = versionOut?.split(/\s+/)[0] || null;
+    if (!version) return base;
+    return {
+      ...base,
+      installed: true,
+      version,
+      command: launch.command,
+      login: parseAuthStatus(authOut),
+      loginCommand: [launch.command, ...launch.args, 'auth', 'login'],
+    };
   }
 
   async start(opts: BackendStartOptions, sink: BackendSink): Promise<BackendSession> {
@@ -119,7 +131,11 @@ export class ClaudeNativeBackend implements AgentBackend {
       spawn: this.#o.spawn,
       timing: this.#o.timing,
       repoId: this.#o.repoOf?.(opts.sessionId),
-      onClosed: () => this.#sessions.delete(opts.sessionId),
+      onClosed: () => {
+        this.#sessions.delete(opts.sessionId);
+        this.#o.onAttention?.({ sessionId: opts.sessionId, terminalId: null, dialog: null, queued: null });
+      },
+      ...(this.#o.onAttention ? { onAttention: this.#o.onAttention } : {}),
     });
     this.#sessions.set(opts.sessionId, s);
     try {
@@ -129,6 +145,11 @@ export class ClaudeNativeBackend implements AgentBackend {
       throw e;
     }
     return s;
+  }
+
+  /** `native.attention` for a view that mounts later; null when the session is not live. */
+  async attention(sessionId: string): Promise<NativeAttention | null> {
+    return (await this.#sessions.get(sessionId)?.attention()) ?? null;
   }
 
   /** Past CLI sessions for this checkout, from Claude's own project folder (read-only). */
@@ -187,4 +208,22 @@ async function firstPrompt(file: string): Promise<string | null> {
   } finally {
     await fh.close();
   }
+}
+
+/** `claude auth status --json` (2.1.318) → login state. Anything unexpected stays `unknown`. */
+export function parseAuthStatus(out: string | null): AgentBackendInfo['login'] {
+  const unknown: AgentBackendInfo['login'] = { status: 'unknown', method: 'native' };
+  if (!out) return unknown;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(out);
+  } catch {
+    return unknown;
+  }
+  if (typeof j.loggedIn !== 'boolean') return unknown;
+  const method = j.authMethod === 'console' || j.authMethod === 'api-key' ? 'api-key' : 'native';
+  if (!j.loggedIn) return { status: 'signed-out', method };
+  // loginExpiresAt is the access token's expiry; Claude refreshes it, so it says nothing about sign-in.
+  const sub = typeof j.subscriptionType === 'string' && j.subscriptionType ? j.subscriptionType : '';
+  return { status: 'signed-in', method, ...(sub ? { plan: sub[0]?.toUpperCase() + sub.slice(1) } : {}) };
 }

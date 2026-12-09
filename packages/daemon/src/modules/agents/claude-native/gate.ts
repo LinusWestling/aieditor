@@ -161,6 +161,91 @@ export function analyzeScreen(rows: ScreenRow[]): ScreenState {
   return { dialog, input: { found: input.found, draft: input.draft } };
 }
 
+/** A numbered option row: optional border, optional cursor, `N.` and its label. */
+const NUMBERED = /^[\s│|]*([❯›>][ \u00a0]*)?(\d{1,2})\.[ \u00a0]+(.*\S)/;
+const CURSOR_ROW = /^([\s│|]*)❯[ \u00a0]+(.*\S)/;
+
+/**
+ * The options of a dialog Claude draws in its terminal, for the "Claude is asking you something"
+ * card (W3). Numbered lists (`❯ 1. Yes` / `2. No`) and plain selectors (`❯ No, exit` under a
+ * question). Display only: the card answers by sending arrow keys + Enter as the user's own click,
+ * so a misread label can never answer anything by itself. Null when no option list is visible.
+ */
+export function parseDialog(rows: ScreenRow[]): NativeDialogInfo | null {
+  const input = findInput(rows);
+  const text = rows.map((r) => r.text.replace(/[│|]\s*$/, '').replace(/\u00a0/g, ' '));
+  const clean = (l: string) =>
+    l
+      .replace(/\s{2,}.*$/, '')
+      .trim()
+      .slice(0, 120);
+  // Numbered: the lowest `1.` row, then 2., 3. … below it (wrapped/description rows in between).
+  let first = -1;
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    const m = NUMBERED.exec(text[i] as string);
+    if (m && m[2] === '1' && i !== input.row) {
+      first = i;
+      break;
+    }
+  }
+  let options: NativeDialogInfo['options'] = [];
+  let top = first;
+  if (first >= 0) {
+    let want = 1;
+    for (let i = first; i < text.length && i - first < 24; i += 1) {
+      const m = NUMBERED.exec(text[i] as string);
+      if (!m || Number(m[2]) !== want) continue;
+      options.push({
+        n: want,
+        label: clean(m[3] as string),
+        selected: Boolean(m[1]?.includes('❯') || m[1]?.includes('›')),
+      });
+      want += 1;
+    }
+  } else {
+    // Plain selector: the cursor row plus its neighbours at the same indent, up to a blank row.
+    const c = text.findIndex(
+      (t, i) => i !== input.row && CURSOR_ROW.test(t) && !rows[i]?.bg?.[t.indexOf('❯')],
+    );
+    if (c < 0) return null;
+    const m = CURSOR_ROW.exec(text[c] as string) as RegExpExecArray;
+    const col = (m[1] as string).length + 2;
+    const at = (i: number) => {
+      const t = text[i] ?? '';
+      if (i === c) return clean(m[2] as string);
+      if (!t.trim() || t.slice(0, col).trim() !== '' || t[col] === ' ') return null;
+      return clean(t.slice(col));
+    };
+    let a = c;
+    while (a > 0 && c - a < 8 && at(a - 1)) a -= 1;
+    let b = c;
+    while (b < text.length - 1 && b - c < 8 && at(b + 1)) b += 1;
+    top = a;
+    for (let i = a; i <= b; i += 1) options.push({ n: i - a + 1, label: at(i) as string, selected: i === c });
+  }
+  if (options.length < 2) return null;
+  if (!options.some((o) => o.selected)) options = options.map((o, i) => ({ ...o, selected: i === 0 }));
+  // The question: the nearest non-empty row above the options, preferring one that asks.
+  let title: string | null = null;
+  for (let i = top - 1; i >= 0 && top - i <= 10; i -= 1) {
+    const t = (text[i] as string).replace(/^[\s│|╭╰─]+/, '').trim();
+    if (!t || /^─+$/.test(t)) continue;
+    // A question may sit mid-row with its wrapped tail after it (real trust dialog).
+    const q = t.lastIndexOf('?');
+    if (q >= 0) {
+      title = t.slice(0, q + 1).slice(-160);
+      break;
+    }
+    title ??= t.slice(0, 160);
+  }
+  return { title, options };
+}
+
+export interface NativeDialogInfo {
+  title: string | null;
+  options: { n: number; label: string; selected: boolean }[];
+}
+
 /**
  * Finds the input box: the lowest prompt row (`> ` or `❯ `) with a horizontal rule just above it,
  * then collects rows until the closing rule. Only non-dim characters count as draft, so the dim

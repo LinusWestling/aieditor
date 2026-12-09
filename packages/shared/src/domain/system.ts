@@ -65,6 +65,23 @@ export interface TerminalInfo {
   sessionId?: string;
 }
 
+/** A dialog Claude shows in its own terminal with no hook behind it (trust, promos, pickers). W3. */
+export interface NativeDialog {
+  /** The question above the options, when one could be read. */
+  title: string | null;
+  /** Options top to bottom; `n` is 1-based. Empty when the options could not be read. */
+  options: { n: number; label: string; selected: boolean }[];
+}
+
+/** What a Claude native session needs from the user right now (W3, event + method `native.attention`). */
+export interface NativeAttention {
+  sessionId: string;
+  terminalId: string | null;
+  dialog: NativeDialog | null;
+  /** A message waiting for Claude's input box (sent by itself once it is free). */
+  queued: string | null;
+}
+
 /* ---------------- remote + pairing + push (D2, D7, D17, D27) ---------------- */
 
 export type RemoteProviderId = 'tailscale' | 'cloudflare';

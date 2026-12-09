@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { reverseApply } from '../src/modules/agents/acp/diff.ts';
+import { parseAuthStatus } from '../src/modules/agents/claude-native/backend.ts';
 import { changesFromResponse } from '../src/modules/agents/claude-native/tools.ts';
 
 const cwd = '/repo';
@@ -50,5 +51,31 @@ describe('revertible changes from PostToolUse (native Revert)', () => {
       ),
     ).toBeUndefined();
     expect(changesFromResponse('Bash', { command: 'ls' }, { stdout: '' }, cwd)).toBeUndefined();
+  });
+});
+
+describe('claude auth status --json (2.1.318) → login', () => {
+  it('signed in with a subscription: plan only, never email or org', () => {
+    const out = JSON.stringify({
+      loggedIn: true,
+      authMethod: 'claude.ai',
+      email: 'someone@example.com',
+      orgName: 'Org',
+      loginExpiresAt: '2000-01-01T00:00:00Z',
+      subscriptionType: 'pro',
+    });
+    expect(parseAuthStatus(out)).toEqual({ status: 'signed-in', method: 'native', plan: 'Pro' });
+  });
+  it('signed out (exit 1, same JSON), console, and garbage', () => {
+    expect(parseAuthStatus('{"loggedIn":false,"authMethod":"none"}')).toEqual({
+      status: 'signed-out',
+      method: 'native',
+    });
+    expect(parseAuthStatus('{"loggedIn":true,"authMethod":"console"}')).toEqual({
+      status: 'signed-in',
+      method: 'api-key',
+    });
+    expect(parseAuthStatus('error: unknown command')).toEqual({ status: 'unknown', method: 'native' });
+    expect(parseAuthStatus(null)).toEqual({ status: 'unknown', method: 'native' });
   });
 });

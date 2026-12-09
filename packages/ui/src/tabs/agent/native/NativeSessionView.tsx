@@ -1,7 +1,9 @@
 import {
+  type AgentBackendInfo,
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
+  type NativeAttention,
   type PermissionRequest,
   type SessionState,
   type SessionSummary,
@@ -9,12 +11,14 @@ import {
   type ToolCall,
   type ToolKind,
 } from '@aieditor/shared';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent } from '../../../api/hooks.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { XtermView } from '../../../features/terminal/XtermView.tsx';
 import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
+import { Composer, type ComposerHandle } from '../Composer.tsx';
+import { YoloConfirm } from '../Modes.tsx';
 import './native.css';
 
 /**
@@ -27,6 +31,7 @@ export function NativeSessionView({
   s,
   sessions,
   modeControl,
+  info,
   onSelect,
 }: {
   s: SessionSummary;
@@ -34,12 +39,54 @@ export function NativeSessionView({
   sessions: SessionSummary[];
   /** W2's mode pill + picker; a static pill when absent. */
   modeControl?: ReactNode;
+  /** agents.list entry for claude-native (the composer's agent pill). */
+  info?: AgentBackendInfo | undefined;
   onSelect?: (sessionId: string) => void;
 }) {
   const { api, conn, setTab, toast } = useApp();
   const desktop = api.role === 'desktop';
   const [hidden, setHidden] = useState(() => readHidden());
   const items = useItems(s.id);
+  const attention = useAttention(s.id);
+  const composer = useRef<ComposerHandle>(null);
+  const [yoloAsk, setYoloAsk] = useState(false);
+  const termHost = useRef<HTMLDivElement>(null);
+  const focusTerminal = () =>
+    termHost.current?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')?.focus();
+  const send = async (text: string) => {
+    try {
+      await api.call('session.prompt', { sessionId: s.id, text });
+      return true;
+    } catch (e) {
+      toast((e as Error).message, 'error');
+      return false;
+    }
+  };
+  const stop = () =>
+    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+  const setMode = async (m: ApprovalMode, confirmYolo = false) => {
+    if (m === 'yolo' && !confirmYolo) return setYoloAsk(true);
+    try {
+      await api.call('session.setMode', {
+        sessionId: s.id,
+        mode: m,
+        ...(confirmYolo ? { confirmYolo } : {}),
+      });
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+  /** The user's own click on a dialog option: arrow keys to it, then Enter, like typing them. */
+  const choose = (n: number) => {
+    const d = attention?.dialog;
+    const tid = attention?.terminalId;
+    if (!d || !tid) return;
+    const from = d.options.find((o) => o.selected)?.n ?? 1;
+    const step = n > from ? '\x1b[B' : '\x1b[A';
+    const data = `${step.repeat(Math.abs(n - from))}\r`;
+    api.call('terminal.write', { terminalId: tid, data }).catch((e: Error) => toast(e.message, 'error'));
+    focusTerminal();
+  };
   const children = useMemo(() => sessions.filter((x) => x.parentId === s.id), [sessions, s.id]);
   const perms = usePerms(useMemo(() => new Set([s.id, ...children.map((c) => c.id)]), [s.id, children]));
   const terminal = useSessionTerminal(desktop ? s : null);
@@ -72,7 +119,7 @@ export function NativeSessionView({
           <span className="ttl ell">{s.title}</span>
           <span className="t3 sm ell">{meta}</span>
           <span className="sp" />
-          {modeControl ?? <StaticModePill mode={s.mode} />}
+          {modeControl}
           {desktop && (
             <button
               type="button"
@@ -115,7 +162,54 @@ export function NativeSessionView({
             </button>
           </div>
         )}
-        <div className="fill native-term">
+        {attention?.dialog && (
+          <div className="native-ask" role="alert" data-testid="native-ask">
+            <div className="row native-ask-hd">
+              <span className="glyph warn">
+                <Icon name="warn" />
+              </span>
+              <div className="native-ask-txt">
+                <div className="b">Claude is asking you something</div>
+                <div className="t2 sm ell">{attention.dialog.title ?? 'See its terminal below.'}</div>
+              </div>
+            </div>
+            {desktop ? (
+              <div className="row native-ask-opts">
+                {attention.dialog.options.map((o) => (
+                  <button
+                    key={o.n}
+                    type="button"
+                    // The highlight is Claude's cursor, not a recommendation: same weight for every option.
+                    className={`btn sm${o.selected ? ' native-ask-cur' : ''}`}
+                    title={o.selected ? 'Highlighted in Claude’s terminal' : undefined}
+                    onClick={() => choose(o.n)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+                <button type="button" className="btn sm ghost" onClick={focusTerminal}>
+                  <Icon name="term" size="s" />
+                  Answer in the terminal
+                </button>
+              </div>
+            ) : (
+              <div className="t3 sm">Answer it in Claude’s terminal on your desktop.</div>
+            )}
+          </div>
+        )}
+        {attention?.queued && (
+          <div className="banner native-queued" data-testid="native-queued">
+            <Icon name="history" size="s" />
+            <span className="ell" style={{ flex: 1 }}>
+              Queued: <span className="b">{attention.queued}</span>
+              <span className="t3"> · sends when Claude’s input box is free</span>
+            </span>
+            <button type="button" className="btn sm ghost" onClick={stop}>
+              Cancel
+            </button>
+          </div>
+        )}
+        <div className="fill native-term" ref={termHost}>
           {!desktop ? (
             <div className="empty t3 sm">
               <Icon name="monitor" />
@@ -130,6 +224,30 @@ export function NativeSessionView({
         <div className="native-usage">
           <UsageStrip sessionId={s.id} provider="claude" />
         </div>
+        <Composer
+          ref={composer}
+          placeholder="Message Claude… (goes into its terminal when the input box is free)"
+          mode={s.mode}
+          info={info}
+          provider="claude"
+          model={s.model}
+          working={s.state === 'running' || s.state === 'waiting'}
+          onSend={send}
+          onStop={stop}
+          onMode={(m) => void setMode(m)}
+        />
+        {yoloAsk && (
+          <YoloConfirm
+            title={s.title}
+            provider="claude"
+            native={info?.modes.find((m) => m.mode === 'yolo')?.native}
+            onCancel={() => setYoloAsk(false)}
+            onConfirm={() => {
+              setYoloAsk(false);
+              void setMode('yolo', true);
+            }}
+          />
+        )}
       </section>
       {hidden && desktop ? (
         <button
@@ -406,6 +524,27 @@ function ToolRow({ t }: { t: ToolCall }) {
 
 /* ---------------- data ---------------- */
 
+/** `native.attention`: a terminal dialog to answer and/or a queued message (W3). */
+function useAttention(sessionId: string): NativeAttention | null {
+  const { api, conn } = useApp();
+  const [a, setA] = useState<NativeAttention | null>(null);
+  useEffect(() => {
+    if (conn !== 'open') return;
+    let live = true;
+    api.call('native.attention', { sessionId }).then(
+      (r) => live && setA(r),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, conn, sessionId]);
+  useEvent('native.attention', (ev) => {
+    if (ev.sessionId === sessionId) setA(ev);
+  });
+  return a;
+}
+
 function useItems(sessionId: string): ChatItem[] {
   const { api, conn } = useApp();
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -521,23 +660,6 @@ function worktreeLabel(p: string): string {
   const parts = p.split(/[\\/]/).filter(Boolean);
   const i = parts.findIndex((x) => x.endsWith('.wt'));
   return i >= 0 ? `wt/${parts.slice(i + 1).join('/')}` : 'main checkout';
-}
-
-const MODE_LABEL: Record<ApprovalMode, [string, string]> = {
-  ask: ['shield', 'Ask all'],
-  'accept-edits': ['edit', 'Accept edits'],
-  plan: ['read', 'Plan'],
-  yolo: ['bolt', 'Yolo'],
-};
-
-function StaticModePill({ mode }: { mode: ApprovalMode }) {
-  const [icon, label] = MODE_LABEL[mode];
-  return (
-    <span className={`mode${mode === 'yolo' ? ' yolo' : ''}`} title="Approval mode for this session">
-      <Icon name={icon} size="s" />
-      {label}
-    </span>
-  );
 }
 
 function stateDot(s: SessionState): string {
