@@ -106,7 +106,7 @@ describe('daemon over WebSocket', () => {
     c.ws.close();
   });
 
-  it('validates params and reports unimplemented methods', async () => {
+  it('validates params and rejects unknown methods', async () => {
     const c = await connect(d.url, { token: TOKEN });
     await c.next();
     expect(await c.call('git.status', { repoId: 5 })).toMatchObject({
@@ -118,11 +118,8 @@ describe('daemon over WebSocket', () => {
       error: { code: 'not_found' },
     });
     expect(await c.call('git.nope')).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    // Any method whose module hasn't landed yet (W7 owns usage).
-    expect(await c.call('usage.snapshot', {})).toMatchObject({
-      ok: false,
-      error: { code: 'not_implemented' },
-    });
+    // Every module has landed: usage (W7) answers instead of `not_implemented`.
+    expect(await c.call('usage.snapshot', {})).toMatchObject({ ok: true });
     expect(await c.call('hub.spawn.list', {})).toMatchObject({ ok: true, result: [] });
     expect(await c.call('repo.open', { path: dataDir })).toMatchObject({
       ok: false,
