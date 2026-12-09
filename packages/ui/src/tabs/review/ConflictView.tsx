@@ -7,6 +7,7 @@ import { CodeEditor } from './CodeEditor.tsx';
 import { around, parseConflicts, takeBlock } from './conflict.ts';
 import { pushToast } from './gitToast.tsx';
 import { highlight } from './highlight.tsx';
+import { useNarrow } from './useDiffSet.ts';
 import type { useGit } from './useGit.ts';
 import { baseName } from './util.ts';
 
@@ -37,11 +38,14 @@ function Col({
   title,
   acts,
   mid,
+  place,
   children,
 }: {
   title: React.ReactNode;
   acts?: React.ReactNode;
   mid?: boolean;
+  /** Grid placement overrides (stacked layout on narrow windows). */
+  place?: React.CSSProperties;
   children: React.ReactNode;
 }) {
   return (
@@ -53,6 +57,8 @@ function Col({
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
+        minHeight: 0,
+        ...place,
       }}
     >
       <div className="ph" style={{ height: 40, padding: '0 var(--s3)' }}>
@@ -87,6 +93,7 @@ export function ConflictView({
   const [showBase, setShowBase] = useState(false);
   const [jump, setJump] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const stacked = useNarrow(1100);
   const sig = `${status.counts.conflicted}:${status.entries.map((e) => `${e.path}${e.index}${e.worktree}`).join('|')}`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload when status changes
@@ -355,7 +362,10 @@ export function ConflictView({
                 style={{
                   flex: 1,
                   display: 'grid',
-                  gridTemplateColumns: `${showBase ? '1fr ' : ''}1fr 1.15fr 1fr`,
+                  gridTemplateColumns: stacked
+                    ? `repeat(${showBase ? 3 : 2}, minmax(0, 1fr))`
+                    : `${showBase ? '1fr ' : ''}1fr 1.15fr 1fr`,
+                  gridTemplateRows: stacked ? 'minmax(120px, 34%) minmax(0, 1fr)' : undefined,
                   minHeight: 0,
                 }}
               >
@@ -374,6 +384,7 @@ export function ConflictView({
                   </Col>
                 )}
                 <Col
+                  place={stacked ? { order: 1 } : undefined}
                   title={
                     <>
                       <b className="sm">Ours</b>
@@ -396,6 +407,11 @@ export function ConflictView({
                 </Col>
                 <Col
                   mid
+                  place={
+                    stacked
+                      ? { order: 3, gridColumn: '1 / -1', borderTop: '1px solid var(--line)' }
+                      : undefined
+                  }
                   title={
                     <>
                       <b className="sm">Result</b>
@@ -430,6 +446,7 @@ export function ConflictView({
                   />
                 </Col>
                 <Col
+                  place={stacked ? { order: 2 } : undefined}
                   title={
                     <>
                       <b className="sm">Theirs</b>
