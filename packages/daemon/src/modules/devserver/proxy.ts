@@ -26,13 +26,19 @@ export async function startPreviewProxy(opts: {
   scope: string;
   /** Resolves the live target each request (the dev server may bind 127.0.0.1 or ::1). */
   target: () => { host: string; port: number };
-  allowedHosts?: string[];
+  /** Extra Host headers to accept, read per request (the remote preview origin comes and goes, W5). */
+  allowedHosts?: string[] | (() => string[]);
 }): Promise<PreviewProxy> {
   const { signer, scope } = opts;
   let port = 0;
   const hostOk = (h: string | undefined) =>
     !!h &&
-    [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, ...(opts.allowedHosts ?? [])].includes(h);
+    [
+      `127.0.0.1:${port}`,
+      `localhost:${port}`,
+      `[::1]:${port}`,
+      ...((typeof opts.allowedHosts === 'function' ? opts.allowedHosts() : opts.allowedHosts) ?? []),
+    ].includes(h);
 
   const hasSession = (req: IncomingMessage) => {
     const jar = String(req.headers.cookie ?? '');

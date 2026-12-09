@@ -65,7 +65,10 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
     if (full && r.status === 'running' && r.proxy) {
       if (role === 'desktop') s.localUrl = `http://localhost:${r.config.port}`;
       const { token } = signer.sign({ k: 'preview-ticket', s: r.scope }, TICKET_TTL_MS);
-      s.previewUrl = `${r.proxy.origin}/?${TICKET_PARAM}=${token}`;
+      // A phone reaches the proxy only through the remote preview origin (W5), when it exposes this one.
+      const remote =
+        role === 'device' && ctx.remote.previewPort === r.proxy.port ? ctx.remote.previewOrigin : null;
+      s.previewUrl = `${remote ?? r.proxy.origin}/?${TICKET_PARAM}=${token}`;
     }
     return s;
   };
@@ -132,6 +135,7 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
       r.exitCode = code ?? undefined;
       r.status = r.stopping || code === 0 ? 'stopped' : 'crashed';
       append(r, `\nProcess exited (${signal ?? `code ${code}`})\n`);
+      if (r.proxy && ctx.remote.previewPort === r.proxy.port) ctx.remote.setPreviewPort(null);
       void r.proxy?.close();
       r.proxy = undefined;
       publish(r);
@@ -151,7 +155,10 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
             signer,
             scope: r.scope,
             target: () => r.target,
-            allowedHosts: extraHosts,
+            allowedHosts: () => {
+              const o = ctx.remote.previewOrigin;
+              return o ? [...extraHosts, new URL(o).host] : extraHosts;
+            },
           });
           if (r.proc !== proc || proc.exitCode !== null) {
             void r.proxy.close();
@@ -159,6 +166,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
             return;
           }
           r.status = 'running';
+          // The most recently started dev server is the one exposed on the remote preview origin.
+          ctx.remote.setPreviewPort(r.proxy.port);
           publish(r);
           return;
         }
