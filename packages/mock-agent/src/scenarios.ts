@@ -84,6 +84,8 @@ export type Step =
       type: 'fail';
       kind: 'crash' | 'auth' | 'rate' | 'quota' | 'usage-limit';
       message?: string;
+      /** auth: fail only the first time in a session (the retry after sign-in goes through). */
+      once?: boolean;
       retryAfterSec?: number;
       resetsInMin?: number;
     };

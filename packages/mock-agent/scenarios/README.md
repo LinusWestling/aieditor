@@ -68,6 +68,7 @@ backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with differen
 | `revert` | Two edits to the same lines (revert of the first warns) | ag-revert |
 | `crash` | Edit, then the CLI dies mid-command (stderr + exit 1) | ag-crash |
 | `login-expired` | Prompt fails -32000; signed out until login | ag-login, ag-login-term |
+| `login-expired-once` | Like `login-expired`, but only the first prompt fails; the retry after sign-in gets a short reply | ag-login, ag-login-term (sent after sign-in) |
 | `rate-limit` | 429 with a 20 s retry, then continues | ag-rate |
 | `usage-limit` | Session window to 96 %, then the limit error with reset time | ag-limit, ag-handoff, ph-limit |
 | `quota` | API quota exhausted (-32003, no reset) | ag-usage-api, ag-limit |
@@ -200,7 +201,7 @@ settings by W7.
 | ag-usage-api | `usage-api` [claude ACP]; `verify-curve` [gemini CLI, tokens only] |
 | ag-crash | `crash` |
 | ag-login | `login-expired`, or `MOCK_AUTH=expired` on session start |
-| ag-login-term | `login-expired`, then `mock-agent acp --as <p> --login` in the drawer |
+| ag-login-term | `login-expired`, then `mock-agent acp --as <p> --login` in the drawer (still signed out after the retry); `login-expired-once` for "sent after sign-in" |
 | ag-rate | `rate-limit` |
 | cr-diff | seed `tide-table` dirty tree (staged, unstaged, untracked, rename, deletion, binary) |
 | cr-unified | same as cr-diff |

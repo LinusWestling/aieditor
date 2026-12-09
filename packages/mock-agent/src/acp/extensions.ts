@@ -7,6 +7,7 @@ import type { Step } from '../scenarios.ts';
 import type { MockAcpAgent } from './agent.ts';
 import { fillArgs, findHubSpec, type McpCallResult, McpClient } from './hubClient.ts';
 import type { RunnerHost, Target, Turn } from './runner.ts';
+import { saveRecord } from './session.ts';
 
 const textBlock = (text: string) => ({ type: 'content', content: { type: 'text', text } });
 
@@ -51,6 +52,10 @@ async function fail(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type:
       return;
     }
     case 'auth': {
+      // `once`: the app's retry after signing in gets through.
+      if (step.once && t.rec.authFailed) return;
+      t.rec.authFailed = true;
+      saveRecord(agent.dir, t.rec);
       agent.expireLogin();
       agent.peer.notify('auth/status_update', { state: 'unauthenticated' });
       throw new RpcError(

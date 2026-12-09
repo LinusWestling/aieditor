@@ -224,6 +224,16 @@ describe('plan mode', () => {
     expect(readFileSync(path.join(cwd, 'src/ui/StationSearch.tsx'), 'utf8')).toBe(before);
     expect(c.of(sessionId, 'plan')).toHaveLength(1);
     expect(c.permissions.at(-1)?.toolCall.title).toBe('Ready to code?');
+    // Nothing claims results before the plan is approved, and the plan text starts on its own line.
+    const said = c
+      .of(sessionId, 'agent_message_chunk')
+      .map((u) => (u.content as { text: string }).text)
+      .join('');
+    expect(said).not.toContain('tests pass');
+    expect(said).toMatch(/\n\nHere is the plan/);
+    expect(c.of(sessionId, 'plan')[0]?.entries).not.toContainEqual(
+      expect.objectContaining({ content: 'text' }),
+    );
 
     approve = true;
     await c.prompt(sessionId, '#scenario:plan');
@@ -335,6 +345,19 @@ describe('failures', () => {
     expect(await c.peer.request('auth/status')).toMatchObject({ state: 'unauthenticated' });
     await c.peer.request('authenticate', { methodId: 'api-key' });
     await expect(c.newSession(checkout())).resolves.toHaveProperty('sessionId');
+    // login-expired keeps rejecting (a CLI that is still signed out).
+    await expect(c.prompt(sessionId, '#scenario:login-expired')).rejects.toMatchObject({ code: -32000 });
+  });
+
+  it('login-expired-once: the retry after sign-in goes through', async () => {
+    const c = startInProcess({ as: 'claude' });
+    await c.initialize();
+    const { sessionId } = await c.newSession(checkout());
+    await expect(c.prompt(sessionId, '#scenario:login-expired-once')).rejects.toMatchObject({ code: -32000 });
+    c.agent.signIn(); // what the terminal login (`mock-agent acp --as claude --login`) does
+    const retry = await c.prompt(sessionId, '#scenario:login-expired-once');
+    expect(retry.stopReason).toBe('end_turn');
+    expect(JSON.stringify(c.of(sessionId, 'agent_message_chunk'))).toContain('Signed in again');
   });
 
   it('MOCK_AUTH=expired fails session/new', async () => {

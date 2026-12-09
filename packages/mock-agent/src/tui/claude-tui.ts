@@ -18,6 +18,7 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { hubBranch } from '../acp/extensions.ts';
 import { fillArgs, type McpCallResult, McpClient } from '../acp/hubClient.ts';
+import { isMutating } from '../acp/runner.ts';
 import type { McpServerSpec } from '../acp/session.ts';
 import { CONTEXT_SIZE, initialUsage, type UsageState } from '../acp/usage.ts';
 import { applyEdit, deleteFile, OutsideCwdError, readText } from '../files.ts';
@@ -165,6 +166,7 @@ export class ClaudeTui {
   #startedAt = Date.now();
   #linesAdded = 0;
   #linesRemoved = 0;
+  #authFailed = false;
 
   // UI state
   #draft = '';
@@ -662,7 +664,8 @@ export class ClaudeTui {
     const held: Step[] = [];
     try {
       for (const step of scenario.steps) {
-        if (this.#mode === 'plan' && this.#mutating(step)) {
+        // Once something is held, everything after it waits too: later text describes its results.
+        if (this.#mode === 'plan' && (held.length > 0 || isMutating(step))) {
           held.push(step);
           continue;
         }
@@ -695,16 +698,6 @@ export class ClaudeTui {
       last_assistant_message: last,
       background_tasks: [],
     });
-  }
-
-  #mutating(s: Step): boolean {
-    return (
-      s.type === 'edit' ||
-      s.type === 'delete' ||
-      (s.type === 'execute' && !/^(ls|cat|git (status|log|diff))\b/.test(s.command)) ||
-      (s.type === 'hub' && s.tool === 'spawn_session') ||
-      s.type === 'subagent'
-    );
   }
 
   async #planApproval(steps: Step[], signal: AbortSignal): Promise<boolean> {
@@ -1442,6 +1435,9 @@ export class ClaudeTui {
         await new Promise(() => {});
         return;
       case 'auth':
+        // `once`: after /login the same prompt goes through.
+        if (step.once && this.#authFailed) return;
+        this.#authFailed = true;
         this.#print(
           sgr.red(step.message ?? 'API Error: 401 · OAuth token has expired. Please run /login'),
           '',

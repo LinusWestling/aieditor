@@ -1,0 +1,18 @@
+{
+  "name": "login-expired-once",
+  "title": "Login expired (once)",
+  "summary": "Like login-expired, but only the first prompt in the session fails: after a terminal login or authenticate, the app's retry of the same prompt goes through with a short reply.",
+  "screens": ["ag-login", "ag-login-term"],
+  "steps": [
+    {
+      "type": "fail",
+      "kind": "auth",
+      "once": true,
+      "message": "Authentication required: your login has expired. Sign in again."
+    },
+    {
+      "type": "text",
+      "text": "Signed in again, thanks. Picking up where we left off."
+    }
+  ]
+}

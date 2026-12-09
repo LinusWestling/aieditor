@@ -29,6 +29,8 @@ export interface SessionRecord {
   /** Remembered allow_always / reject_always answers, by action key. */
   remembered: Record<string, 'allow' | 'reject'>;
   mcpServers: McpServerSpec[];
+  /** An auth failure already fired in this session (`fail.once` steps fire only the first time). */
+  authFailed?: boolean;
   /** Live children (sub-agents) of this session; not persisted. */
   children?: Set<string>;
   parentId?: string;

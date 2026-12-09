@@ -133,14 +133,10 @@ export class Turn {
       this.#planSent = true;
       return false;
     }
-    const mutating =
-      step.type === 'edit' ||
-      step.type === 'delete' ||
-      (step.type === 'execute' && !/^(ls|cat|git (status|log|diff))\b/.test(step.command)) ||
-      (step.type === 'hub' && step.tool === 'spawn_session') ||
-      step.type === 'subagent';
-    if (mutating) this.#deferred.push(step);
-    return mutating;
+    // Once something is held, everything after it waits too: later text describes its results.
+    const hold = this.#deferred.length > 0 || isMutating(step);
+    if (hold) this.#deferred.push(step);
+    return hold;
   }
 
   async runStep(step: Step, t: Target, signal = this.signal): Promise<void> {
@@ -570,7 +566,7 @@ export class Turn {
   async #planApproval(t: Target): Promise<void> {
     const entries =
       this.#planned ??
-      this.#deferred.map((s) => ({
+      this.#deferred.filter(isMutating).map((s) => ({
         content: describeStep(s),
         status: 'pending' as const,
         priority: 'medium' as const,
@@ -587,7 +583,7 @@ export class Turn {
     await this.#stream(
       t,
       'agent_message_chunk',
-      'Here is the plan. Nothing has been changed yet.',
+      '\n\nHere is the plan. Nothing has been changed yet.',
       this.signal,
     );
     const p = this.persona;
@@ -646,6 +642,17 @@ export function usageFor(p: Persona, rec: SessionRecord): Update | null {
 function actionKey(a: Action): string {
   const head = a.command?.trim().split(/\s+/).slice(0, 2).join(' ') ?? '';
   return `${a.kind}:${head}:${a.tool ?? ''}:${a.network ? 'net' : ''}:${a.outsideRepo ? 'out' : ''}`;
+}
+
+/** Steps plan mode holds back until the plan is approved. */
+export function isMutating(step: Step): boolean {
+  return (
+    step.type === 'edit' ||
+    step.type === 'delete' ||
+    (step.type === 'execute' && !/^(ls|cat|git (status|log|diff))\b/.test(step.command)) ||
+    (step.type === 'hub' && step.tool === 'spawn_session') ||
+    step.type === 'subagent'
+  );
 }
 
 function describeStep(s: Step): string {
