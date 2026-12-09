@@ -267,7 +267,7 @@ export function Chat({
         if (it.code === 'auth-expired') {
           return (
             <LoginCard
-              key={it.id}
+              key={`${it.id}:${it.at}`}
               s={s}
               text={it.text}
               info={info}

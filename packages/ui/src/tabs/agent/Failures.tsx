@@ -116,7 +116,8 @@ export function LoginCard({
 }) {
   const { api, toast } = useApp();
   const label = PROVIDERS[s.provider].label;
-  const [phase, setPhase] = useState<'idle' | 'waiting' | 'manual'>('idle');
+  // waiting: the CLI's sign-in runs in the drawer; manual: no drawer, copy the command; sending: signed in, retrying.
+  const [phase, setPhase] = useState<'idle' | 'waiting' | 'manual' | 'sending'>('idle');
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const cmd = info?.loginCommand;
   useEffect(() => () => clearInterval(timer.current ?? undefined), []);
@@ -134,13 +135,17 @@ export function LoginCard({
       const me = all.find((a) => a.backend === s.backend);
       if (me?.login.status === 'signed-in') {
         clearInterval(timer.current ?? undefined);
-        api.call('session.retry', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+        setPhase('sending');
+        api.call('session.retry', { sessionId: s.id }).catch((e: Error) => {
+          toast(e.message, 'error');
+          setPhase('idle');
+        });
       }
     }, 3000);
   };
   const signIn = () => {
     if (!cmd) return;
-    const ok = runInTerminal(cmd, s.worktreePath, `${cmd.slice(0, 2).join(' ')}`);
+    const ok = runInTerminal(cmd, s.worktreePath, `${label} sign-in`);
     setPhase(ok ? 'waiting' : 'manual');
     watch();
   };
@@ -151,19 +156,23 @@ export function LoginCard({
         <div className="h">
           <span className="dot run" />
           <span className="ttl" style={{ fontFamily: 'var(--font)', fontWeight: 600 }}>
-            Waiting for {label} to report signed in…
+            {phase === 'sending'
+              ? `Signed in. Sending your message to ${label}…`
+              : `Waiting for ${label} to report signed in…`}
           </span>
           <span className="sp" />
-          <button
-            type="button"
-            className="btn sm ghost"
-            onClick={() => {
-              clearInterval(timer.current ?? undefined);
-              setPhase('idle');
-            }}
-          >
-            Cancel
-          </button>
+          {phase !== 'sending' && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => {
+                clearInterval(timer.current ?? undefined);
+                setPhase('idle');
+              }}
+            >
+              Cancel
+            </button>
+          )}
         </div>
         {phase === 'manual' && cmd && (
           <>

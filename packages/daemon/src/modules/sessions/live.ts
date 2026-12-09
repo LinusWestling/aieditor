@@ -532,7 +532,11 @@ export class LiveSessionRegistry implements SessionRegistry {
   }
 
   #signedOut(e: Entry, msg: string): void {
-    this.#system(e, 'warn', msg, 'auth-expired');
+    // Still signed out after a retry (nothing new in between): update that card instead of stacking another.
+    const last = e.items.at(-1);
+    if (last?.kind === 'system' && last.code === 'auth-expired') {
+      this.#item(e, 'replace', { ...last, at: now(), text: `${msg}\nStill signed out after the retry.` });
+    } else this.#system(e, 'warn', msg, 'auth-expired');
     this.#update(e, { state: 'error', statusLine: 'signed out' });
   }
 

@@ -298,6 +298,23 @@ describe('W2 × W0 mock personas', () => {
     expect(systems(r.reg.items(id), 'auth-expired')).toHaveLength(1);
   }, 30_000);
 
+  it('still signed out after login + retry: the sign-in card is updated, not stacked', async () => {
+    const r = await rig({ speed: '1' });
+    // The retried prompt carries the tag again, so the mock expires a second time (a CLI that still rejects).
+    const id = await start(r, 'claude-acp', '#scenario:login-expired Draw the curve');
+    await until(r.reg, id, ['error']);
+    expect(systems(r.reg.items(id), 'auth-expired')).toHaveLength(1);
+    const cmd = (await r.reg.probeAll(true)).find((i) => i.backend === 'claude-acp')?.loginCommand ?? [];
+    execFileSync(cmd[0] ?? '', cmd.slice(1), { env: { ...process.env, ...r.env }, stdio: 'ignore' });
+    await r.reg.retry(id);
+    for (let t = 0; t < 100 && !JSON.stringify(r.reg.items(id)).includes('Still signed out'); t++)
+      await new Promise((res) => setTimeout(res, 100));
+    expect(r.reg.get(id)?.statusLine).toBe('signed out');
+    const cards = systems(r.reg.items(id), 'auth-expired');
+    expect(cards).toHaveLength(1);
+    expect(JSON.stringify(cards[0])).toContain('Still signed out after the retry');
+  }, 60_000);
+
   it('rate limit: the CLI retries on its own; ag-rate card, then the turn finishes', async () => {
     const r = await rig();
     const id = await start(r, 'gemini-cli-acp', '#scenario:rate-limit', 'accept-edits');
