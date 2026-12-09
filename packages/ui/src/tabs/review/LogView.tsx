@@ -5,6 +5,7 @@ import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { DiffView } from './DiffView.tsx';
 import { PromptModal } from './PromptModal.tsx';
+import { useNarrow } from './useDiffSet.ts';
 import type { useGit } from './useGit.ts';
 import { baseName, relTime, stateClass, stateLetter } from './util.ts';
 
@@ -23,6 +24,7 @@ export function LogView({
   onBack: () => void;
 }) {
   const { api, repo } = useApp();
+  const compact = useNarrow(1080);
   const [scope, setScope] = useState<'branch' | 'all'>('branch');
   const [commits, setCommits] = useState<GitCommit[]>([]);
   const [more, setMore] = useState(false);
@@ -148,14 +150,30 @@ export function LogView({
                       style={c.parents.length > 1 ? undefined : { background: 'var(--ac)' }}
                     />
                   </span>
-                  <span className="nm">{c.oid === sel ? <b>{c.subject}</b> : c.subject}</span>
-                  {c.refs.map((r) => (
-                    <span key={r} className="chip mono">
+                  <span className="nm" style={{ minWidth: 60 }}>
+                    {c.oid === sel ? <b>{c.subject}</b> : c.subject}
+                  </span>
+                  {(compact ? c.refs.slice(0, 1) : c.refs).map((r) => (
+                    <span
+                      key={r}
+                      className="chip mono"
+                      title={r}
+                      style={{ maxWidth: compact ? 110 : 220, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    >
                       {r}
                     </span>
                   ))}
-                  <span className="t3 xs" style={{ width: 150, textAlign: 'right', flex: 'none' }}>
-                    {c.author} · {relTime(c.date)}
+                  {compact && c.refs.length > 1 && (
+                    <span className="t3 xs" title={c.refs.slice(1).join(', ')}>
+                      +{c.refs.length - 1}
+                    </span>
+                  )}
+                  <span
+                    className="t3 xs"
+                    style={{ width: compact ? 'auto' : 150, textAlign: 'right', flex: 'none' }}
+                    title={`${c.author} · ${relTime(c.date)}`}
+                  >
+                    {compact ? relTime(c.date) : `${c.author} · ${relTime(c.date)}`}
                   </span>
                   <span className="mono t3 xs">{c.short}</span>
                 </div>
@@ -173,7 +191,7 @@ export function LogView({
       </section>
       <aside
         className="panel rail"
-        style={{ width: 'clamp(280px, 30vw, 360px)' }}
+        style={{ width: 'clamp(240px, 28vw, 360px)' }}
         data-testid="commit-detail"
       >
         {commit ? (

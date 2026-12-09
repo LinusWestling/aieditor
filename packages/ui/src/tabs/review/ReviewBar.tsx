@@ -21,6 +21,7 @@ export function ReviewBar({
   onPush,
   onCmd,
   extra,
+  wrapBar,
 }: {
   title: ReactNode;
   view?: View | undefined;
@@ -35,6 +36,8 @@ export function ReviewBar({
   onPush: () => void;
   onCmd: (c: ReviewCmd) => void;
   extra?: ReactNode;
+  /** Let the toolbar flow onto a second line instead of running out of its panel. */
+  wrapBar?: boolean;
 }) {
   const more = usePopover();
   const head = status?.branch;
@@ -42,7 +45,14 @@ export function ReviewBar({
   const behind = head?.behind ?? 0;
   const noUpstream = !!head?.branch && !head.upstream;
   return (
-    <div className="ph" style={{ gap: 'var(--s2)' }}>
+    <div
+      className="ph"
+      style={
+        wrapBar
+          ? { gap: 'var(--s2)', flexWrap: 'wrap', height: 'auto', minHeight: 48, paddingBlock: 6 }
+          : { gap: 'var(--s2)' }
+      }
+    >
       {title}
       <span className="sp" />
       {extra}

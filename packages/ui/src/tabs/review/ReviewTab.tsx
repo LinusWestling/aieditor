@@ -526,7 +526,10 @@ export function ReviewTab({
     return () => window.removeEventListener(REVIEW_CMD, on);
   }, [status?.entries.length]);
 
-  const bar = (title: React.ReactNode, o: { view?: View | undefined; extra?: React.ReactNode } = {}) => (
+  const bar = (
+    title: React.ReactNode,
+    o: { view?: View | undefined; extra?: React.ReactNode; wrapBar?: boolean } = {},
+  ) => (
     <ReviewBar
       title={title}
       view={o.view}
@@ -541,6 +544,7 @@ export function ReviewTab({
       busy={busy}
       onFetch={() => void doFetch()}
       onPull={() => void doPull()}
+      wrapBar={o.wrapBar ?? false}
       onPush={() => void doPush()}
       onCmd={(c) => (c === 'new-branch' ? sendReviewCmd('new-branch') : sendReviewCmd(c))}
       extra={o.extra}
@@ -605,7 +609,12 @@ export function ReviewTab({
   if (screen === 'log') {
     return (
       <>
-        <LogView bar={(t) => bar(t)} headOid={head?.oid} run={run} onBack={() => setScreen('review')} />
+        <LogView
+          bar={(t) => bar(t, { wrapBar: true })}
+          headOid={head?.oid}
+          run={run}
+          onBack={() => setScreen('review')}
+        />
         {modals}
       </>
     );
