@@ -3,8 +3,16 @@ import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import type { EventTopic, MethodName, SessionSummary, SpawnRequest } from '@aieditor/shared';
+import {
+  type EventTopic,
+  HUB_MCP_NAME,
+  type MethodName,
+  type SessionSummary,
+  type SpawnRequest,
+} from '@aieditor/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+// Dev-only workspace package (W0): the real mock ACP agent and its MCP client.
+import { startInProcess } from '../../mock-agent/src/testing.ts';
 import { configFromEnv } from '../src/core/config.ts';
 import type { DaemonContext } from '../src/core/context.ts';
 import { EventBus } from '../src/core/events.ts';
@@ -539,4 +547,94 @@ describe('hub in the real daemon', () => {
     expect(init.result).toMatchObject({ serverInfo: { name: expect.stringMatching(/-hub$/) } });
     expect((await mcp.tool('list_sessions', {})).isError).toBe(true);
   });
+});
+
+/** session/new mcpServers entry built from the daemon's hub launch, like W2 passes it to an ACP agent. */
+function mcpSpec(launch: HubLaunch | null) {
+  if (!launch) throw new Error('no hub launch');
+  return {
+    name: HUB_MCP_NAME,
+    command: launch.command,
+    args: launch.args,
+    env: Object.entries(launch.env).map(([name, value]) => ({ name, value })),
+  };
+}
+
+describe('hub with the W0 mock agents (real MCP client → shim → hub)', () => {
+  it('hub-spawn parent + hub-report child: card, approve, worktree, TASK, report ends the wait', async () => {
+    const r = await rig();
+    const parent = await r.session({ title: 'Tide chart view' });
+    const pa = startInProcess({ as: 'codex' });
+    cleanups.push(() => pa.close());
+    await pa.initialize();
+    const { sessionId: pSid } = await pa.newSession(r.repoPath, [mcpSpec(r.rt.launchFor(parent))]);
+    const parentTurn = pa.prompt(pSid, '#scenario:hub-spawn');
+
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({ provider: 'gemini', title: 'Verify curve', worktree: 'new', depth: 1 });
+    expect(req.task).toContain('#scenario:hub-report');
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
+
+    const childId = await until(() => r.sessions.list().find((s) => s.parentId === parent.id)?.id);
+    const child = r.sessions.get(childId)!;
+    const task = r.sessions.items(childId)[0] as { text: string };
+    // The child's scenario edits these files in its own worktree.
+    await import('node:fs/promises').then(async (fs) => {
+      await fs.mkdir(path.join(child.worktreePath!, 'src/lib'), { recursive: true });
+      await fs.mkdir(path.join(child.worktreePath!, 'src/chart'), { recursive: true });
+      await fs.writeFile(path.join(child.worktreePath!, 'src/lib/interpolate.ts'), 'export const x = 1;\n');
+      await fs.writeFile(
+        path.join(child.worktreePath!, 'src/chart/TideChart.tsx'),
+        '<svg>\n      {/* curve */}\n</svg>\n',
+      );
+    });
+    const ca = startInProcess({ as: 'gemini' });
+    cleanups.push(() => ca.close());
+    await ca.initialize();
+    const { sessionId: cSid } = await ca.newSession(child.worktreePath!, [mcpSpec(r.rt.launchFor(child))]);
+    expect(await ca.prompt(cSid, task.text)).toEqual({ stopReason: 'end_turn' });
+    const report = ca.of(cSid, 'tool_call').find((t) => t.title === 'Report to parent');
+    const reportDone = ca
+      .of(cSid, 'tool_call_update')
+      .filter((u) => u.toolCallId === report?.toolCallId)
+      .at(-1);
+    expect(reportDone).toMatchObject({
+      status: 'completed',
+      rawOutput: { delivered: true, parent_id: parent.id },
+    });
+
+    expect(await parentTurn).toEqual({ stopReason: 'end_turn' });
+    const calls = pa.of(pSid, 'tool_call');
+    const done = (title: string) =>
+      pa
+        .of(pSid, 'tool_call_update')
+        .filter((u) => u.toolCallId === calls.find((c) => c.title === title)?.toolCallId)
+        .at(-1);
+    expect(done('Spawn: Verify curve (Gemini)')).toMatchObject({
+      status: 'completed',
+      rawOutput: { status: 'started', session_id: childId },
+    });
+    const waited = done('Wait for Verify curve') as { rawOutput: { finished: boolean; reports: string[] } };
+    expect(waited.rawOutput.finished).toBe(true);
+    expect(waited.rawOutput.reports[0]).toContain('Verified the cosine interpolation');
+    expect(r.sessions.items(parent.id).at(-1)).toMatchObject({
+      kind: 'hub',
+      direction: 'report',
+      untrusted: true,
+    });
+  }, 30_000);
+
+  it('hub-spawn-kimi: the card is never auto-approved, even with auto-delegate on', async () => {
+    const r = await rig();
+    const parent = await r.session({ autoDelegate: true });
+    const pa = startInProcess({ as: 'codex' });
+    cleanups.push(() => pa.close());
+    await pa.initialize();
+    const { sessionId } = await pa.newSession(r.repoPath, [mcpSpec(r.rt.launchFor(parent))]);
+    const turn = pa.prompt(sessionId, '#scenario:hub-spawn-kimi');
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({ provider: 'kimi', autoApprovable: false });
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: false, note: 'Not now.' });
+    expect(await turn).toEqual({ stopReason: 'end_turn' });
+  }, 30_000);
 });
