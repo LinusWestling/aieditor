@@ -158,6 +158,9 @@ export class NativeSession implements BackendSession, HookTarget {
   #files: SessionFiles | null = null;
   #state: SessionState = 'starting';
   #closed = false;
+  /** Prompts not yet typed into Claude, in order; Stop marks them dropped. */
+  readonly #held = new Set<{ dropped: boolean }>();
+  #promptChain: Promise<void> = Promise.resolve();
   #statusLine: string | undefined;
   /** The model alias in use: `--model` at launch, then `/model` switches (survives a restart). */
   #model: string | undefined;
@@ -174,7 +177,8 @@ export class NativeSession implements BackendSession, HookTarget {
   #attentionTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #transcript: TranscriptTail;
   #agentTextThisTurn = false;
-  readonly #fallbackTexts = new Set<string>();
+  /** Replies shown from Stop's last_assistant_message, by text → item id, until the transcript has them. */
+  readonly #fallbackTexts = new Map<string, string>();
   readonly #perms = new Map<string, PendingPermission>();
   /** PreToolUse key → tool_use_id, to link a PermissionRequest (which has no id) to its tool call. */
   readonly #preTools = new Map<string, string>();
@@ -210,11 +214,17 @@ export class NativeSession implements BackendSession, HookTarget {
       if (e.kind === 'agent') {
         this.#agentTextThisTurn = true;
         // Already shown from Stop's last_assistant_message (the transcript lagged behind the hook).
-        if (this.#fallbackTexts.delete(e.text.trim())) {
+        const shown = this.#fallbackTexts.get(e.text.trim());
+        if (shown) {
+          this.#fallbackTexts.delete(e.text.trim());
           this.#missedTurns = 0;
           this.#checkTranscript();
+          // Same reply, now with the model that wrote it (the turn header names it).
+          if (e.model) this.#sink.item('replace', { ...e, id: shown, model: modelAlias(e.model) });
           return;
         }
+        this.#sink.item('append', e.model ? { ...e, model: modelAlias(e.model) } : e);
+        return;
       }
       const { model: _m, ...item } = e;
       this.#sink.item('append', item);
@@ -343,16 +353,49 @@ export class NativeSession implements BackendSession, HookTarget {
 
   /* ------------------------------------------------------------------ BackendSession */
 
-  /** Rules 1–6 of §4.3. Throws `conflict` with the reason when the gate is closed; never retries. */
-  async prompt(text: string, from: 'desktop' | 'device'): Promise<void> {
+  /**
+   * Rules 1–6 of §4.3. Throws `conflict` with the reason when the gate is closed; never retries.
+   * Prompts go one at a time, in order. One sent mid-turn waits here for the turn to end rather than
+   * in Claude's own queue (Esc pulls that back into the input box as a draft, which then blocks
+   * everything after it). `hooks.onStart` fires as it goes in; Stop rejects it with `cancelled`.
+   */
+  async prompt(text: string, from: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void> {
     let clean: string;
     try {
       clean = sanitizePrompt(text).text;
     } catch (e) {
       throw new RpcFailure('bad_request', (e as Error).message);
     }
+    const held = { dropped: false };
+    const prev = this.#promptChain;
+    let release = () => {};
+    this.#promptChain = new Promise<void>((r) => {
+      release = r;
+    });
+    this.#held.add(held);
+    try {
+      await prev;
+      while ((this.#state === 'running' || this.#state === 'waiting') && !this.#closed && !held.dropped)
+        await sleep(150);
+      if (held.dropped) throw notSent();
+      await this.#inject(clean, from, held, hooks?.onStart);
+    } finally {
+      this.#held.delete(held);
+      release();
+    }
+  }
+
+  async #inject(
+    clean: string,
+    from: 'desktop' | 'device',
+    held: { dropped: boolean },
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
     const block = await this.#waitForInput(clean);
+    if (held.dropped) throw notSent();
     if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
+    this.#held.delete(held);
+    onStart?.();
     this.gate.injecting = true;
     let confirm: { text: string; from: 'desktop' | 'device'; resolve: () => void } | null = null;
     try {
@@ -502,6 +545,8 @@ export class NativeSession implements BackendSession, HookTarget {
 
   /** Esc interrupts a running turn. Never sent while idle: a double Esc opens Claude's rewind panel. */
   async cancel(): Promise<void> {
+    // Messages waiting for this turn to end are never sent (the chat offers Send now / Discard).
+    for (const h of this.#held) h.dropped = true;
     // A queued message is just dropped: Esc into a startup dialog could answer it (trust: "exit").
     if (this.#queued) {
       this.#queued.dropped = true;
@@ -569,7 +614,7 @@ export class NativeSession implements BackendSession, HookTarget {
   #noteModel(id: string): void {
     // opusplan switches between Opus and Sonnet by itself: nothing to follow.
     if (this.#model === 'opusplan') return;
-    const alias = CLAUDE_MODEL_ALIASES.find((a) => a.id !== 'opusplan' && id.includes(`-${a.id}-`))?.id ?? id;
+    const alias = modelAlias(id);
     const cur = this.#model;
     if (alias === cur || (cur && id.includes(cur))) return;
     this.#model = alias;
@@ -929,8 +974,14 @@ export class NativeSession implements BackendSession, HookTarget {
     const last = str(p.last_assistant_message);
     // Fallback when the transcript can't be read (format changed, file missing).
     if (!this.#agentTextThisTurn && last?.trim()) {
-      const item: ChatItem = { kind: 'agent', id: randomUUID(), at: now(), text: last };
-      this.#fallbackTexts.add(last.trim());
+      const item: ChatItem = {
+        kind: 'agent',
+        id: randomUUID(),
+        at: now(),
+        text: last,
+        ...(this.#model ? { model: this.#model } : {}),
+      };
+      this.#fallbackTexts.set(last.trim(), item.id);
       this.#sink.item('append', item);
     } else if (this.#agentTextThisTurn) this.#missedTurns = 0;
     this.#checkTranscript();
@@ -1030,4 +1081,16 @@ export class NativeSession implements BackendSession, HookTarget {
 function emitTool(sink: BackendSink, call: ToolCall): void {
   sink.toolCall(call);
   sink.item('append', { kind: 'tool', id: `tool:${call.id}`, at: call.startedAt, toolCall: call });
+}
+
+/** Stop came before this prompt reached Claude: the registry marks it "Not sent" (W2's contract). */
+function notSent(): Error {
+  return Object.assign(new RpcFailure('conflict', 'Not sent: you stopped the turn first'), {
+    cancelled: true,
+  });
+}
+
+/** `claude-haiku-5-5` → `haiku` (the chips and turn headers speak aliases); unknown ids stay as they are. */
+function modelAlias(id: string): string {
+  return CLAUDE_MODEL_ALIASES.find((a) => a.id !== 'opusplan' && id.includes(`-${a.id}-`))?.id ?? id;
 }

@@ -498,7 +498,14 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
       ),
     ).toEqual({});
     expect(r.sinkLog.permissions).toEqual([]);
-    await expect(r.session.prompt('hi', 'device')).rejects.toMatchObject({ data: { gate: 'dialog-tool' } });
+    // Mid-turn the prompt waits for the turn to end; nothing is typed over the question.
+    let settled = false;
+    const sent = r.session.prompt('hi', 'device').finally(() => {
+      settled = true;
+    });
+    await new Promise((res) => setTimeout(res, 400));
+    expect(settled).toBe(false);
+    expect(r.pty.written).toEqual([]);
     await r.session.onHook(
       {
         hook_event_name: 'PostToolUse',
@@ -508,7 +515,53 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
       },
       signal(),
     );
-    await r.session.prompt('hi', 'device');
+    await r.session.onHook({ hook_event_name: 'Stop' }, signal());
+    await sent;
+  });
+
+  it('prompts sent mid-turn go in order after the turn, call onStart then, and Stop leaves them not sent', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.prompt('first', 'desktop');
+    const started: string[] = [];
+    const second = r.session.prompt('second', 'desktop', { onStart: () => started.push('second') });
+    const third = r.session.prompt('third', 'desktop', { onStart: () => started.push('third') });
+    await new Promise((res) => setTimeout(res, 300));
+    expect(started).toEqual([]);
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'one' }, signal());
+    await second;
+    expect(started).toEqual(['second']);
+    // 'third' is still behind the turn 'second' started: Stop drops it, and Esc stops that turn.
+    await r.session.cancel();
+    await expect(third).rejects.toMatchObject({ cancelled: true });
+    expect(started).toEqual(['second']);
+    expect(r.pty.written.filter((w) => w.includes('third'))).toEqual([]);
+    expect(r.pty.written.at(-1)).toBe('\x1b');
+  });
+
+  it('each transcript reply carries its model; a Stop fallback is updated with it', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cn-model-'));
+    const file = path.join(dir, 't.jsonl');
+    writeFileSync(file, '');
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+      signal(),
+    );
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'hi' }, signal());
+    const shown = r.sinkLog.items.find((i) => i.item.kind === 'agent');
+    expect(shown?.op).toBe('append');
+    appendFileSync(
+      file,
+      `${JSON.stringify({ type: 'assistant', uuid: 'm1', timestamp: new Date().toISOString(), message: { role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'hi' }] } })}\n`,
+    );
+    await until(() => r.sinkLog.items.some((i) => i.op === 'replace'));
+    expect(r.sinkLog.items.at(-1)).toMatchObject({
+      op: 'replace',
+      item: { kind: 'agent', id: shown?.item.id, model: 'haiku', text: 'hi' },
+    });
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it('Stop withdraws stale cards', async () => {
