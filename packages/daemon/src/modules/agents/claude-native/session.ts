@@ -1,0 +1,736 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import {
+  APP_NAME,
+  type ApprovalMode,
+  type ChatItem,
+  type SessionState,
+  type ToolCall,
+} from '@aieditor/shared';
+import { RpcFailure } from '../../../core/errors.ts';
+import type { Logger } from '../../../core/log.ts';
+import { type Pty, ptyEnv, spawnPty } from '../../terminal/pty.ts';
+import type { TerminalService } from '../../terminal/service.ts';
+import type { BackendSession, BackendSink, BackendStartOptions, LaunchSpec } from '../backend.ts';
+import {
+  BLOCK_MESSAGES,
+  DIALOG_TOOLS,
+  GateError,
+  GateState,
+  planInjection,
+  promptMatches,
+  sanitizePrompt,
+} from './gate.ts';
+import type { HookPayload, HookRouter, HookTarget } from './hooks.ts';
+import { HeadlessScreen } from './screen.ts';
+import {
+  buildMcpConfig,
+  buildSettings,
+  HOOK_TOKEN_ENV,
+  relayRuntime,
+  type SessionFiles,
+  writeSessionFiles,
+} from './settings.ts';
+import {
+  OPT_ALLOW,
+  OPT_ALWAYS,
+  OPT_DENY,
+  oneLine,
+  permissionKind,
+  permissionOptions,
+  responseText,
+  toolChanges,
+  toolKey,
+  toolKind,
+  toolPath,
+  toolTitle,
+} from './tools.ts';
+import { isSyntheticPrompt, TranscriptTail } from './transcript.ts';
+
+/** `--permission-mode` per app mode (ARCHITECTURE §5). */
+export const NATIVE_MODE_FLAG: Record<ApprovalMode, string> = {
+  ask: 'default',
+  'accept-edits': 'acceptEdits',
+  plan: 'plan',
+  yolo: 'bypassPermissions',
+};
+
+export interface NativeTiming {
+  /** Wait after the paste before re-checking the screen and pressing Enter. */
+  settleMs: number;
+  /** How long UserPromptSubmit may take to confirm a delivered prompt (rule 5). */
+  confirmMs: number;
+  /** How long a prompt waits for SessionStart and a readable input box after launch. */
+  readyMs: number;
+  /** asyncRewake long-poll keep-alive. */
+  rewakePollMs: number;
+}
+
+export const DEFAULT_TIMING: NativeTiming = {
+  settleMs: 120,
+  confirmMs: 5000,
+  readyMs: 30_000,
+  rewakePollMs: 50_000,
+};
+
+export interface NativeDeps {
+  terminals: TerminalService;
+  hooks: HookRouter;
+  log: Logger;
+  /** `<dataDir>/claude-native`: per-session settings files and the hook relay. */
+  stateDir: string;
+  relayScript: string;
+  /** `http://127.0.0.1:<port>` once the daemon listens. */
+  baseUrl: () => string | null;
+  launch: LaunchSpec;
+  spawn?: typeof spawnPty;
+  timing?: Partial<NativeTiming>;
+  repoId?: string;
+  onClosed?: () => void;
+  /** Terminal size before the view reports its own. */
+  cols?: number;
+  rows?: number;
+}
+
+interface PendingPermission {
+  key: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  suggestions: unknown[];
+  sink: BackendSink;
+  resolve: (answer: unknown) => void;
+}
+
+interface Child {
+  id: string;
+  sink: BackendSink;
+}
+
+const READY_STABLE_MS = 800;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const now = () => new Date().toISOString();
+const obj = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/**
+ * One Claude native session: the real interactive `claude` in a PTY, observed through hooks and
+ * its transcript, written to only through the input gate (§4.3). Approvals go back through the
+ * PermissionRequest hook reply; hub messages through asyncRewake; never as keystrokes.
+ */
+export class NativeSession implements BackendSession, HookTarget {
+  readonly token = randomBytes(32).toString('base64url');
+  readonly gate = new GateState();
+  readonly #opts: BackendStartOptions;
+  readonly #sink: BackendSink;
+  readonly #deps: NativeDeps;
+  readonly #timing: NativeTiming;
+  readonly #log: Logger;
+  readonly #terminalId = randomUUID();
+  #claudeId: string;
+  #resume: boolean;
+  #mode: ApprovalMode;
+  #pty: Pty | null = null;
+  #generation = 0;
+  #screen: HeadlessScreen;
+  #files: SessionFiles | null = null;
+  #state: SessionState = 'starting';
+  #closed = false;
+  readonly #transcript: TranscriptTail;
+  #agentTextThisTurn = false;
+  readonly #fallbackTexts = new Set<string>();
+  readonly #perms = new Map<string, PendingPermission>();
+  /** PreToolUse key → tool_use_id, to link a PermissionRequest (which has no id) to its tool call. */
+  readonly #preTools = new Map<string, string>();
+  readonly #calls = new Map<string, ToolCall>();
+  readonly #children = new Map<string, Child>();
+  readonly #confirms = new Set<{ text: string; from: 'desktop' | 'device'; resolve: () => void }>();
+  readonly #hubQueue: string[] = [];
+  #rewakeWaiter: ((r: string | null | 'gone') => void) | null = null;
+  #cols: number;
+  #rows: number;
+
+  constructor(opts: BackendStartOptions, sink: BackendSink, deps: NativeDeps) {
+    this.#opts = opts;
+    this.#sink = sink;
+    this.#deps = deps;
+    this.#timing = { ...DEFAULT_TIMING, ...deps.timing };
+    this.#log = deps.log;
+    this.#mode = opts.mode;
+    this.#resume = Boolean(opts.resumeExternalId);
+    this.#claudeId = opts.resumeExternalId ?? randomUUID();
+    this.#cols = deps.cols ?? 120;
+    this.#rows = deps.rows ?? 32;
+    this.#screen = new HeadlessScreen(this.#cols, this.#rows);
+    this.#transcript = new TranscriptTail((e) => {
+      if (e.kind === 'agent') {
+        this.#agentTextThisTurn = true;
+        // Already shown from Stop's last_assistant_message (the transcript lagged behind the hook).
+        if (this.#fallbackTexts.delete(e.text.trim())) return;
+      }
+      this.#sink.item('append', e);
+    });
+  }
+
+  get externalId(): string {
+    return this.#claudeId;
+  }
+
+  get terminalId(): string {
+    return this.#terminalId;
+  }
+
+  get screen(): HeadlessScreen {
+    return this.#screen;
+  }
+
+  /* ------------------------------------------------------------------ launch */
+
+  async launch(): Promise<void> {
+    const base = this.#deps.baseUrl();
+    if (!base) throw new RpcFailure('agent_failed', 'The hook endpoint is not ready yet');
+    const hookUrl = `${base}/hooks/claude/${this.#opts.sessionId}`;
+    const settings = buildSettings({
+      hookUrl,
+      relay: relayRuntime(this.#deps.relayScript),
+      hub: !!this.#opts.hub,
+    });
+    this.#files = await writeSessionFiles(
+      path.join(this.#deps.stateDir, this.#opts.sessionId),
+      settings,
+      this.#opts.hub ? buildMcpConfig(this.#opts.hub) : null,
+    );
+    this.#deps.hooks.register(this.#opts.sessionId, this);
+    this.#sink.externalId(this.#claudeId);
+    this.#setState('starting', 'starting claude');
+    this.#spawn();
+  }
+
+  #args(): string[] {
+    const l = this.#deps.launch;
+    const files = this.#files as SessionFiles;
+    return [
+      ...l.args,
+      ...(this.#resume ? ['--resume', this.#claudeId] : ['--session-id', this.#claudeId]),
+      '--settings',
+      files.settings,
+      ...(files.mcp ? ['--mcp-config', files.mcp] : []),
+      '--permission-mode',
+      NATIVE_MODE_FLAG[this.#mode],
+      ...(this.#opts.model ? ['--model', this.#opts.model] : []),
+    ];
+  }
+
+  #spawn(): void {
+    const gen = ++this.#generation;
+    const l = this.#deps.launch;
+    const env = {
+      ...ptyEnv({ ...process.env, ...this.#opts.env }),
+      ...(l.env ?? {}),
+      [HOOK_TOKEN_ENV]: this.token,
+    };
+    const pty = (this.#deps.spawn ?? spawnPty)({
+      command: l.command,
+      args: this.#args(),
+      cwd: this.#opts.cwd,
+      env,
+      cols: this.#cols,
+      rows: this.#rows,
+    });
+    this.#pty = pty;
+    this.gate.exited = false;
+    this.gate.ready = false;
+    pty.onData((d) => {
+      if (gen === this.#generation) this.#screen.write(d);
+    });
+    void this.#watchReady(gen);
+    pty.onExit(({ exitCode }) => {
+      if (gen !== this.#generation) return;
+      this.gate.exited = true;
+      this.gate.ready = false;
+      this.#failPending('cancelled');
+      this.#log.info('claude exited', { session: this.#opts.sessionId, exitCode });
+      if (!this.#closed)
+        this.#sink.exited(exitCode, exitCode ? `claude exited with code ${exitCode}` : undefined);
+    });
+    this.#deps.terminals.adopt(
+      pty,
+      {
+        sessionId: this.#opts.sessionId,
+        repoId: this.#deps.repoId ?? '',
+        cwd: this.#opts.cwd,
+        title: 'claude',
+        cols: this.#cols,
+        rows: this.#rows,
+        onUserInput: () => {
+          this.gate.lastKeyboardAt = Date.now();
+        },
+        onResize: (cols, rows) => {
+          this.#cols = cols;
+          this.#rows = rows;
+          this.#screen.resize(cols, rows);
+        },
+      },
+      this.#terminalId,
+    );
+  }
+
+  /* ------------------------------------------------------------------ BackendSession */
+
+  /** Rules 1–6 of §4.3. Throws `conflict` with the reason when the gate is closed; never retries. */
+  async prompt(text: string, from: 'desktop' | 'device'): Promise<void> {
+    let clean: string;
+    try {
+      clean = sanitizePrompt(text).text;
+    } catch (e) {
+      throw new RpcFailure('bad_request', (e as Error).message);
+    }
+    await this.#waitUntilReady();
+    const block = this.gate.check(await this.#screen.state(), Date.now());
+    if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
+    this.gate.injecting = true;
+    let confirm: { text: string; from: 'desktop' | 'device'; resolve: () => void } | null = null;
+    try {
+      const plan = planInjection(clean);
+      const confirmed = new Promise<void>((resolve) => {
+        confirm = { text: clean, from, resolve };
+        this.#confirms.add(confirm);
+      });
+      const pty = this.#requirePty();
+      if (plan.lead) pty.write(plan.lead);
+      pty.write(plan.paste);
+      await sleep(this.#timing.settleMs);
+      const again = this.gate.check(await this.#screen.state(), Date.now(), 'enter');
+      if (again) {
+        throw new GateError(
+          'dialog-after-paste',
+          `${BLOCK_MESSAGES[again]}. Your text is in Claude’s input box but was not sent.`,
+        );
+      }
+      this.#requirePty().write(plan.enter);
+      const ok = await Promise.race([
+        confirmed.then(() => true),
+        sleep(this.#timing.confirmMs).then(() => false),
+      ]);
+      if (!ok)
+        throw new GateError('not-confirmed', 'Claude did not confirm the prompt. It may not have been sent.');
+    } catch (e) {
+      if (e instanceof RpcFailure) throw e;
+      const ge = e as GateError;
+      this.#log.warn('prompt not delivered', { session: this.#opts.sessionId, code: ge.code });
+      throw new RpcFailure('agent_failed', ge.message, { gate: ge.code });
+    } finally {
+      if (confirm) this.#confirms.delete(confirm);
+      this.gate.injecting = false;
+    }
+  }
+
+  async #waitUntilReady(): Promise<void> {
+    const deadline = Date.now() + this.#timing.readyMs;
+    // Only startup is waited for; once ready, a dialog or draft is refused at once (rule 1, 4).
+    while (!this.gate.exited && !this.gate.ready && Date.now() < deadline) await sleep(100);
+  }
+
+  /**
+   * SessionStart is skipped when the folder is trusted only after launch (hooks are held back
+   * until trust; observed with claude 2.1.318). So readiness also comes from the screen: an empty
+   * input box and no dialog, stable for a moment. UserPromptSubmit still confirms each delivery.
+   */
+  async #watchReady(gen: number): Promise<void> {
+    let stableSince = 0;
+    while (gen === this.#generation && !this.#closed && !this.gate.exited && !this.gate.ready) {
+      const s = await this.#screen.state();
+      if (s.input.found && !s.dialog && !s.input.draft) {
+        stableSince ||= Date.now();
+        if (Date.now() - stableSince >= READY_STABLE_MS && !this.gate.ready) {
+          this.#log.info('ready from screen (no SessionStart seen)', { session: this.#opts.sessionId });
+          this.gate.ready = true;
+          if (this.#state === 'starting') this.#setState('idle', undefined);
+          return;
+        }
+      } else stableSince = 0;
+      await sleep(150);
+    }
+  }
+
+  /** Esc interrupts a running turn. Never sent while idle: a double Esc opens Claude's rewind panel. */
+  async cancel(): Promise<void> {
+    if (this.#state !== 'running' && this.#state !== 'waiting') return;
+    this.#requirePty().write('\x1b');
+  }
+
+  /**
+   * Claude's mode is a launch flag (`--permission-mode`), so a mode change restarts claude with
+   * `--resume` while it is idle. The user's own shift+tab in the terminal still works too.
+   */
+  async setMode(mode: ApprovalMode): Promise<void> {
+    if (mode === this.#mode) return;
+    if (this.#state === 'running' || this.#state === 'waiting' || this.gate.injecting || this.#perms.size)
+      throw new RpcFailure('conflict', 'Wait until Claude is idle to change its mode');
+    this.#mode = mode;
+    if (!this.#pty || this.#closed) return;
+    const old = this.#pty;
+    this.#generation += 1; // ignore the old process's exit
+    old.kill();
+    this.#resume = true;
+    this.gate.ready = false;
+    this.#setState('starting', 'restarting in the new mode');
+    this.#spawn();
+  }
+
+  async respond(requestId: string, optionId: string): Promise<void> {
+    const p = this.#perms.get(requestId);
+    if (!p) throw new RpcFailure('conflict', 'Already answered in Claude’s terminal');
+    let decision: Record<string, unknown>;
+    if (optionId === OPT_ALLOW || optionId === OPT_ALWAYS) {
+      decision = { behavior: 'allow' };
+      // ExitPlanMode / AskUserQuestion only count as allowed with updatedInput (research §1).
+      if (DIALOG_TOOLS.has(p.toolName)) decision.updatedInput = p.toolInput;
+      if (optionId === OPT_ALWAYS && p.suggestions.length) {
+        // Session only: "always" must never be written to the user's settings files (D34).
+        decision.updatedPermissions = p.suggestions.map((s) => ({ ...obj(s), destination: 'session' }));
+      }
+    } else if (optionId === OPT_DENY) {
+      decision = { behavior: 'deny', message: `Denied from ${APP_NAME}` };
+    } else {
+      throw new RpcFailure('bad_request', 'Unknown option');
+    }
+    this.#perms.delete(requestId);
+    this.gate.permissions.delete(requestId);
+    p.resolve({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
+    if (this.#perms.size === 0) this.#setState('running');
+  }
+
+  /** Hub text (already in the registry's envelope) goes out through asyncRewake, never the keyboard. */
+  async deliverHubMessage(text: string, _fromSessionId: string): Promise<void> {
+    this.#hubQueue.push(text);
+    this.#drainRewake();
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#deps.onClosed?.();
+    this.#failPending('cancelled');
+    this.#rewakeWaiter?.('gone');
+    this.#rewakeWaiter = null;
+    this.#transcript.stop();
+    this.#deps.hooks.unregister(this.#opts.sessionId, this);
+    this.#generation += 1;
+    this.#pty?.kill();
+    this.#deps.terminals.release(this.#terminalId);
+    this.#screen.dispose();
+    await this.#files?.remove().catch(() => {});
+  }
+
+  /* ------------------------------------------------------------------ hooks */
+
+  async onHook(p: HookPayload, signal: AbortSignal): Promise<unknown> {
+    if (this.#closed) return {};
+    const ev = p.hook_event_name;
+    switch (ev) {
+      case 'SessionStart':
+        return this.#onSessionStart(p);
+      case 'UserPromptSubmit':
+        return this.#onPrompt(p);
+      case 'PreToolUse':
+        return this.#onPreTool(p);
+      case 'PermissionRequest':
+        return this.#onPermission(p, signal);
+      case 'PostToolUse':
+      case 'PostToolUseFailure':
+        return this.#onPostTool(p, ev === 'PostToolUseFailure');
+      case 'Notification':
+        if (p.notification_type === 'permission_prompt' && this.#perms.size === 0)
+          this.#setState('waiting', 'needs you in the terminal');
+        return {};
+      case 'SubagentStart':
+        return this.#onSubagentStart(p);
+      case 'SubagentStop':
+        return this.#onSubagentStop(p);
+      case 'Stop':
+        return this.#onStop(p);
+      case 'StopFailure':
+        this.#sink.item('append', {
+          kind: 'system',
+          id: randomUUID(),
+          at: now(),
+          level: 'error',
+          text: oneLine(str(p.error) ?? 'Claude stopped with an error', 300),
+        });
+        this.#endTurn();
+        this.#setState('error', 'stopped with an error');
+        return {};
+      case 'Elicitation':
+        this.gate.elicitations.add(`${str(p.mcp_server_name) ?? ''}:${str(p.message) ?? ''}`);
+        this.#setState('waiting', 'needs you in the terminal');
+        return {};
+      case 'ElicitationResult':
+        this.gate.elicitations.clear();
+        return {};
+      case 'SessionEnd':
+        this.gate.ready = false;
+        this.#endTurn();
+        return {};
+      default:
+        return {};
+    }
+  }
+
+  async onRewake(signal: AbortSignal): Promise<string | null | 'gone'> {
+    if (this.#closed) return 'gone';
+    if (this.#hubQueue.length) return this.#hubQueue.splice(0).join('\n\n');
+    // One waiter at a time: SessionStart and every Stop start a new one; the older one retires.
+    this.#rewakeWaiter?.('gone');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish(null), this.#timing.rewakePollMs);
+      const finish = (r: string | null | 'gone') => {
+        clearTimeout(timer);
+        if (this.#rewakeWaiter === finish) this.#rewakeWaiter = null;
+        resolve(r);
+      };
+      signal.addEventListener('abort', () => finish('gone'));
+      this.#rewakeWaiter = finish;
+    });
+  }
+
+  #drainRewake(): void {
+    if (!this.#rewakeWaiter || !this.#hubQueue.length) return;
+    this.#rewakeWaiter(this.#hubQueue.splice(0).join('\n\n'));
+  }
+
+  #onSessionStart(p: HookPayload): unknown {
+    const sid = str(p.session_id);
+    if (sid && sid !== this.#claudeId) {
+      this.#claudeId = sid;
+      this.#sink.externalId(sid);
+    }
+    const tp = str(p.transcript_path);
+    if (tp) this.#transcript.follow(tp);
+    this.gate.clearDialogs();
+    this.gate.ready = true;
+    this.#resume = true; // any later restart continues this conversation
+    this.#setState('idle', undefined);
+    return {};
+  }
+
+  #onPrompt(p: HookPayload): unknown {
+    const prompt = str(p.prompt) ?? '';
+    const tp = str(p.transcript_path);
+    if (tp) this.#transcript.follow(tp);
+    this.#agentTextThisTurn = false;
+    this.#fallbackTexts.clear();
+    this.#setState('running', 'thinking');
+    if (isSyntheticPrompt(prompt)) return {};
+    let source: 'desktop' | 'device' = 'desktop';
+    let text = prompt;
+    for (const c of this.#confirms) {
+      if (promptMatches(c.text, prompt)) {
+        source = c.from;
+        text = c.text.trimStart();
+        c.resolve();
+        this.#confirms.delete(c);
+        break;
+      }
+    }
+    this.#sink.item('append', { kind: 'user', id: randomUUID(), at: now(), text, source });
+    return {};
+  }
+
+  #sinkFor(agentId: string | undefined): { sink: BackendSink; sessionId: string } {
+    const child = agentId ? this.#children.get(agentId) : undefined;
+    return child
+      ? { sink: child.sink, sessionId: child.id }
+      : { sink: this.#sink, sessionId: this.#opts.sessionId };
+  }
+
+  #onPreTool(p: HookPayload): unknown {
+    const name = str(p.tool_name) ?? 'tool';
+    const input = obj(p.tool_input);
+    const id = str(p.tool_use_id) ?? randomUUID();
+    const agentId = str(p.agent_id);
+    const { sink, sessionId } = this.#sinkFor(agentId);
+    const fp = toolPath(input);
+    const call: ToolCall = {
+      id,
+      sessionId,
+      kind: toolKind(name),
+      title: toolTitle(name, input, this.#opts.cwd),
+      status: 'running',
+      locations: fp ? [{ path: fp }] : undefined,
+      changes: toolChanges(name, input, this.#opts.cwd),
+      startedAt: now(),
+    };
+    this.#calls.set(id, call);
+    this.#preTools.set(toolKey(agentId, name, input), id);
+    if (DIALOG_TOOLS.has(name)) this.gate.dialogTools.set(id, name);
+    sink.toolCall(call);
+    if (!agentId) this.#setState(this.#perms.size ? 'waiting' : 'running', call.title);
+    return {};
+  }
+
+  #onPermission(p: HookPayload, signal: AbortSignal): Promise<unknown> | unknown {
+    const name = str(p.tool_name) ?? 'tool';
+    const input = obj(p.tool_input);
+    const agentId = str(p.agent_id);
+    // AskUserQuestion needs the user's answers, which only the terminal can give.
+    if (name === 'AskUserQuestion') return {};
+    const key = toolKey(agentId, name, input);
+    const toolCallId = this.#preTools.get(key);
+    const suggestions = Array.isArray(p.permission_suggestions) ? p.permission_suggestions : [];
+    const id = randomUUID();
+    const cwd = str(p.cwd) ?? this.#opts.cwd;
+    const fp = toolPath(input);
+    const kind = permissionKind(name, input, this.#opts.cwd);
+    const title =
+      name === 'ExitPlanMode'
+        ? 'Approve Claude’s plan?'
+        : kind === 'shell'
+          ? 'Allow this command?'
+          : kind === 'network'
+            ? 'Allow network access?'
+            : kind === 'outside-repo'
+              ? 'Allow access outside the repo?'
+              : `Allow ${toolTitle(name, input, this.#opts.cwd)}?`;
+    const call = toolCallId ? this.#calls.get(toolCallId) : undefined;
+    const target = this.#sinkFor(agentId);
+    if (call) {
+      call.status = 'awaiting-permission';
+      target.sink.toolCall({ ...call });
+    }
+    return new Promise((resolve) => {
+      const entry: PendingPermission = {
+        key,
+        toolName: name,
+        toolInput: input,
+        suggestions,
+        sink: target.sink,
+        resolve,
+      };
+      this.#perms.set(id, entry);
+      this.gate.permissions.add(id);
+      signal.addEventListener('abort', () => {
+        // Claude closed the request: the terminal answered No/Esc, or the hook timed out.
+        if (this.#perms.get(id) !== entry) return;
+        this.#gone(id, 'answered-elsewhere');
+        resolve({});
+      });
+      this.#sink.permission({
+        id,
+        toolCallId,
+        agentId,
+        title,
+        kind,
+        detail: {
+          command: str(input.command),
+          cwd,
+          url: str(input.url),
+          paths: fp ? [fp] : undefined,
+          tool: name,
+        },
+        options: permissionOptions(suggestions.length > 0),
+        source: 'claude-hook',
+        createdAt: now(),
+      });
+      this.#setState('waiting', 'needs you');
+    });
+  }
+
+  #onPostTool(p: HookPayload, failed: boolean): unknown {
+    const name = str(p.tool_name) ?? 'tool';
+    const input = obj(p.tool_input);
+    const agentId = str(p.agent_id);
+    const key = toolKey(agentId, name, input);
+    // Terminal said Yes: the hook is not cancelled and its late answer is ignored (research §1).
+    for (const [id, perm] of this.#perms) {
+      if (perm.key === key) {
+        this.#gone(id, 'answered-elsewhere');
+        perm.resolve({});
+        break;
+      }
+    }
+    const id = str(p.tool_use_id) ?? this.#preTools.get(key);
+    this.#preTools.delete(key);
+    if (id) this.gate.dialogTools.delete(id);
+    const call = id ? this.#calls.get(id) : undefined;
+    if (call) {
+      this.#calls.delete(call.id);
+      const done: ToolCall = {
+        ...call,
+        status: failed ? (p.is_interrupt === true ? 'cancelled' : 'failed') : 'completed',
+        output: failed ? (str(p.error) ?? call.output) : (responseText(p.tool_response) ?? call.output),
+        endedAt: now(),
+      };
+      this.#sinkFor(agentId).sink.toolCall(done);
+    }
+    if (!agentId && this.#perms.size === 0 && this.#state === 'waiting')
+      this.#setState('running', 'thinking');
+    return {};
+  }
+
+  #onSubagentStart(p: HookPayload): unknown {
+    const agentId = str(p.agent_id);
+    if (!agentId || this.#children.has(agentId)) return {};
+    const childId = this.#sink.subSession(agentId, str(p.agent_type) ?? 'Sub-agent');
+    const sink = this.#sink.childSink(childId);
+    this.#children.set(agentId, { id: childId, sink });
+    sink.state('running');
+    return {};
+  }
+
+  #onSubagentStop(p: HookPayload): unknown {
+    const agentId = str(p.agent_id);
+    const child = agentId ? this.#children.get(agentId) : undefined;
+    if (!child) return {};
+    const last = str(p.last_assistant_message);
+    if (last?.trim()) child.sink.item('append', { kind: 'agent', id: randomUUID(), at: now(), text: last });
+    child.sink.state('done');
+    return {};
+  }
+
+  async #onStop(p: HookPayload): Promise<unknown> {
+    await this.#transcript.poll();
+    const last = str(p.last_assistant_message);
+    // Fallback when the transcript can't be read (format changed, file missing).
+    if (!this.#agentTextThisTurn && last?.trim()) {
+      const item: ChatItem = { kind: 'agent', id: randomUUID(), at: now(), text: last };
+      this.#fallbackTexts.add(last.trim());
+      this.#sink.item('append', item);
+    }
+    this.#endTurn();
+    this.#setState('idle', undefined);
+    return {};
+  }
+
+  /** A turn ended: no dialog can still be open, and stale approval cards are withdrawn. */
+  #endTurn(): void {
+    this.#failPending('cancelled');
+    this.gate.clearDialogs();
+    this.#preTools.clear();
+  }
+
+  #failPending(outcome: 'answered-elsewhere' | 'cancelled'): void {
+    for (const [id, perm] of [...this.#perms]) {
+      this.#gone(id, outcome);
+      perm.resolve({});
+    }
+    for (const c of this.#confirms) this.#confirms.delete(c);
+  }
+
+  #gone(id: string, outcome: 'answered-elsewhere' | 'cancelled'): void {
+    this.#perms.delete(id);
+    this.gate.permissions.delete(id);
+    this.#sink.permissionGone(id, outcome);
+    if (this.#perms.size === 0 && this.#state === 'waiting') this.#setState('running', 'thinking');
+  }
+
+  #setState(state: SessionState, statusLine?: string): void {
+    this.#state = state;
+    this.#sink.state(state, statusLine);
+  }
+
+  #requirePty(): Pty {
+    if (!this.#pty || this.gate.exited) throw new GateError('exited', BLOCK_MESSAGES.exited);
+    return this.#pty;
+  }
+}

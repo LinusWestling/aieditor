@@ -1,0 +1,273 @@
+/**
+ * The PTY input gate for Claude native mode (ARCHITECTURE §4.3, D22).
+ *
+ * The daemon is the only writer of a UI or phone prompt into Claude's PTY. Text typed at the
+ * wrong moment is keyboard-equivalent: pasted text plus Enter with a dialog open approved the
+ * pending command, and a leading `!` ran a shell command with no prompt (research §3). So this
+ * file decides *whether* we may write, and *what* bytes we write. Everything here is pure, so
+ * each rule has its own unit test (test/claude-native-gate.test.ts).
+ *
+ * Rules:
+ *  1. Never write while a dialog may be open (hook state + screen state, refuse when unsure).
+ *  2. Strip control characters (incl. ESC, which could end the bracketed paste early); keep \n, \t.
+ *  3. Prefix a space when the text starts with `!` or `/` (the desktop terminal itself is exempt:
+ *     its keystrokes go straight to the PTY via terminal.write and never through this gate).
+ *  4. Refuse when Claude's input box holds a draft (draft and paste would merge).
+ *  5. Confirm delivery by the matching UserPromptSubmit hook; never retry blindly.
+ *  6. Deliver with bracketed paste + a separate Enter; long text gets one short typed lead line.
+ *  7. Hub messages never come here (asyncRewake instead). 8. Approvals never come here (hook reply).
+ */
+
+export const PASTE_START = '\x1b[200~';
+export const PASTE_END = '\x1b[201~';
+export const ENTER = '\r';
+/** Claude Code collapses pastes over 800 chars or 3 lines (research §3). */
+export const LONG_PASTE_CHARS = 800;
+export const LONG_PASTE_LINES = 3;
+/** Typed before a long paste so the model reads the paste as the request (effect unverified). */
+export const LONG_PASTE_LEAD = 'Do what the pasted text asks: ';
+export const MAX_PROMPT_CHARS = 100_000;
+/** The desktop user typed into Claude's terminal this recently: don't interleave with them. */
+export const TYPING_QUIET_MS = 1500;
+
+/* ------------------------------------------------------------------ rules 2 + 3 */
+
+export interface SanitizeResult {
+  text: string;
+  /** What was changed, for the log (never the text itself). */
+  stripped: number;
+  prefixedSpace: boolean;
+}
+
+/**
+ * Rules 2 and 3. Removes every C0 control except \n and \t (so ESC, BEL, NUL, backspace, \r, …),
+ * DEL, and C1 controls (0x80–0x9f, which some terminals treat as CSI). Normalises CRLF / CR to \n.
+ * Drops leading blank lines, then prefixes one space when the first character is `!` or `/`.
+ * Throws on empty or oversize text.
+ */
+export function sanitizePrompt(input: string): SanitizeResult {
+  if (input.length > MAX_PROMPT_CHARS)
+    throw new GateError('too-long', 'The prompt is too long for the terminal');
+  const normalised = input.replace(/\r\n?/g, '\n');
+  let stripped = 0;
+  let out = '';
+  for (const ch of normalised) {
+    const c = ch.codePointAt(0) ?? 0;
+    const control = (c < 0x20 && ch !== '\n' && ch !== '\t') || c === 0x7f || (c >= 0x80 && c <= 0x9f);
+    if (control) stripped += 1;
+    else out += ch;
+  }
+  // Leading newlines/tabs carry no meaning and would hide a `!` / `/` from rule 3.
+  out = out.replace(/^[\n\t]+/, '').replace(/\s+$/, '');
+  if (!out.trim()) throw new GateError('empty', 'Nothing to send');
+  const prefixedSpace = out.startsWith('!') || out.startsWith('/');
+  if (prefixedSpace) out = ` ${out}`;
+  return { text: out, stripped, prefixedSpace };
+}
+
+/* ------------------------------------------------------------------ rule 6 */
+
+export interface InjectionPlan {
+  /** Plain keystrokes typed first (only for long text), or ''. */
+  lead: string;
+  /** The bracketed paste, markers included. */
+  paste: string;
+  /** Written separately after the gate is re-checked. */
+  enter: string;
+}
+
+/** Rule 6. `text` must come from `sanitizePrompt` (no ESC, so it can't end the paste early). */
+export function planInjection(text: string): InjectionPlan {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rule 6 refuses control characters
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text))
+    throw new GateError('unsafe', 'Unsanitised text reached the gate');
+  const long = text.length > LONG_PASTE_CHARS || text.split('\n').length > LONG_PASTE_LINES;
+  return { lead: long ? LONG_PASTE_LEAD : '', paste: `${PASTE_START}${text}${PASTE_END}`, enter: ENTER };
+}
+
+/* ------------------------------------------------------------------ screen state (rules 1 + 4) */
+
+/**
+ * One visible row of the headless terminal. `dim[i]` is true when text[i] is drawn dim (placeholder),
+ * `bg[i]` when it has a non-default background (Claude draws past prompts on a grey band).
+ */
+export interface ScreenRow {
+  text: string;
+  dim: boolean[];
+  bg?: boolean[];
+}
+
+export interface ScreenState {
+  /** The dialog marker found on screen, or null. */
+  dialog: string | null;
+  /** Claude's input box: found, and its non-placeholder text. */
+  input: { found: boolean; draft: string };
+}
+
+/**
+ * Markers of dialogs that a stray Enter would answer. Real Claude Code 2.x wording (research) and
+ * W0's fake TUI. Scanned over the whole visible screen: a false positive only refuses (fails closed).
+ */
+export const DIALOG_MARKERS: { name: string; re: RegExp }[] = [
+  { name: 'permission', re: /Do you want to (proceed|make this edit|create|allow|run)/i },
+  { name: 'options', re: /^[\s│|]*[❯›>]\s*1\.\s+\S/ },
+  { name: 'esc-to-cancel', re: /Esc to cancel/i },
+  { name: 'enter-to-confirm', re: /Enter to (confirm|select)/i },
+  { name: 'trust', re: /Do you trust the files in this folder/i },
+  { name: 'plan', re: /Would you like to proceed\?/i },
+  { name: 'question', re: /\bChoose an option\b|\bSelect an option\b/i },
+];
+
+const RULE = /^[\s]*[╭╰├└┌]?─{8,}/;
+/** Claude Code 2.1.318 draws `❯` followed by a NO-BREAK SPACE (U+00A0), older builds `> `. */
+const PROMPT = /^(\s*[│|]?\s*)([>❯])([ \u00a0]|$)/;
+/** A highlighted choice in a selector without numbers, e.g. the trust dialog's `❯ No, exit`. */
+const SELECTOR = /^[\s│|]*❯[ \u00a0]+\S/;
+
+export function analyzeScreen(rows: ScreenRow[]): ScreenState {
+  let dialog: string | null = null;
+  for (const r of rows) {
+    const m = DIALOG_MARKERS.find((d) => d.re.test(r.text));
+    if (m) {
+      dialog = m.name;
+      break;
+    }
+  }
+  const input = findInput(rows);
+  if (!dialog) {
+    // Any other `❯ text` row is a selector cursor: only the input box's own row may have one.
+    // Past prompts in the transcript also start with `❯ ` but sit on a coloured band.
+    const sel = rows.findIndex(
+      (r, i) => i !== input.row && SELECTOR.test(r.text) && !r.bg?.[r.text.indexOf('❯')],
+    );
+    if (sel >= 0) dialog = 'selector';
+  }
+  return { dialog, input: { found: input.found, draft: input.draft } };
+}
+
+/**
+ * Finds the input box: the lowest prompt row (`> ` or `❯ `) with a horizontal rule just above it,
+ * then collects rows until the closing rule. Only non-dim characters count as draft, so the dim
+ * placeholder ("Try …") is not a draft. Border characters are ignored.
+ */
+function findInput(rows: ScreenRow[]): { found: boolean; draft: string; row: number } {
+  for (let i = rows.length - 1; i > 0; i -= 1) {
+    const row = rows[i] as ScreenRow;
+    const m = PROMPT.exec(row.text);
+    if (!m || !RULE.test((rows[i - 1] as ScreenRow).text)) continue;
+    const end = rows.findIndex((r, j) => j > i && RULE.test(r.text));
+    if (end < 0) continue;
+    const parts: string[] = [];
+    for (let j = i; j < end; j += 1) parts.push(visible(rows[j] as ScreenRow, j === i ? m[0].length : 0));
+    const draft = parts
+      .join('\n')
+      .replace(/[│|]\s*$/gm, '')
+      .replace(/\u00a0/g, ' ')
+      .trim();
+    return { found: true, draft, row: i };
+  }
+  return { found: false, draft: '', row: -1 };
+}
+
+function visible(row: ScreenRow, from: number): string {
+  let s = '';
+  for (let k = from; k < row.text.length; k += 1) s += row.dim[k] ? ' ' : row.text[k];
+  return s;
+}
+
+/* ------------------------------------------------------------------ hook state (rule 1) + decision */
+
+export type GateBlock =
+  | 'exited'
+  | 'not-ready'
+  | 'permission-pending'
+  | 'elicitation-pending'
+  | 'dialog-tool'
+  | 'screen-dialog'
+  | 'screen-unknown'
+  | 'draft'
+  | 'typing'
+  | 'busy';
+
+export const BLOCK_MESSAGES: Record<GateBlock, string> = {
+  exited: 'Claude has exited',
+  'not-ready': 'Claude is still starting (or waiting for its startup prompt in the terminal)',
+  'permission-pending': 'Claude is waiting for an approval: answer it first',
+  'elicitation-pending': 'Claude is asking for input in the terminal: answer it first',
+  'dialog-tool': 'Claude is showing a question or plan in the terminal: answer it first',
+  'screen-dialog': 'Claude’s terminal shows a dialog: answer it there first',
+  'screen-unknown': 'Can’t read Claude’s input box, so the prompt was not sent',
+  draft: 'Claude’s input box has an unsent draft: send or clear it in the terminal first',
+  typing: 'Someone is typing in Claude’s terminal',
+  busy: 'Another prompt is being delivered',
+};
+
+/** Tools whose terminal dialog no PermissionRequest announces (research §1 gaps). */
+export const DIALOG_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+export type GateErrorCode =
+  | GateBlock
+  | 'empty'
+  | 'too-long'
+  | 'unsafe'
+  | 'not-confirmed'
+  | 'dialog-after-paste';
+
+export class GateError extends Error {
+  readonly code: GateErrorCode;
+  constructor(code: GateErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/**
+ * Hook-derived state the gate needs (rule 1). The backend feeds it from hook events; the gate
+ * itself never trusts a single source: `check` also needs a readable, dialog-free screen.
+ */
+export class GateState {
+  ready = false;
+  exited = false;
+  injecting = false;
+  lastKeyboardAt = 0;
+  readonly permissions = new Set<string>();
+  readonly elicitations = new Set<string>();
+  /** tool_use_id → tool name, for AskUserQuestion / ExitPlanMode between Pre and PostToolUse. */
+  readonly dialogTools = new Map<string, string>();
+
+  /** Rule 1 + 4. `phase: 'enter'` is the re-check before Enter, when our own paste is the draft. */
+  check(screen: ScreenState, now: number, phase: 'paste' | 'enter' = 'paste'): GateBlock | null {
+    if (this.exited) return 'exited';
+    if (!this.ready) return 'not-ready';
+    if (phase === 'paste' && this.injecting) return 'busy';
+    if (this.permissions.size > 0) return 'permission-pending';
+    if (this.elicitations.size > 0) return 'elicitation-pending';
+    if (this.dialogTools.size > 0) return 'dialog-tool';
+    if (screen.dialog) return 'screen-dialog';
+    if (!screen.input.found) return 'screen-unknown';
+    if (phase === 'paste' && screen.input.draft) return 'draft';
+    if (now - this.lastKeyboardAt < TYPING_QUIET_MS) return 'typing';
+    return null;
+  }
+
+  /** A turn ended or the session restarted: nothing can still be pending in the terminal. */
+  clearDialogs(): void {
+    this.permissions.clear();
+    this.elicitations.clear();
+    this.dialogTools.clear();
+  }
+}
+
+/* ------------------------------------------------------------------ rule 5 */
+
+/** Whitespace-insensitive compare used to match our paste against the UserPromptSubmit prompt. */
+export function promptMatches(sent: string, hookPrompt: string): boolean {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const a = norm(sent);
+  const b = norm(hookPrompt);
+  if (!a || !b) return false;
+  if (b.includes(a)) return true;
+  // Long pastes may reach the hook collapsed or with the typed lead line in front.
+  const head = a.slice(0, 64);
+  return b.includes(head) || /\[Pasted text #\d+/.test(b);
+}

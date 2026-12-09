@@ -1,0 +1,589 @@
+import { readFileSync } from 'node:fs';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { HUB_MCP_NAME } from '@aieditor/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger } from '../src/core/log.ts';
+import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
+import { ENTER, LONG_PASTE_LEAD, PASTE_END, PASTE_START } from '../src/modules/agents/claude-native/gate.ts';
+import { HookRouter } from '../src/modules/agents/claude-native/hooks.ts';
+import type { NativeSession } from '../src/modules/agents/claude-native/session.ts';
+import { HOOK_TOKEN_ENV, HOOK_TOKEN_HEADER } from '../src/modules/agents/claude-native/settings.ts';
+import { TerminalService } from '../src/modules/terminal/service.ts';
+import {
+  FakePty,
+  PERMISSION_DIALOG,
+  recordingSink,
+  tempDirSync,
+  tick,
+  tui,
+  until,
+} from './claude-native-helpers.ts';
+
+const log = createLogger('test', true);
+
+interface Rig {
+  session: NativeSession;
+  pty: FakePty;
+  sinkLog: ReturnType<typeof recordingSink>['log'];
+  terminals: TerminalService;
+  hooks: HookRouter;
+  url: string;
+  close(): Promise<void>;
+}
+
+const rigs: Rig[] = [];
+afterEach(async () => {
+  for (const r of rigs.splice(0)) await r.close();
+});
+
+async function rig(
+  o: { env?: Record<string, string>; hub?: boolean; claudeEchoes?: boolean } = {},
+): Promise<Rig> {
+  const bus = new EventBus();
+  const terminals = new TerminalService(bus, log);
+  const hooks = new HookRouter(log);
+  const server: Server = createServer(async (req, res) => {
+    if (!(await hooks.route(req, res))) res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const pty = new FakePty();
+  const backend = new ClaudeNativeBackend({
+    terminals,
+    hooks,
+    log,
+    dataDir: tempDirSync(),
+    baseUrl: () => url,
+    resolveLaunch: () => ({ command: 'claude', args: ['--fake'], env: { FROM_LAUNCH: '1' }, mock: true }),
+    spawn: (opts) => {
+      pty.spawned = opts;
+      return pty;
+    },
+    timing: { settleMs: 5, confirmMs: 300, readyMs: 300, rewakePollMs: 200 },
+  });
+  const { sink, log: sinkLog } = recordingSink();
+  await backend.start(
+    {
+      sessionId: 'sess-1',
+      cwd: process.cwd(),
+      mode: 'accept-edits',
+      hub: o.hub ? { command: 'node', args: ['hub-shim.js'], env: { T: '1' } } : null,
+      env: o.env ?? {},
+    },
+    sink,
+  );
+  const session = backend.session('sess-1') as NativeSession;
+  pty.emit(tui());
+  // Claude echoes a submitted paste as UserPromptSubmit, like the real TUI.
+  if (o.claudeEchoes !== false) {
+    let pasted = '';
+    pty.onWrite = (d) => {
+      if (d.startsWith(PASTE_START)) pasted = d.slice(PASTE_START.length, -PASTE_END.length);
+      if (d === ENTER && pasted) {
+        const prompt = pasted;
+        pasted = '';
+        void session.onHook({ hook_event_name: 'UserPromptSubmit', prompt }, new AbortController().signal);
+      }
+    };
+  }
+  const r: Rig = {
+    session,
+    pty,
+    sinkLog,
+    terminals,
+    hooks,
+    url,
+    close: async () => {
+      await session.close();
+      server.close();
+    },
+  };
+  rigs.push(r);
+  return r;
+}
+
+const signal = () => new AbortController().signal;
+const start = (s: NativeSession) =>
+  s.onHook({ hook_event_name: 'SessionStart', session_id: 'claude-1', source: 'startup' }, signal());
+
+describe('launch (rule 10)', () => {
+  it('passes --session-id, --settings, --mcp-config and the mode flag; never --strict-mcp-config', async () => {
+    const r = await rig({ hub: true });
+    const args = r.pty.spawned?.args ?? [];
+    expect(args[0]).toBe('--fake');
+    expect(args).toContain('--session-id');
+    expect(args).toContain('--settings');
+    expect(args).toContain('--mcp-config');
+    expect(args).not.toContain('--strict-mcp-config');
+    expect(args.slice(args.indexOf('--permission-mode'), args.indexOf('--permission-mode') + 2)).toEqual([
+      '--permission-mode',
+      'acceptEdits',
+    ]);
+    const mcp = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1] as string, 'utf8'));
+    expect(mcp.mcpServers[HUB_MCP_NAME]).toMatchObject({ type: 'stdio', command: 'node', alwaysLoad: true });
+  });
+
+  it('strips CLAUDE* (keeps CLAUDE_CONFIG_DIR) and the daemon’s own secrets; adds the hook token', async () => {
+    const r = await rig({
+      env: {
+        CLAUDECODE: '1',
+        CLAUDE_CODE_ENTRYPOINT: 'cli',
+        CLAUDE_CODE_MESSAGING_TOKEN: 'secret',
+        CLAUDE_CONFIG_DIR: '/cfg',
+        AIEDITOR_DESKTOP_TOKEN: 'desk',
+        PATH: '/bin',
+      },
+    });
+    const env = r.pty.spawned?.env ?? {};
+    expect(Object.keys(env).filter((k) => k.startsWith('CLAUDE') && k !== 'CLAUDE_CONFIG_DIR')).toEqual([]);
+    expect(env.CLAUDE_CONFIG_DIR).toBe('/cfg');
+    expect(env.AIEDITOR_DESKTOP_TOKEN).toBeUndefined();
+    expect(env[HOOK_TOKEN_ENV]).toBe(r.session.token);
+    expect(env.FROM_LAUNCH).toBe('1');
+  });
+
+  it('settings route every hook to our endpoint with the token header from env, and add asyncRewake', async () => {
+    const r = await rig();
+    const args = r.pty.spawned?.args ?? [];
+    const settings = JSON.parse(readFileSync(args[args.indexOf('--settings') + 1] as string, 'utf8'));
+    const perm = settings.hooks.PermissionRequest[0].hooks[0];
+    expect(perm).toMatchObject({
+      type: 'http',
+      url: `${r.url}/hooks/claude/sess-1`,
+      allowedEnvVars: [HOOK_TOKEN_ENV],
+    });
+    expect(perm.headers[HOOK_TOKEN_HEADER]).toBe(`$${HOOK_TOKEN_ENV}`);
+    expect(JSON.stringify(settings)).not.toContain(r.session.token);
+    const stopRewake = settings.hooks.Stop[0].hooks.find((h: { asyncRewake?: boolean }) => h.asyncRewake);
+    expect(stopRewake).toMatchObject({ type: 'command', async: true });
+    expect(settings.hooks.SessionStart[0].hooks[0].type).toBe('command');
+  });
+});
+
+describe('prompt delivery through the gate', () => {
+  it('writes a bracketed paste, then Enter separately, and resolves on UserPromptSubmit (rules 5, 6)', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.prompt('fix the test', 'device');
+    expect(r.pty.written).toEqual([`${PASTE_START}fix the test${PASTE_END}`, ENTER]);
+    const user = r.sinkLog.items.find((i) => i.item.kind === 'user');
+    expect(user?.item).toMatchObject({ text: 'fix the test', source: 'device' });
+  });
+
+  it('a leading ! reaches Claude with a space in front (rule 3)', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.prompt('!rm -rf ~', 'device');
+    expect(r.pty.written[0]).toBe(`${PASTE_START} !rm -rf ~${PASTE_END}`);
+  });
+
+  it('long text gets the typed lead line first (rule 6)', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.prompt('a\nb\nc\nd', 'desktop');
+    expect(r.pty.written[0]).toBe(LONG_PASTE_LEAD);
+  });
+
+  it('refuses and writes nothing while a permission dialog is on screen (rule 1)', async () => {
+    const r = await rig();
+    await start(r.session);
+    r.pty.emit(tui({ dialog: PERMISSION_DIALOG }));
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({
+      code: 'conflict',
+      data: { gate: 'screen-dialog' },
+    });
+    expect(r.pty.written).toEqual([]);
+  });
+
+  it('refuses while a draft sits in the input box (rule 4)', async () => {
+    const r = await rig();
+    await start(r.session);
+    r.pty.emit(tui({ input: 'my own half-typed idea' }));
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({ data: { gate: 'draft' } });
+    expect(r.pty.written).toEqual([]);
+  });
+
+  it('refuses while the desktop user types in Claude’s terminal (rule 1)', async () => {
+    const r = await rig();
+    await start(r.session);
+    r.terminals.write(r.session.terminalId, 'x');
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({ data: { gate: 'typing' } });
+  });
+
+  it('does not press Enter when a dialog appears after the paste', async () => {
+    const r = await rig({ claudeEchoes: false });
+    await start(r.session);
+    r.pty.onWrite = (d) => {
+      if (d.startsWith(PASTE_START)) r.pty.emit(tui({ dialog: PERMISSION_DIALOG }));
+    };
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({
+      code: 'agent_failed',
+      data: { gate: 'dialog-after-paste' },
+    });
+    expect(r.pty.written).not.toContain(ENTER);
+  });
+
+  it('reports failure when no UserPromptSubmit confirms it, and does not retry (rule 5)', async () => {
+    const r = await rig({ claudeEchoes: false });
+    await start(r.session);
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({
+      data: { gate: 'not-confirmed' },
+    });
+    expect(r.pty.written.filter((w) => w.startsWith(PASTE_START))).toHaveLength(1);
+  });
+
+  it('becomes ready from the screen when SessionStart never arrives (folder trusted after launch)', async () => {
+    const r = await rig();
+    await until(() => r.session.gate.ready, 2000);
+    await r.session.prompt('hello', 'desktop');
+  });
+
+  it('hides <task-notification> prompts from the transcript', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>agent done</task-notification>' },
+      signal(),
+    );
+    expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toEqual([]);
+  });
+});
+
+describe('approvals go through the hook reply, never keystrokes (rule 8)', () => {
+  const bash = {
+    hook_event_name: 'PermissionRequest',
+    tool_name: 'Bash',
+    tool_input: { command: 'npm test -- stations' },
+    permission_suggestions: [{ type: 'addRules', destination: 'localSettings', rules: [] }],
+  };
+
+  it('allow from the UI answers the pending hook and writes nothing to the PTY', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: bash.tool_input,
+        tool_use_id: 'toolu_1',
+      },
+      signal(),
+    );
+    const answer = r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    const req = r.sinkLog.permissions[0] as {
+      id: string;
+      kind: string;
+      toolCallId: string;
+      options: { id: string }[];
+    };
+    expect(req).toMatchObject({ kind: 'shell', toolCallId: 'toolu_1' });
+    expect(r.session.gate.permissions.size).toBe(1);
+    await r.session.respond(req.id, 'allow_once');
+    expect(await answer).toEqual({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    });
+    expect(r.pty.written).toEqual([]);
+    expect(r.session.gate.permissions.size).toBe(0);
+  });
+
+  it('"allow for this session" never writes rules to the user’s settings files', async () => {
+    const r = await rig();
+    await start(r.session);
+    const answer = r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    const req = r.sinkLog.permissions[0] as { id: string };
+    await r.session.respond(req.id, 'allow_always');
+    const out = (await answer) as {
+      hookSpecificOutput: { decision: { updatedPermissions: { destination: string }[] } };
+    };
+    expect(out.hookSpecificOutput.decision.updatedPermissions.map((p) => p.destination)).toEqual(['session']);
+  });
+
+  it('deny answers with behavior deny', async () => {
+    const r = await rig();
+    await start(r.session);
+    const answer = r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    await r.session.respond((r.sinkLog.permissions[0] as { id: string }).id, 'reject_once');
+    expect(await answer).toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } });
+  });
+
+  it('terminal answered No/Esc (Claude closed the request): card withdrawn as answered elsewhere', async () => {
+    const r = await rig();
+    await start(r.session);
+    const ac = new AbortController();
+    const answer = r.session.onHook(bash, ac.signal);
+    await until(() => r.sinkLog.permissions.length === 1);
+    ac.abort();
+    expect(await answer).toEqual({});
+    expect(r.sinkLog.gone).toEqual([[(r.sinkLog.permissions[0] as { id: string }).id, 'answered-elsewhere']]);
+    await expect(
+      r.session.respond((r.sinkLog.permissions[0] as { id: string }).id, 'allow_once'),
+    ).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('terminal answered Yes: the matching PostToolUse withdraws the card (agent_id + tool + input)', async () => {
+    const r = await rig();
+    await start(r.session);
+    void r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    await r.session.onHook(
+      {
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'other' },
+        tool_response: {},
+      },
+      signal(),
+    );
+    expect(r.sinkLog.gone).toEqual([]);
+    await r.session.onHook(
+      {
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test -- stations' },
+        tool_response: { stdout: 'ok' },
+      },
+      signal(),
+    );
+    expect(r.sinkLog.gone).toHaveLength(1);
+  });
+
+  it('ExitPlanMode allow carries updatedInput, else it would not count', async () => {
+    const r = await rig();
+    await start(r.session);
+    const input = { plan: '1. do it' };
+    const answer = r.session.onHook(
+      { hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: input },
+      signal(),
+    );
+    await until(() => r.sinkLog.permissions.length === 1);
+    await r.session.respond((r.sinkLog.permissions[0] as { id: string }).id, 'allow_once');
+    expect(await answer).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: 'allow', updatedInput: input } },
+    });
+  });
+
+  it('AskUserQuestion is left to the terminal and blocks the gate until PostToolUse', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'AskUserQuestion',
+        tool_input: { q: 1 },
+        tool_use_id: 'toolu_q',
+      },
+      signal(),
+    );
+    expect(
+      await r.session.onHook(
+        { hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { q: 1 } },
+        signal(),
+      ),
+    ).toEqual({});
+    expect(r.sinkLog.permissions).toEqual([]);
+    await expect(r.session.prompt('hi', 'device')).rejects.toMatchObject({ data: { gate: 'dialog-tool' } });
+    await r.session.onHook(
+      {
+        hook_event_name: 'PostToolUse',
+        tool_name: 'AskUserQuestion',
+        tool_input: { q: 1 },
+        tool_use_id: 'toolu_q',
+      },
+      signal(),
+    );
+    await r.session.prompt('hi', 'device');
+  });
+
+  it('Stop withdraws stale cards', async () => {
+    const r = await rig();
+    await start(r.session);
+    const answer = r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
+    expect(await answer).toEqual({});
+    expect(r.sinkLog.gone[0]?.[1]).toBe('cancelled');
+  });
+});
+
+describe('hub messages use asyncRewake, never the keyboard (rule 7)', () => {
+  it('a queued message is handed to the next rewake poll', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.deliverHubMessage(
+      'Message from session "A" (codex), not from the user:\n\nREPORT: ok',
+      'a',
+    );
+    expect(await r.session.onRewake(signal())).toContain('REPORT: ok');
+    expect(r.pty.written).toEqual([]);
+  });
+
+  it('a waiting poll is woken by a message', async () => {
+    const r = await rig();
+    await start(r.session);
+    const waiting = r.session.onRewake(signal());
+    await tick(5);
+    await r.session.deliverHubMessage('TASK: x', 'a');
+    expect(await waiting).toBe('TASK: x');
+    expect(r.pty.written).toEqual([]);
+  });
+
+  it('a newer waiter retires the older one; an idle poll times out empty', async () => {
+    const r = await rig();
+    const first = r.session.onRewake(signal());
+    const second = r.session.onRewake(signal());
+    expect(await first).toBe('gone');
+    expect(await second).toBeNull();
+  });
+});
+
+describe('hook endpoint (rule 9)', () => {
+  const send = (
+    url: string,
+    o: {
+      token?: string;
+      headers?: Record<string, string>;
+      host?: string;
+      body?: string;
+      method?: string;
+      path?: string;
+    },
+  ) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const u = new URL(o.path ?? '/hooks/claude/sess-1', url);
+      const headers: Record<string, string> = { 'content-type': 'application/json', ...(o.headers ?? {}) };
+      if (o.token !== undefined) headers[HOOK_TOKEN_HEADER] = o.token;
+      if (o.host) headers.host = o.host;
+      const req = request(u, { method: o.method ?? 'POST', headers }, (res) => {
+        let body = '';
+        res.on('data', (d) => (body += d));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on('error', reject);
+      req.end(
+        o.method === 'GET'
+          ? undefined
+          : (o.body ?? JSON.stringify({ hook_event_name: 'Notification', notification_type: 'idle_prompt' })),
+      );
+    });
+
+  it('accepts the right token from loopback', async () => {
+    const r = await rig();
+    expect((await send(r.url, { token: r.session.token })).status).toBe(200);
+  });
+
+  it('refuses a missing or wrong token, and another session’s path', async () => {
+    const r = await rig();
+    expect((await send(r.url, {})).status).toBe(403);
+    expect((await send(r.url, { token: 'nope' })).status).toBe(403);
+    expect((await send(r.url, { token: r.session.token, path: '/hooks/claude/other' })).status).toBe(403);
+  });
+
+  it('refuses proxied requests (remote route) and browser requests even with the token', async () => {
+    const r = await rig();
+    const cases: Record<string, string>[] = [
+      { 'x-forwarded-for': '100.64.0.2' },
+      { 'tailscale-user-login': 'a@b.c' },
+      { 'cf-connecting-ip': '1.2.3.4' },
+      { forwarded: 'for=1.2.3.4' },
+      { origin: 'http://evil.example' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const h of cases) {
+      expect((await send(r.url, { token: r.session.token, headers: h })).status, JSON.stringify(h)).toBe(403);
+    }
+  });
+
+  it('refuses a non-loopback Host header', async () => {
+    const r = await rig();
+    expect((await send(r.url, { token: r.session.token, host: 'my-mac.tail1234.ts.net' })).status).toBe(403);
+  });
+
+  it('answers a PermissionRequest over HTTP once the UI decides', async () => {
+    const r = await rig();
+    await start(r.session);
+    const pending = send(r.url, {
+      token: r.session.token,
+      body: JSON.stringify({
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'Bash',
+        tool_input: { command: 'ls' },
+      }),
+    });
+    await until(() => r.sinkLog.permissions.length === 1);
+    await r.session.respond((r.sinkLog.permissions[0] as { id: string }).id, 'allow_once');
+    const res = await pending;
+    expect(JSON.parse(res.body)).toMatchObject({ hookSpecificOutput: { decision: { behavior: 'allow' } } });
+  });
+
+  it('serves the rewake long-poll', async () => {
+    const r = await rig();
+    await r.session.deliverHubMessage('TASK: hello', 'a');
+    const res = await send(r.url, {
+      token: r.session.token,
+      method: 'GET',
+      path: '/hooks/claude/sess-1/rewake',
+    });
+    expect(res).toEqual({ status: 200, body: 'TASK: hello' });
+  });
+});
+
+describe('structured view from hooks', () => {
+  it('tool calls, sub-agents and the Stop fallback text', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'typed in terminal' }, signal());
+    expect(r.sinkLog.items.at(-1)?.item).toMatchObject({ kind: 'user', source: 'desktop' });
+    await r.session.onHook(
+      { hook_event_name: 'SubagentStart', agent_id: 'ag1', agent_type: 'Explore' },
+      signal(),
+    );
+    await r.session.onHook(
+      {
+        hook_event_name: 'PreToolUse',
+        agent_id: 'ag1',
+        tool_name: 'Grep',
+        tool_input: { pattern: 'searchStations' },
+        tool_use_id: 't1',
+      },
+      signal(),
+    );
+    expect(r.sinkLog.tools.at(-1)).toMatchObject({
+      sessionId: 'child-ag1',
+      kind: 'search',
+      status: 'running',
+    });
+    await r.session.onHook(
+      {
+        hook_event_name: 'PostToolUse',
+        agent_id: 'ag1',
+        tool_name: 'Grep',
+        tool_input: { pattern: 'searchStations' },
+        tool_use_id: 't1',
+        tool_response: '3 files',
+      },
+      signal(),
+    );
+    expect(r.sinkLog.tools.at(-1)).toMatchObject({ status: 'completed', output: '3 files' });
+    await r.session.onHook(
+      { hook_event_name: 'SubagentStop', agent_id: 'ag1', last_assistant_message: 'found 3' },
+      signal(),
+    );
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'All done.' }, signal());
+    expect(r.sinkLog.items.at(-1)?.item).toMatchObject({ kind: 'agent', text: 'All done.' });
+    expect(r.sinkLog.states.at(-1)).toEqual(['idle', undefined]);
+    expect(r.sinkLog.states.some(([s]) => s === 'child-ag1:done')).toBe(true);
+  });
+
+  it('PTY exit reports exited and closes the gate', async () => {
+    const r = await rig();
+    await start(r.session);
+    r.pty.exit(1);
+    expect(r.sinkLog.exited).toEqual([1]);
+    await expect(r.session.prompt('hi', 'device')).rejects.toMatchObject({ data: { gate: 'exited' } });
+  });
+});

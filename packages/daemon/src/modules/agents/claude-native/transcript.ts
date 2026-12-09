@@ -1,0 +1,135 @@
+import { open } from 'node:fs/promises';
+
+/**
+ * Best-effort reader for Claude Code's transcript JSONL (research §2). The format is internal
+ * and changes between versions, so hooks stay the primary source; this only adds the agent's
+ * prose and thinking, which no hook carries live. Rules:
+ *  - unknown record types, malformed lines and unexpected shapes are ignored, never fatal;
+ *  - user records are skipped: prompts come from UserPromptSubmit, tool results from PostToolUse;
+ *  - `<task-notification>` prompts (synthetic, from background sub-agents) are never shown;
+ *  - sidechain (sub-agent) records are skipped here.
+ */
+
+export type TranscriptEntry =
+  | { kind: 'agent'; id: string; at: string; text: string }
+  | { kind: 'thought'; id: string; at: string; text: string };
+
+/** Parse one JSONL line. Returns [] for anything we don't understand. */
+export function parseTranscriptLine(line: string): TranscriptEntry[] {
+  let rec: unknown;
+  try {
+    rec = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  if (!rec || typeof rec !== 'object') return [];
+  const r = rec as Record<string, unknown>;
+  if (r.type !== 'assistant' || r.isSidechain === true) return [];
+  const msg = r.message as Record<string, unknown> | undefined;
+  const content = msg?.content;
+  if (!Array.isArray(content)) return [];
+  const base = typeof r.uuid === 'string' ? r.uuid : typeof msg?.id === 'string' ? msg.id : null;
+  if (!base) return [];
+  const at = typeof r.timestamp === 'string' ? r.timestamp : new Date().toISOString();
+  const out: TranscriptEntry[] = [];
+  content.forEach((b, i) => {
+    if (!b || typeof b !== 'object') return;
+    const block = b as Record<string, unknown>;
+    if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+      out.push({ kind: 'agent', id: `${base}:${i}`, at, text: block.text });
+    } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+      out.push({ kind: 'thought', id: `${base}:${i}`, at, text: block.thinking });
+    }
+  });
+  return out;
+}
+
+/** True for prompts Claude Code injects itself (background task completion), not the user's. */
+export function isSyntheticPrompt(prompt: string): boolean {
+  return prompt.trimStart().startsWith('<task-notification>');
+}
+
+const MAX_CHUNK = 8 * 1024 * 1024;
+
+/** Tails one transcript file by polling its size (cheap, and works where fs.watch is flaky). */
+export class TranscriptTail {
+  #path: string | null = null;
+  #offset = 0;
+  #timer: NodeJS.Timeout | null = null;
+  #inFlight: Promise<void> | null = null;
+  readonly #seen = new Set<string>();
+  readonly #onEntry: (e: TranscriptEntry) => void;
+  readonly #intervalMs: number;
+
+  constructor(onEntry: (e: TranscriptEntry) => void, intervalMs = 400) {
+    this.#onEntry = onEntry;
+    this.#intervalMs = intervalMs;
+  }
+
+  get path(): string | null {
+    return this.#path;
+  }
+
+  /** Follow `file` (from a hook's `transcript_path`). A new path (e.g. after /clear) restarts at 0. */
+  follow(file: string): void {
+    if (file === this.#path) return;
+    this.#path = file;
+    this.#offset = 0;
+    this.#timer ??= setInterval(() => void this.poll(), this.#intervalMs);
+    void this.poll();
+  }
+
+  /** Read whatever was appended. Public so hooks (Stop) can force a read before using the result. */
+  poll(): Promise<void> {
+    // A caller (Stop) must see everything appended so far: join a read in progress, then read again.
+    const run = async () => {
+      if (this.#inFlight) await this.#inFlight;
+      await this.#read();
+    };
+    const p = run();
+    this.#inFlight = p.finally(() => {
+      if (this.#inFlight === p) this.#inFlight = null;
+    });
+    return p;
+  }
+
+  async #read(): Promise<void> {
+    if (!this.#path) return;
+    const file = this.#path;
+    try {
+      const fh = await open(file, 'r');
+      try {
+        const { size } = await fh.stat();
+        if (size < this.#offset) this.#offset = 0;
+        if (size === this.#offset) return;
+        const buf = Buffer.alloc(Math.min(size - this.#offset, MAX_CHUNK));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, this.#offset);
+        if (file !== this.#path) return;
+        // Only consume complete lines, at byte level, so a UTF-8 sequence is never split.
+        const nl = buf.subarray(0, bytesRead).lastIndexOf(0x0a);
+        if (nl < 0) {
+          if (bytesRead === MAX_CHUNK) this.#offset += bytesRead; // a giant line: skip it
+          return;
+        }
+        this.#offset += nl + 1;
+        for (const line of buf.subarray(0, nl).toString('utf8').split('\n')) {
+          if (!line.trim()) continue;
+          for (const e of parseTranscriptLine(line)) {
+            if (this.#seen.has(e.id)) continue;
+            this.#seen.add(e.id);
+            this.#onEntry(e);
+          }
+        }
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      // Not there yet, rotated, or unreadable: best-effort, try again next tick.
+    }
+  }
+
+  stop(): void {
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = null;
+  }
+}
