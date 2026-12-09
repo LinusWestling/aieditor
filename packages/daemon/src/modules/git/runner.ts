@@ -23,6 +23,15 @@ const BASE_CONFIG = ['-c', 'core.quotepath=off', '-c', 'color.ui=false', '-c', '
  * are off so status reads never block agents writing in the same checkout.
  */
 export function runGit(cwd: string, args: string[], opts: GitRunOptions = {}): Promise<GitRunResult> {
+  return runGitBuffer(cwd, args, opts).then((r) => ({ ...r, stdout: r.stdout.toString('utf8') }));
+}
+
+/** Like `runGit` but keeps stdout as raw bytes (file contents at a ref may be binary). */
+export function runGitBuffer(
+  cwd: string,
+  args: string[],
+  opts: GitRunOptions = {},
+): Promise<Omit<GitRunResult, 'stdout'> & { stdout: Buffer }> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', [...BASE_CONFIG, ...args], {
       cwd,
@@ -44,7 +53,7 @@ export function runGit(cwd: string, args: string[], opts: GitRunOptions = {}): P
     child.on('error', reject);
     child.on('close', (code) =>
       resolve({
-        stdout: Buffer.concat(out).toString('utf8'),
+        stdout: Buffer.concat(out),
         stderr: Buffer.concat(err).toString('utf8'),
         exitCode: code ?? -1,
         command: `git ${args.join(' ')}`,

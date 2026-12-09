@@ -1,21 +1,93 @@
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
+import * as ops from './ops.ts';
 import { GitError } from './runner.ts';
-import { readStatus } from './status.ts';
+import { RepoWatchers } from './watcher.ts';
+
+/** Read methods turn a failed git into a typed `git_failed` error. */
+async function read<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof GitError) return fail('git_failed', e.message, { command: e.result.command });
+    throw e;
+  }
+}
 
 /**
- * Git module (workstream W1 owns everything in this folder).
- * Implemented in the scaffold: git.status. The rest answers not_implemented until W1 lands.
+ * Git module (workstream W1). Every action answers with a `GitOpResult` carrying git's own output,
+ * so the UI can show the result or the error (D10). Write methods poke the watcher so `git.changed`
+ * arrives right away; the watcher also reports changes made outside the app (agents, terminals).
  */
 export function registerGit(router: Router, ctx: DaemonContext): void {
-  router.register('git.status', async ({ repoId }) => {
-    const repo = await ctx.repos.require(repoId);
+  const watchers = new RepoWatchers(ctx.bus, ctx.log.child('git-watch'));
+
+  const repoOf = async (repoId: string) => {
+    const info = await ctx.repos.require(repoId);
+    const repo = { id: info.id, path: info.path };
+    void watchers.ensure(repo);
+    return repo;
+  };
+  /** Run a write op, then notify clients immediately. */
+  const write = async (
+    repoId: string,
+    fn: (r: ops.RepoRef) => Promise<import('@aieditor/shared').GitOpResult>,
+  ) => {
+    const repo = await repoOf(repoId);
     try {
-      return await readStatus(repo.path, repo.id);
-    } catch (e) {
-      if (e instanceof GitError) return fail('git_failed', e.message, { command: e.result.command });
-      throw e;
+      return await fn(repo);
+    } finally {
+      void watchers.poke(repo);
     }
-  });
+  };
+
+  router.register('git.status', async ({ repoId }) => read(async () => ops.fullStatus(await repoOf(repoId))));
+  router.register('git.diff', async ({ repoId, ...q }) =>
+    read(async () => ops.diffFiles(await repoOf(repoId), q)),
+  );
+  router.register('git.stage', ({ repoId, paths, hunks }) =>
+    write(repoId, (r) => ops.stage(r, paths, hunks)),
+  );
+  router.register('git.unstage', ({ repoId, paths, hunks }) =>
+    write(repoId, (r) => ops.unstage(r, paths, hunks)),
+  );
+  router.register('git.discard', ({ repoId, paths, hunks }) =>
+    write(repoId, (r) => ops.discard(r, paths, hunks)),
+  );
+  router.register('git.commit', ({ repoId, message, all, amend }) =>
+    write(repoId, (r) => ops.commit(r, message, { all, amend })),
+  );
+  router.register('git.fetch', ({ repoId, remote }) => write(repoId, (r) => ops.fetchRemote(r, remote)));
+  router.register('git.pull', ({ repoId, ffOnly }) => write(repoId, (r) => ops.pull(r, ffOnly)));
+  router.register('git.push', ({ repoId, setUpstream, remote }) =>
+    write(repoId, (r) => ops.push(r, { setUpstream, remote })),
+  );
+  router.register('git.branches', async ({ repoId }) => read(async () => ops.branches(await repoOf(repoId))));
+  router.register('git.checkout', ({ repoId, ref }) => write(repoId, (r) => ops.checkout(r, ref)));
+  router.register('git.branch.create', ({ repoId, name, from, checkout }) =>
+    write(repoId, (r) => ops.createBranch(r, name, from, checkout ?? true)),
+  );
+  router.register('git.log', async ({ repoId, ...q }) => read(async () => ops.log(await repoOf(repoId), q)));
+  router.register('git.show', async ({ repoId, ref, path }) => ops.showFile(await repoOf(repoId), ref, path));
+  router.register('git.stash.list', async ({ repoId }) =>
+    read(async () => ops.stashList(await repoOf(repoId))),
+  );
+  router.register('git.stash.push', ({ repoId, message, includeUntracked }) =>
+    write(repoId, (r) => ops.stashPush(r, message, includeUntracked)),
+  );
+  router.register('git.stash.pop', ({ repoId, index }) => write(repoId, (r) => ops.stashPop(r, index)));
+  router.register('git.stash.apply', ({ repoId, index }) => write(repoId, (r) => ops.stashApply(r, index)));
+  router.register('git.stash.drop', ({ repoId, index }) => write(repoId, (r) => ops.stashDrop(r, index)));
+  router.register('git.merge', ({ repoId, ref }) => write(repoId, (r) => ops.merge(r, ref)));
+  router.register('git.merge.preview', async ({ repoId, ref }) =>
+    read(async () => ops.mergePreview(await repoOf(repoId), ref)),
+  );
+  router.register('git.merge.abort', ({ repoId }) => write(repoId, (r) => ops.mergeAbort(r)));
+  router.register('git.conflicts', async ({ repoId }) =>
+    read(async () => ops.conflicts(await repoOf(repoId))),
+  );
+  router.register('git.resolve', ({ repoId, path, content }) =>
+    write(repoId, (r) => ops.resolve(r, path, content)),
+  );
 }
