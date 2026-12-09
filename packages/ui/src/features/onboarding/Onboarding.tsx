@@ -5,7 +5,7 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { type ComponentType, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -13,12 +13,8 @@ import { desktop } from '../../state/desktop.ts';
 import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
-/** W5 provides the remote steps (ob-remote, ob-remote-cf, ob-pair) from `features/remote/onboarding.tsx`. */
-const remoteMods = import.meta.glob<{
-  RemoteOnboardingRemote?: ComponentType<StepProps>;
-  RemoteOnboardingPair?: ComponentType<StepProps>;
-}>('../remote/onboarding.tsx', { eager: true });
-const remote = Object.values(remoteMods)[0];
+
+import { PairPanel, RemoteSetup } from '../settings/remoteSlot.tsx';
 
 const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
 
@@ -324,9 +320,11 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
   );
 }
 
-/* ---------------- ob-remote, ob-pair (W5) ---------------- */
+/* ---------------- ob-remote, ob-pair (W5's RemoteSetup and PairPanel) ---------------- */
 function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remote' | 'pair' }) {
-  const Body = kind === 'remote' ? remote?.RemoteOnboardingRemote : remote?.RemoteOnboardingPair;
+  const Setup = RemoteSetup;
+  const Pair = PairPanel;
+  const missing = kind === 'remote' ? !Setup : !Pair;
   return (
     <Frame
       step={kind === 'remote' ? 2 : 3}
@@ -341,7 +339,8 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
           <button type="button" className="btn lg ghost" onClick={onBack}>
             Back
           </button>
-          {kind === 'remote' ? (
+          {/* RemoteSetup brings its own Skip / Continue; every other case needs one here. */}
+          {kind === 'remote' && !missing ? null : kind === 'remote' ? (
             <button type="button" className="btn pri lg" onClick={onNext} data-testid="ob-continue">
               Continue
             </button>
@@ -353,8 +352,10 @@ function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remot
         </>
       }
     >
-      {Body ? (
-        <Body onBack={onBack} onNext={onNext} onSkip={onSkip} />
+      {kind === 'remote' && Setup ? (
+        <Setup onDone={onNext} onSkip={onSkip} />
+      ) : kind === 'pair' && Pair ? (
+        <Pair />
       ) : (
         <div className="note-k">
           <Icon name="warn" size="s" />

@@ -1,5 +1,5 @@
 import { APP_NAME } from '@aieditor/shared';
-import type { ComponentType } from 'react';
+import { useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { overlays, type SettingsPage as Page, useOverlays } from '../../shell/overlays.ts';
 import { useUpdate } from '../../shell/useUpdate.ts';
@@ -7,13 +7,8 @@ import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
 import { AgentsSettings } from './AgentsSettings.tsx';
 import { ApprovalsSettings } from './ApprovalsSettings.tsx';
+import { PairPanel, RemoteSettings, RemoteSetup } from './remoteSlot.tsx';
 import { SkillsSettings } from './SkillsSettings.tsx';
-
-/** W5 ships `features/remote/settings.tsx` exporting `RemoteSettings` (st-remote + st-revoke). Picked up when present. */
-const remoteMods = import.meta.glob<{ RemoteSettings?: ComponentType }>('../remote/settings.tsx', {
-  eager: true,
-});
-const RemoteSettings = Object.values(remoteMods)[0]?.RemoteSettings;
 
 const NAV: Array<[Page, string, string, string]> = [
   ['agents', 'agent', 'Agents', 'Agents'],
@@ -27,6 +22,7 @@ export function SettingsPage() {
   const { settings } = useOverlays();
   const { api } = useApp();
   const update = useUpdate();
+  const [remoteView, setRemoteView] = useState<'settings' | 'setup' | 'pair'>('settings');
   if (!settings) return null;
   const body =
     settings === 'agents' ? (
@@ -36,7 +32,13 @@ export function SettingsPage() {
     ) : settings === 'skills' ? (
       <SkillsSettings />
     ) : RemoteSettings ? (
-      <RemoteSettings />
+      remoteView === 'setup' && RemoteSetup ? (
+        <RemoteSetup onDone={() => setRemoteView('settings')} onSkip={() => setRemoteView('settings')} />
+      ) : remoteView === 'pair' && PairPanel ? (
+        <PairPanel />
+      ) : (
+        <RemoteSettings onPair={() => setRemoteView('pair')} onSetup={() => setRemoteView('setup')} />
+      )
     ) : (
       <div className="note-k">
         <Icon name="warn" size="s" />
