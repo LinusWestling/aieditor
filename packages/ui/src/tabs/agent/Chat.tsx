@@ -272,10 +272,9 @@ export function Chat({
           {parent ? ' · ' : ''}
           {meta.join(' · ')}
         </span>
-        <ModelControl s={s} info={info} />
         {headerExtra}
         {info?.mock && (
-          <span className="chip warn" title="Dev/QA mock agent, not the real CLI">
+          <span className="chip warn ag-mock" title="Dev/QA mock agent, not the real CLI">
             MOCK
           </span>
         )}
@@ -462,7 +461,7 @@ export function Chat({
         model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
         working={working && !isChild}
         disabled={isChild || signedOut || crashed}
-        picker={isChild ? undefined : <ModelControl s={s} info={info} place="composer" />}
+        picker={isChild ? undefined : <ModelControl s={s} info={info} />}
         onSend={send}
         onStop={stop}
         onMode={(m) => void setMode(m)}
@@ -577,21 +576,8 @@ function RevertModal({
 
 export { YoloTag };
 
-/** The session's model in the header: a menu where the backend can switch mid-session, else read-only. */
-/**
- * The session's model: in the header, and (`place="composer"`) as the composer's agent pill, so the
- * model can be switched from where the user types. The composer place renders nothing when the
- * backend cannot switch, leaving the composer's own static pill.
- */
-function ModelControl({
-  s,
-  info,
-  place = 'header',
-}: {
-  s: SessionSummary;
-  info: AgentBackendInfo | undefined;
-  place?: 'header' | 'composer';
-}) {
+/** The session's model in the composer: a switcher when the backend can change it mid-session, else text. */
+function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo | undefined }) {
   const { api, toast } = useApp();
   const models = useModels(info);
   const [open, setOpen] = useState(false);
@@ -611,55 +597,36 @@ function ModelControl({
   }, [open]);
   const label = modelLabel(s.model, models ?? undefined);
   const can = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
-  if (!can) {
-    if (place === 'composer') return null;
+  if (!can)
     return (
       <span
-        className="chip ag-model-ro"
+        className="pill ghost sm ag-cmp-agent"
+        style={{ height: 26, cursor: 'default' }}
         title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
-        data-testid="model-chip"
+        data-testid="composer-model"
       >
-        {label}
+        <Avatar provider={s.provider} size="s" />
+        <span className="xs t2 ell">{label}</span>
       </span>
     );
-  }
   return (
     <span ref={ref} className="ag-agentpick">
-      {place === 'composer' ? (
-        <button
-          type="button"
-          className="pill ghost sm ag-cmp-agent"
-          style={{ height: 26 }}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          title="Switch model"
-          onClick={() => setOpen((o) => !o)}
-          data-testid="composer-model"
-        >
-          <Avatar provider={s.provider} size="s" />
-          <span className="xs t2 ell">{label}</span>
-          <Icon name="cd" size="s" />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="chip ag-chipbtn"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          title="Switch model"
-          onClick={() => setOpen((o) => !o)}
-          data-testid="model-chip"
-        >
-          {label}
-          <Icon name="cd" size="s" />
-        </button>
-      )}
+      <button
+        type="button"
+        className="pill ghost sm ag-cmp-agent"
+        style={{ height: 26 }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Switch model"
+        onClick={() => setOpen((o) => !o)}
+        data-testid="composer-model"
+      >
+        <Avatar provider={s.provider} size="s" />
+        <span className="xs t2 ell">{label}</span>
+        <Icon name="cd" size="s" />
+      </button>
       {open && (
-        <div
-          className={`pop ag-model-pop ${place === 'composer' ? 'above' : 'below'}`}
-          role="menu"
-          data-testid="model-menu"
-        >
+        <div className="pop ag-model-pop above" role="menu" data-testid="model-menu">
           <div className="cap">Model · this session</div>
           <ModelRows
             models={models}

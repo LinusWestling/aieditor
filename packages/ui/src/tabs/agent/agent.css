@@ -193,12 +193,6 @@ button.ag-picker {
   max-height: 380px;
   overflow: auto;
 }
-.ag-model-pop.below {
-  bottom: auto;
-  top: calc(100% + 6px);
-  left: auto;
-  right: 0;
-}
 .ag-picker select {
   appearance: none;
   background: transparent;
@@ -226,16 +220,6 @@ button.ag-picker {
   padding-top: 5px;
 }
 
-/* Chat header model (switchable chip or read-only). */
-.ag-model-ro {
-  cursor: default;
-}
-.ph .ag-agentpick .ag-model-pop.below {
-  left: 0;
-  right: auto;
-  top: calc(100% + 6px);
-  z-index: 30;
-}
 .in > select.ag-select {
   appearance: none;
   background: transparent;
@@ -773,4 +757,17 @@ button.ag-picker > span {
   flex-wrap: wrap;
   max-width: 100%;
   align-self: flex-start;
+}
+
+/* New session: an opaque sheet, so chat text behind it never shows through the label column. */
+.ag-new-modal {
+  background: var(--pop-solid);
+}
+/* The QA-only MOCK badge must not wrap the session header on narrow windows. */
+@container agmain (max-width: 900px) {
+  .ag-ph .ag-mock {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
 }

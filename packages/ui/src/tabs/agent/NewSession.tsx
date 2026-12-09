@@ -131,7 +131,7 @@ export function NewSessionDialog({
 
   return (
     <div className="veil" data-testid="new-session">
-      <div className="modal" style={{ width: 620 }} role="dialog" aria-modal="true">
+      <div className="modal ag-new-modal" style={{ width: 620 }} role="dialog" aria-modal="true">
         <div className="hd">
           <span className="seg">
             <button type="button" className={tab === 'new' ? 'on' : ''} onClick={() => setTab('new')}>
