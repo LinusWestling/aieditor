@@ -6,9 +6,14 @@
 .xterm-host .xterm-viewport{background:transparent!important;scrollbar-width:thin}
 .xterm-host .xterm-screen canvas{border-radius:var(--r1, 4px)}
 .term-drawer{position:relative;min-height:0}
+/* Smaller by default on short windows so the chat above keeps room; a dragged height wins. */
+.drawer.term-drawer{height:min(250px,30vh)}
+.term-resize{position:absolute;left:var(--s4);right:var(--s4);top:-5px;height:10px;cursor:ns-resize;z-index:2;border-radius:4px}
+.term-resize::after{content:'';position:absolute;left:50%;top:3px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--line-strong,var(--line));opacity:0;transition:opacity .15s}
+.term-resize:hover::after,.term-resize:focus-visible::after{opacity:1}
 .term-drawer .ph .seg{max-width:60%;overflow-x:auto;scrollbar-width:none}
 .term-drawer .ph .seg>*{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.term-drawer .ph .seg .x{opacity:.55;cursor:pointer;display:inline-flex}
+.term-drawer .ph .seg .x{opacity:.55;cursor:pointer;display:inline-flex;background:none;border:0;padding:0;color:inherit}
 .term-drawer .ph .seg .x:hover{opacity:1}
 .term-drawer .empty{position:static;flex:1}
 .term-pick{top:36px;left:0;min-width:240px}

@@ -1,5 +1,5 @@
 import type { NativeAttention } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEvent } from '../../../api/hooks.ts';
 import { Icon } from '../../../design/Icon.tsx';
 import { useApp } from '../../../state/app.tsx';
@@ -46,6 +46,19 @@ export function NativeAsk({
   const { api, toast } = useApp();
   const desktop = api.role === 'desktop';
   const d = attention?.dialog;
+  // A new question takes the keyboard when nothing else holds it, so Enter answers with the
+  // highlighted option. Never from a draft in the composer or from Claude's own terminal.
+  const cur = useRef<HTMLButtonElement>(null);
+  const key = d ? `${d.title ?? ''}|${d.options.map((o) => o.label).join('|')}` : '';
+  useEffect(() => {
+    if (!key) return;
+    const a = document.activeElement as HTMLElement | null;
+    const idle =
+      !a ||
+      a === document.body ||
+      (a instanceof HTMLTextAreaElement && !a.value && !a.classList.contains('xterm-helper-textarea'));
+    if (idle) cur.current?.focus({ preventScroll: true });
+  }, [key]);
   const choose = (n: number) => {
     const tid = attention?.terminalId;
     if (!d || !tid) return;
@@ -75,6 +88,7 @@ export function NativeAsk({
                   key={o.n}
                   type="button"
                   // The highlight is Claude's cursor, not a recommendation: same weight for every option.
+                  ref={o.selected ? cur : undefined}
                   className={`btn sm${o.selected ? ' native-ask-cur' : ''}`}
                   title={o.selected ? 'Highlighted in Claude’s terminal' : undefined}
                   onClick={() => choose(o.n)}

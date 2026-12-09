@@ -61,6 +61,29 @@ export function TerminalDrawer() {
   const desktop = api.role === 'desktop';
   /** Tab titles for shells started by `app:terminal-run` (e.g. "Claude Code sign-in"). */
   const [titles, setTitles] = useState<Record<string, string>>({});
+  /** Height the user dragged to, remembered across launches (null: the CSS default). */
+  const [height, setHeight] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem(HEIGHT_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  });
+  const setDrawerHeight = useCallback((px: number) => {
+    const h = Math.round(Math.min(Math.max(px, 120), window.innerHeight * 0.7));
+    setHeight(h);
+    localStorage.setItem(HEIGHT_KEY, String(h));
+  }, []);
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget.parentElement as HTMLElement;
+    const y0 = e.clientY;
+    const h0 = el.offsetHeight;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setDrawerHeight(h0 + y0 - ev.clientY);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   /** A run request is opening its own shell: the first-open effect must not add a default one. */
   const running = useRef(false);
 
@@ -122,6 +145,11 @@ export function TerminalDrawer() {
         const t = await api.call('terminal.open', { repoId: repo.id, cwd, cols: 120, rows: 12 });
         setShells((s) => [...s.filter((x) => x.id !== t.id), t]);
         setActive(t.id);
+        // The shell drew its prompt at 120×12, then redraws it at the drawer's real size, which can
+        // leave a blank first line: Ctrl-L once the fit has settled starts it clean.
+        setTimeout(() => {
+          api.call('terminal.write', { terminalId: t.id, data: '\x0c' }).catch(() => {});
+        }, 450);
       } catch (e) {
         toast((e as Error).message, 'error');
       }
@@ -172,8 +200,11 @@ export function TerminalDrawer() {
 
   useEvent('terminal.exit', (d) => {
     setShells((s) => {
+      if (!s.some((t) => t.id === d.terminalId)) return s;
       const next = s.filter((t) => t.id !== d.terminalId);
       setActive((a) => (a === d.terminalId ? (next[0]?.id ?? null) : a));
+      // The last shell closed (or exited): hide the drawer, like VS Code; ⌃` starts a new one.
+      if (next.length === 0) queueMicrotask(() => drawer.set(false));
       return next;
     });
   });
@@ -189,8 +220,33 @@ export function TerminalDrawer() {
     return same.length > 1 ? `${base} · ${same.indexOf(t) + 1}` : base;
   };
 
+  const close = (id: string) => api.call('terminal.close', { terminalId: id }).catch(() => {});
+
   return (
-    <div className="panel drawer term-drawer" data-testid="terminal-drawer">
+    <div
+      className="panel drawer term-drawer"
+      data-testid="terminal-drawer"
+      style={height ? { height } : undefined}
+    >
+      {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter, not a static rule */}
+      <div
+        className="term-resize"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize terminal"
+        aria-valuenow={height ?? 250}
+        aria-valuemin={120}
+        aria-valuemax={Math.round(window.innerHeight * 0.7)}
+        tabIndex={0}
+        title="Drag to resize"
+        onPointerDown={startResize}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          e.preventDefault();
+          const el = e.currentTarget.parentElement as HTMLElement;
+          setDrawerHeight(el.offsetHeight + (e.key === 'ArrowUp' ? 24 : -24));
+        }}
+      />
       <div className="ph" style={{ height: 40 }}>
         <span className="seg" role="tablist">
           {shells.map((t) => (
@@ -205,6 +261,19 @@ export function TerminalDrawer() {
               onKeyDown={(e) => e.key === 'Enter' && setActive(t.id)}
             >
               {labelFor(t)}
+              <button
+                type="button"
+                className="x"
+                title="Close this shell"
+                aria-label={`Close shell ${labelFor(t)}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  close(t.id);
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                <Icon name="x" size="s" />
+              </button>
             </span>
           ))}
         </span>
@@ -239,25 +308,20 @@ export function TerminalDrawer() {
             </div>
           )}
         </span>
-        {current && (
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="Close this shell"
-            onClick={() => api.call('terminal.close', { terminalId: current.id }).catch(() => {})}
-          >
-            <Icon name="x" size="s" />
-          </button>
-        )}
         <span className="sp" />
-        <span className="chip plain">
+        <span
+          className="chip plain"
+          title="Shells run on this computer. The phone app does not show them."
+          data-testid="terminal-desktop-only"
+        >
           <Icon name="monitor" size="s" />
-          desktop only
+          Not on phone
         </span>
         <button
           type="button"
           className="btn icon sm ghost"
-          title="Hide (⌃`)"
+          title="Hide terminal (⌃`)"
+          aria-label="Hide terminal"
           onClick={() => drawer.set(false)}
         >
           <Icon name="cd" size="s" />
@@ -271,6 +335,8 @@ export function TerminalDrawer() {
     </div>
   );
 }
+
+const HEIGHT_KEY = 'terminal-drawer-height';
 
 function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
