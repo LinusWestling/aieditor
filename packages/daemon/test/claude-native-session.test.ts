@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
-import { ENTER, LONG_PASTE_LEAD, PASTE_END, PASTE_START } from '../src/modules/agents/claude-native/gate.ts';
+import {
+  ENTER,
+  LONG_PASTE_LEAD,
+  PASTE_END,
+  PASTE_START,
+  TYPING_QUIET_MS,
+} from '../src/modules/agents/claude-native/gate.ts';
 import { HookRouter } from '../src/modules/agents/claude-native/hooks.ts';
 import type { NativeSession } from '../src/modules/agents/claude-native/session.ts';
 import { HOOK_TOKEN_ENV, HOOK_TOKEN_HEADER } from '../src/modules/agents/claude-native/settings.ts';
@@ -216,11 +222,27 @@ describe('prompt delivery through the gate', () => {
     expect(r.pty.written).toEqual([]);
   });
 
-  it('refuses while the desktop user types in Claude’s terminal (rule 1)', async () => {
+  it('waits while the desktop user presses keys in Claude’s terminal, writing nothing (rule 1)', async () => {
+    const r = await rig();
+    await start(r.session);
+    // Enter on the trust dialog: a keypress that leaves no draft. The task goes in once it is quiet.
+    r.terminals.write(r.session.terminalId, '\r');
+    const t0 = Date.now();
+    const sent = r.session.prompt('hello', 'device');
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.pty.written).toEqual(['\r']);
+    await sent;
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(TYPING_QUIET_MS - 100);
+    expect(r.pty.written.slice(1)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
+  });
+
+  it('typing that leaves a draft is refused once the user pauses (rules 1, 4)', async () => {
     const r = await rig();
     await start(r.session);
     r.terminals.write(r.session.terminalId, 'x');
-    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({ data: { gate: 'typing' } });
+    r.pty.emit(tui({ input: 'x' }));
+    await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({ data: { gate: 'draft' } });
+    expect(r.pty.written).toEqual(['x']);
   });
 
   it('does not press Enter when a dialog appears after the paste', async () => {

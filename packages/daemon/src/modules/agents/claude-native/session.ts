@@ -347,15 +347,17 @@ export class NativeSession implements BackendSession, HookTarget {
   }
 
   /**
-   * The gate's verdict before a write. SessionStart can come before Claude has drawn its input box
-   * (seen on a loaded machine), so "can't read the input box" alone is waited out briefly; nothing
-   * is written meanwhile, and every other block refuses at once (rules 1, 4).
+   * The gate's verdict before a write. Two blocks pass on their own and are waited out briefly,
+   * writing nothing meanwhile: an input box not drawn yet (SessionStart can come first on a loaded
+   * machine) and a key pressed in Claude's terminal a moment ago (answering the trust dialog right
+   * before the initial task goes in). A dialog or a draft still refuses at once (rules 1, 4).
    */
   async #checkScreen(): Promise<GateBlock | null> {
     const deadline = Date.now() + this.#timing.screenWaitMs;
     for (;;) {
       const block = this.gate.check(await this.#screen.state(), Date.now());
-      if (block !== 'screen-unknown' || Date.now() >= deadline || this.gate.exited) return block;
+      const passing = block === 'screen-unknown' || block === 'typing';
+      if (!passing || Date.now() >= deadline || this.gate.exited) return block;
       await sleep(100);
     }
   }
