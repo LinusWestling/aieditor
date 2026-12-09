@@ -6,6 +6,15 @@ import { useUsage } from '../usage/useUsage.ts';
 import { useAgents } from './useAgents.ts';
 import { useSettings } from './useSettings.ts';
 
+/** Where an agent's own "accept edits" mode asks less (or more) than the table above says. The mapping is not changed. */
+const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
+  ['Codex', 'commands inside its sandbox run without asking; network access still asks.'],
+  ['Claude Code', 'also runs mkdir, rm, mv, cp, sed and touch inside the repo without asking.'],
+  ['Gemini CLI', 'web fetches run without asking.'],
+  ['Antigravity', 'sandboxed shell commands run without asking.'],
+  ['Kimi Code', 'fetch, search and read-only shell commands run without asking; on Windows edits ask.'],
+];
+
 const BACKEND: Record<BackendId, { label: string; cmd: string; usage: string }> = {
   'claude-native': {
     label: 'Native · subscription',
@@ -59,8 +68,14 @@ function BackendRow({ id, info }: { id: BackendId; info: AgentBackendInfo | unde
           <span className={`dot ${ok ? 'ok' : 'idle'}`} />
           {BACKEND[id].label}
         </span>
-        <span className="mono xs t3">{info?.command ?? BACKEND[id].cmd}</span>
-        <span className="t3 xs ell">
+        <span
+          className="mono xs t3 ell"
+          style={{ maxWidth: 240, minWidth: 0, flex: '0 1 auto' }}
+          title={info?.command ?? BACKEND[id].cmd}
+        >
+          {info?.command ?? BACKEND[id].cmd}
+        </span>
+        <span className="t3 xs ell" style={{ minWidth: 0, flex: '1 1 0' }}>
           {loginText(info)} · {BACKEND[id].usage}
         </span>
         <span className="sp" />
@@ -169,6 +184,14 @@ export function AgentsSettings() {
             ))}
           </tbody>
         </table>
+      </div>
+      <div className="stack t3 xs" style={{ gap: 2 }} data-testid="accept-edits-exceptions">
+        <div className="t2 sm">Differs per agent</div>
+        {ACCEPT_EDITS_EXCEPTIONS.map(([who, what]) => (
+          <div key={who}>
+            <b>{who}:</b> {what}
+          </div>
+        ))}
       </div>
       <div className="row t3 xs">
         Rules in each CLI’s own config still apply.

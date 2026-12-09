@@ -39,7 +39,15 @@ export function ApprovalsSettings() {
       </div>
       <div className="sh3">Per agent</div>
       <div className="card" style={{ overflowX: 'auto' }}>
-        <table className="tbl" data-testid="approvals-table">
+        <table className="tbl fit" data-testid="approvals-table">
+          <colgroup>
+            <col style={{ width: '21%' }} />
+            <col style={{ width: '19%' }} />
+            <col style={{ width: '13%' }} />
+            <col style={{ width: '15%' }} />
+            <col style={{ width: '14%' }} />
+            <col style={{ width: '18%' }} />
+          </colgroup>
           <thead>
             <tr>
               <th>Agent</th>

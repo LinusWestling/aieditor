@@ -6,6 +6,7 @@ import {
   type ProviderUsage,
   type ThemePref,
 } from '@aieditor/shared';
+import { useEffect } from 'react';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
 import { useAgents } from '../features/settings/useAgents.ts';
@@ -68,7 +69,12 @@ function loginChips(
 /** sh-profile (D31): providers with plan/login/usage, paired devices, theme, settings, updates, quit. */
 export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const { api, theme, setTheme } = useApp();
-  const { usage } = useUsage();
+  const { usage, refresh } = useUsage();
+  // The daemon probes logins once at start: opening the menu re-reads them (a CLI installed or signed in since).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per open
+  useEffect(() => {
+    void refresh().catch(() => {});
+  }, []);
   const { agents } = useAgents();
   const devices = useRpc('devices.list', api.role === 'desktop' ? {} : null);
   const update = useUpdate();
