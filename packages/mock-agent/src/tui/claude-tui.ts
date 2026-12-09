@@ -37,6 +37,9 @@ export interface TuiIo {
   exit(code: number): void;
 }
 
+/** W3's `LONG_PASTE_LEAD` (daemon claude-native/gate.ts), kept in step by claude-native-mock.test.ts. */
+export const DAEMON_LONG_PASTE_LEAD = 'Do what the pasted text asks: ';
+
 const MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'] as const;
 type ModeId = (typeof MODES)[number];
 const MODE_LABEL: Record<ModeId, string> = {
@@ -434,7 +437,9 @@ export class ClaudeTui {
         this.#draft += ev.ch;
         return;
       case 'paste':
-        if (this.#draft !== '') this.#draftMerged = true;
+        // ARCHITECTURE §4.3 rule 6: the daemon types this one lead line before a long paste on
+        // purpose (an empty box otherwise). Any other draft in front of a paste is a merge.
+        if (this.#draft !== '' && this.#draft !== DAEMON_LONG_PASTE_LEAD) this.#draftMerged = true;
         this.#draft += ev.text;
         this.#draftPasted = true;
         return;

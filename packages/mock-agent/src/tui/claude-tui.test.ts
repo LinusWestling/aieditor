@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeHubServer } from '../testing.ts';
-import { type ClaudeTui, runClaudeTui } from './claude-tui.ts';
+import { type ClaudeTui, DAEMON_LONG_PASTE_LEAD, runClaudeTui } from './claude-tui.ts';
 import { visible } from './screen.ts';
 
 const PASTE = (s: string) => `\x1b[200~${s}\x1b[201~`;
@@ -324,6 +324,14 @@ describe('claude-tui', () => {
     await until(() => eventsFor('s-stash').includes('Stop'));
     expect(r2.log()).toEqual([]);
     expect(r2.tui.draft).toBe('my draft');
+  });
+
+  it('the daemon’s rule-6 lead line before a long paste is not a merge', async () => {
+    const r = await start(['--session-id', 's-lead']);
+    r.send(DAEMON_LONG_PASTE_LEAD);
+    r.send(`${PASTE('#scenario:chat one\ntwo\nthree\nfour')}\r`);
+    await until(() => eventsFor('s-lead').includes('Stop'));
+    expect(r.log()).toEqual([]);
   });
 
   it('plain keystrokes in one big write are truncated: violation', async () => {
