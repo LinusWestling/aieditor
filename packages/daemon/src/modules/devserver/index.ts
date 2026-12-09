@@ -166,8 +166,9 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
             return;
           }
           r.status = 'running';
-          // The most recently started dev server is the one exposed on the remote preview origin.
-          ctx.remote.setPreviewPort(r.proxy.port);
+          // The most recently started dev server marked `phone` is the one exposed on the remote
+          // preview origin; others stay desktop-only.
+          if (r.config.phone) ctx.remote.setPreviewPort(r.proxy.port);
           publish(r);
           return;
         }
