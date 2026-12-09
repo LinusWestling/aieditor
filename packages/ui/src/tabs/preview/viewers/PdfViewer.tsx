@@ -49,7 +49,6 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
           const slot = en.target as HTMLElement;
           const n = Number(slot.dataset.page);
           if (en.isIntersecting) {
-            if (en.intersectionRatio > 0.4) setPage(n);
             if (slot.dataset.zoom !== String(zoom)) {
               slot.dataset.zoom = String(zoom);
               void doc.getPage(n).then(async (pg) => {
@@ -138,7 +137,18 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
     return <div className="empty t2">Could not open this PDF: {err ?? bytes.error}</div>;
   if (!doc) return <div className="empty t3">Loading PDF…</div>;
   return (
-    <div className="fill" ref={host} style={{ overflow: 'auto', padding: 'var(--s5)' }} data-testid="pv-pdf">
+    <div
+      className="fill"
+      ref={host}
+      style={{ overflow: 'auto', padding: 'var(--s5)' }}
+      data-testid="pv-pdf"
+      onScroll={(e) => {
+        const top = e.currentTarget.getBoundingClientRect().top;
+        for (const slot of e.currentTarget.querySelectorAll<HTMLElement>('[data-page]')) {
+          if (slot.getBoundingClientRect().bottom > top + 80) return setPage(Number(slot.dataset.page));
+        }
+      }}
+    >
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s4)' }}>
         {Array.from({ length: doc.numPages }, (_, i) => i + 1).map((n) => (
           <div
