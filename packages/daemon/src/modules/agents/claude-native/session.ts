@@ -530,9 +530,11 @@ export class NativeSession implements BackendSession, HookTarget {
         text = c.text.trimStart();
         c.resolve();
         this.#confirms.delete(c);
-        break;
+        // The registry already recorded this prompt when session.prompt came in.
+        return {};
       }
     }
+    // Typed straight into the terminal.
     this.#sink.item('append', { kind: 'user', id: randomUUID(), at: now(), text, source });
     return {};
   }
@@ -564,7 +566,7 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#calls.set(id, call);
     this.#preTools.set(toolKey(agentId, name, input), id);
     if (DIALOG_TOOLS.has(name)) this.gate.dialogTools.set(id, name);
-    sink.toolCall(call);
+    emitTool(sink, call);
     if (!agentId) this.#setState(this.#perms.size ? 'waiting' : 'running', call.title);
     return {};
   }
@@ -596,7 +598,7 @@ export class NativeSession implements BackendSession, HookTarget {
     const target = this.#sinkFor(agentId);
     if (call) {
       call.status = 'awaiting-permission';
-      target.sink.toolCall({ ...call });
+      emitTool(target.sink, { ...call });
     }
     return new Promise((resolve) => {
       const entry: PendingPermission = {
@@ -661,7 +663,7 @@ export class NativeSession implements BackendSession, HookTarget {
         output: failed ? (str(p.error) ?? call.output) : (responseText(p.tool_response) ?? call.output),
         endedAt: now(),
       };
-      this.#sinkFor(agentId).sink.toolCall(done);
+      emitTool(this.#sinkFor(agentId).sink, done);
     }
     if (!agentId && this.#perms.size === 0 && this.#state === 'waiting')
       this.#setState('running', 'thinking');
@@ -733,4 +735,10 @@ export class NativeSession implements BackendSession, HookTarget {
     if (!this.#pty || this.gate.exited) throw new GateError('exited', BLOCK_MESSAGES.exited);
     return this.#pty;
   }
+}
+
+/** The registry only relays `toolCall` as an event; the transcript item is the backend's job (as in ACP). */
+function emitTool(sink: BackendSink, call: ToolCall): void {
+  sink.toolCall(call);
+  sink.item('append', { kind: 'tool', id: `tool:${call.id}`, at: call.startedAt, toolCall: call });
 }

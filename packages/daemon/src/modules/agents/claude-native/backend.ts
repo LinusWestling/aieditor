@@ -81,6 +81,8 @@ export class ClaudeNativeBackend implements AgentBackend {
     } catch {
       return base;
     }
+    // W0's resolver says when `claude` is not on PATH: skip the --version probe then.
+    if ((launch as { installed?: boolean }).installed === false) return base;
     if (launch.mock) {
       return {
         ...base,

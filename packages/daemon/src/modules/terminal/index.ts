@@ -1,8 +1,8 @@
 import type { DaemonContext } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
 import { ClaudeNativeBackend } from '../agents/claude-native/backend.ts';
-import { fallbackClaudeLaunch } from '../agents/claude-native/fallbackLaunch.ts';
 import { HookRouter } from '../agents/claude-native/hooks.ts';
+import { launcherFor } from '../agents/launch.ts';
 import { TerminalService } from './service.ts';
 
 /**
@@ -15,10 +15,11 @@ export function registerTerminal(router: Router, ctx: DaemonContext): void {
   const terminals = new TerminalService(ctx.bus, log);
   const hooks = new HookRouter(ctx.log.child('hooks'));
   let baseUrl: string | null = null;
-  ctx.lifecycle.onStart(({ url }) => {
+  ctx.onStart.push(({ url }) => {
     baseUrl = url;
   });
-  ctx.http.addRoute(hooks.route);
+  ctx.httpRoutes.push(hooks.route);
+  const launcher = launcherFor(ctx.settings);
 
   const native = new ClaudeNativeBackend({
     terminals,
@@ -26,11 +27,11 @@ export function registerTerminal(router: Router, ctx: DaemonContext): void {
     log: ctx.log.child('claude-native'),
     dataDir: ctx.config.dataDir,
     baseUrl: () => baseUrl,
-    resolveLaunch: fallbackClaudeLaunch,
+    resolveLaunch: () => launcher('claude-native'),
     repoOf: (id) => ctx.sessions.get(id)?.repoId,
   });
   ctx.sessions.registerBackend(native);
-  ctx.lifecycle.onStop(async () => {
+  ctx.onStop.push(async () => {
     await native.stopAll();
     terminals.stopAll();
   });

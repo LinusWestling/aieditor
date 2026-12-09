@@ -168,8 +168,8 @@ describe('prompt delivery through the gate', () => {
     await start(r.session);
     await r.session.prompt('fix the test', 'device');
     expect(r.pty.written).toEqual([`${PASTE_START}fix the test${PASTE_END}`, ENTER]);
-    const user = r.sinkLog.items.find((i) => i.item.kind === 'user');
-    expect(user?.item).toMatchObject({ text: 'fix the test', source: 'device' });
+    // session.prompt already recorded it in the registry: no second user item.
+    expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toHaveLength(0);
   });
 
   it('a leading ! reaches Claude with a space in front (rule 3)', async () => {
@@ -556,6 +556,13 @@ describe('structured view from hooks', () => {
       sessionId: 'child-ag1',
       kind: 'search',
       status: 'running',
+    });
+    // The tool card itself is a transcript item in the child's transcript, keyed by the call id.
+    expect(r.sinkLog.items.at(-1)?.item).toMatchObject({
+      kind: 'tool',
+      id: 'tool:t1',
+      sink: 'child-ag1:',
+      toolCall: { status: 'running' },
     });
     await r.session.onHook(
       {
