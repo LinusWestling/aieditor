@@ -6,7 +6,6 @@ import {
   HUB_MAX_WAIT_S,
   HUB_MCP_NAME,
   HUB_TOOLS,
-  type HubMessage,
   type HubSessionRow,
   type HubToolInput,
   type HubToolName,
@@ -510,18 +509,9 @@ export class HubService {
     });
   }
 
-  async #deliver(msg: HubDelivery & { deliver?: boolean }) {
-    // `deliver: false` = record only (W2 contract addition, see docs/handover/W4.md).
-    await this.#d.sessions.deliverHubMessage(msg as HubDelivery);
-    const ev: HubMessage = {
-      id: randomUUID(),
-      fromSessionId: msg.fromSessionId,
-      toSessionId: msg.toSessionId,
-      kind: msg.direction,
-      text: msg.text,
-      at: new Date().toISOString(),
-    };
-    this.#d.bus.emit('hub.message', ev);
+  /** The registry records the untrusted item(s), emits `hub.message` and delivers the enveloped text. */
+  async #deliver(msg: HubDelivery) {
+    await this.#d.sessions.deliverHubMessage(msg);
   }
 
   /* =================== user side (RPC methods) =================== */

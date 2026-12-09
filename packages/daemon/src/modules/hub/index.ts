@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { envVar, type SessionSummary } from '@aieditor/shared';
-import type { DaemonContext } from '../../core/context.ts';
+import type { DaemonContext, HttpRoute } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
 import type { HubLaunch } from '../agents/backend.ts';
 import { worktreeServiceFor } from '../worktrees/index.ts';
@@ -9,22 +9,6 @@ import { createHubRoute, HUB_HTTP_PATH } from './http.ts';
 import { effectiveLimits } from './policy.ts';
 import { HubService } from './service.ts';
 import { HubTokens } from './tokens.ts';
-
-type HttpRoute = ReturnType<typeof createHubRoute>;
-
-/**
- * The parts of DaemonContext the hub needs that other streams add (W5: `http` + `lifecycle`,
- * W6: `httpRoutes` + `onStop`). Read optionally so this module works with either shape.
- */
-interface ContextPlumbing {
-  http?: { addRoute(route: HttpRoute): void };
-  httpRoutes?: HttpRoute[];
-  lifecycle?: {
-    onStart(fn: (info: { port: number; url: string }) => void): void;
-    onStop(fn: () => unknown): void;
-  };
-  onStop?: Array<() => unknown>;
-}
 
 /** Absolute path of the shim entry (`shim.ts` in dev, `shim.js` when built). */
 export const SHIM_PATH = (() => {
@@ -95,16 +79,11 @@ export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
     if (topic === 'session.removed') tokens.revoke((data as { sessionId: string }).sessionId);
   });
 
-  const plumbing = ctx as DaemonContext & ContextPlumbing;
-  if (plumbing.http) plumbing.http.addRoute(route);
-  else if (plumbing.httpRoutes) plumbing.httpRoutes.push(route);
-  else log.warn('no HTTP route hook on DaemonContext: hub endpoint not mounted');
-  plumbing.lifecycle?.onStart(({ port: p }) => {
+  ctx.httpRoutes.push(route);
+  ctx.onStart.push(({ port: p }) => {
     port = p;
   });
-  const stop = () => service.dispose();
-  if (plumbing.lifecycle) plumbing.lifecycle.onStop(stop);
-  else plumbing.onStop?.push(stop);
+  ctx.onStop.push(() => service.dispose());
 
   router.register('hub.spawn.list', () => service.listRequests());
   router.register('hub.spawn.respond', async ({ requestId, ...answer }, caller) => {

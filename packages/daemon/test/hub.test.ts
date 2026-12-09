@@ -64,6 +64,12 @@ async function rig(): Promise<Rig> {
     repos,
     settings,
     sessions,
+    httpRoutes: [],
+    onStop: [],
+    onStart: [],
+    // Not used by the hub or worktrees.
+    auth: undefined as never,
+    remote: undefined as never,
   };
   const events: Rig['events'] = [];
   bus.onAny((topic, data) => events.push({ topic, data }));
