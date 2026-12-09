@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { GitCommit, GitDiffFile } from '@aieditor/shared';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { DiffView } from './DiffView.tsx';
@@ -32,9 +32,11 @@ export function LogView({
   const [branchFrom, setBranchFrom] = useState<GitCommit | null>(null);
   const [error, setError] = useState<string | undefined>();
 
+  const seq = useRef(0);
   const load = useCallback(
     async (skip: number) => {
       if (!repo) return;
+      const mine = skip === 0 ? ++seq.current : seq.current;
       try {
         const page = await api.call('git.log', {
           repoId: repo.id,
@@ -42,6 +44,7 @@ export function LogView({
           skip,
           ...(scope === 'all' ? { all: true } : {}),
         });
+        if (mine !== seq.current) return; // a newer reload (scope or HEAD change) superseded this one
         setCommits((c) => (skip === 0 ? page : [...c, ...page]));
         setMore(page.length === PAGE);
         setError(undefined);

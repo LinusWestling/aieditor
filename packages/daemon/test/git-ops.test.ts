@@ -410,6 +410,8 @@ describe('stash', () => {
     expect(res.ok).toBe(true);
     expect(res.status?.entries.some((e) => e.path === 'a.txt')).toBe(true);
     expect((await ops.stashList(r.ref)).length).toBe(2);
+    // stash internals (WIP / index commits) never show up in the all-branches history
+    expect((await ops.log(r.ref, { all: true })).some((c) => /^(WIP|index) on /.test(c.subject))).toBe(false);
     await ops.discard(r.ref);
     res = await ops.stashPop(r.ref, 0);
     expect(res.ok).toBe(true);

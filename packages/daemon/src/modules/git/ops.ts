@@ -426,7 +426,7 @@ export async function log(
   if (!(await hasHead(repo.path)) && !q.ref && !q.all) return [];
   const fmt = ['%H', '%h', '%P', '%an', '%ae', '%aI', '%D', '%s', '%b'].join('%x1f');
   const args = ['log', `--format=${fmt}%x1e`, `-n`, String(q.limit ?? 100), `--skip=${q.skip ?? 0}`];
-  if (q.all) args.push('--all');
+  if (q.all) args.push('--exclude=refs/stash', '--all');
   else if (q.ref) args.push(q.ref);
   if (q.path) {
     await resolveInside(repo.path, q.path);
