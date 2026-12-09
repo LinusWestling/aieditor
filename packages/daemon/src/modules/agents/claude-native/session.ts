@@ -31,6 +31,7 @@ import {
   HOOK_TOKEN_ENV,
   relayRuntime,
   type SessionFiles,
+  statusLineFor,
   writeSessionFiles,
 } from './settings.ts';
 import {
@@ -89,6 +90,8 @@ export interface NativeDeps {
   log: Logger;
   /** `<dataDir>/claude-native`: per-session settings files and the hook relay. */
   stateDir: string;
+  /** The daemon's data dir: W7's status-line shim writes `<dataDir>/usage/claude/<sessionId>.json`. */
+  dataDir?: string;
   relayScript: string;
   /** `http://127.0.0.1:<port>` once the daemon listens. */
   baseUrl: () => string | null;
@@ -208,10 +211,22 @@ export class NativeSession implements BackendSession, HookTarget {
     const base = this.#deps.baseUrl();
     if (!base) throw new RpcFailure('agent_failed', 'The hook endpoint is not ready yet');
     const hookUrl = `${base}/hooks/claude/${this.#opts.sessionId}`;
+    const relay = relayRuntime(this.#deps.relayScript);
     const settings = buildSettings({
       hookUrl,
-      relay: relayRuntime(this.#deps.relayScript),
+      relay,
       hub: !!this.#opts.hub,
+      // W7: Claude's status-line JSON (5h/7d windows, context) → the usage strip. The shim
+      // chains the user's own statusLine read-only, so their terminal footer stays theirs (D34).
+      ...(this.#deps.dataDir
+        ? {
+            statusLine: statusLineFor(relay, {
+              sessionId: this.#opts.sessionId,
+              dataDir: this.#deps.dataDir,
+              cwd: this.#opts.cwd,
+            }),
+          }
+        : {}),
     });
     this.#files = await writeSessionFiles(
       path.join(this.#deps.stateDir, this.#opts.sessionId),

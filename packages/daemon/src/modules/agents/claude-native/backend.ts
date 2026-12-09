@@ -112,6 +112,7 @@ export class ClaudeNativeBackend implements AgentBackend {
       hooks: this.#o.hooks,
       log: this.#o.log,
       stateDir: this.stateDir,
+      dataDir: this.#o.dataDir,
       relayScript,
       baseUrl: this.#o.baseUrl,
       launch: this.#o.resolveLaunch(),

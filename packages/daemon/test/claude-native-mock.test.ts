@@ -4,7 +4,7 @@
 // MOCK_LOG; the daemon must never produce one.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -39,6 +39,7 @@ interface Rig {
   terminals: TerminalService;
   server: Server;
   cwd: string;
+  dataDir: string;
   gateLog: string;
   asked: PermissionRequest[];
   /** Finished turns per session: running/waiting → idle. */
@@ -102,6 +103,7 @@ async function rig(): Promise<Rig> {
     terminals,
     server,
     cwd,
+    dataDir: dir,
     gateLog,
     asked: [],
     turns: new Map(),
@@ -184,6 +186,33 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     await r.reg.prompt(id, 'and the legend too', 'desktop');
     await turn(r, id, 2);
     expect(r.reg.items(id).filter((i) => i.kind === 'user')).toHaveLength(2);
+    expect(violations(r)).toEqual([]);
+  }, 40_000);
+
+  it('status line → <dataDir>/usage/claude/<id>.json (W7 usage strip); the user’s own statusLine still runs, untouched', async () => {
+    const r = await rig();
+    // The user's own Claude settings (CLAUDE_CONFIG_DIR of the rig) with a statusLine of their own.
+    const userDir = path.join(r.dataDir, 'claude');
+    const marker = path.join(r.dataDir, 'user-statusline.json');
+    await mkdir(userDir, { recursive: true });
+    const userSettings = JSON.stringify({ statusLine: { type: 'command', command: `cat > "${marker}"` } });
+    await writeFile(path.join(userDir, 'settings.json'), userSettings);
+
+    const id = await start(r, '#scenario:chat hello');
+    await turn(r, id, 1);
+    const file = path.join(r.dataDir, 'usage', 'claude', `${id}.json`);
+    const end = Date.now() + 10_000;
+    while (!existsSync(file) || !existsSync(marker)) {
+      if (Date.now() > end)
+        throw new Error(`no status-line output (${existsSync(file)}, ${existsSync(marker)})`);
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    const status = JSON.parse(readFileSync(file, 'utf8'));
+    expect(status.rate_limits.five_hour.used_percentage).toEqual(expect.any(Number));
+    expect(status.rate_limits.seven_day.used_percentage).toEqual(expect.any(Number));
+    expect(status.context_window.total_input_tokens).toBeGreaterThan(0);
+    expect(JSON.parse(readFileSync(marker, 'utf8'))).toMatchObject({ session_id: expect.any(String) });
+    expect(readFileSync(path.join(userDir, 'settings.json'), 'utf8')).toBe(userSettings);
     expect(violations(r)).toEqual([]);
   }, 40_000);
 

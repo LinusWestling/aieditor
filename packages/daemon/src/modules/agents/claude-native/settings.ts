@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { APP_ENV_PREFIX, APP_NAME, HUB_MCP_NAME } from '@aieditor/shared';
+import { claudeStatusLineSetting } from '../../usage/claude-statusline.ts';
 import type { HubLaunch } from '../backend.ts';
 
 /**
@@ -48,6 +49,8 @@ export interface SettingsInput {
   /** Command line that runs the relay script: `[node, relay.mjs]` (+ env prefix for Electron). */
   relay: { command: string; args: string[]; envPrefix: string };
   hub: boolean;
+  /** W7's `statusLine` (usage strip). Ours replaces the user's for this session; the shim runs theirs. */
+  statusLine?: { type: 'command'; command: string; padding: number };
 }
 
 export function buildSettings(o: SettingsInput): Record<string, unknown> {
@@ -79,6 +82,7 @@ export function buildSettings(o: SettingsInput): Record<string, unknown> {
   }
   return {
     hooks,
+    ...(o.statusLine ? { statusLine: o.statusLine } : {}),
     ...(o.hub ? { permissions: { allow: HUB_PREALLOWED } } : {}),
   };
 }
@@ -100,6 +104,15 @@ export function shellQuote(s: string): string {
 export function relayRuntime(script: string): SettingsInput['relay'] {
   const electron = Boolean(process.versions.electron);
   return { command: process.execPath, args: [script], envPrefix: electron ? 'ELECTRON_RUN_AS_NODE=1 ' : '' };
+}
+
+/** W7's status-line command, run on the daemon's own runtime like the relay (Electron as Node). */
+export function statusLineFor(
+  relay: SettingsInput['relay'],
+  o: { sessionId: string; dataDir: string; cwd?: string },
+): NonNullable<SettingsInput['statusLine']> {
+  const sl = claudeStatusLineSetting({ ...o, node: relay.command });
+  return { ...sl, command: `${relay.envPrefix}${sl.command}` };
 }
 
 export interface SessionFiles {
