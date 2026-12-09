@@ -48,6 +48,22 @@ export interface SpawnRequest {
   /** Why it needs a human, e.g. "Kimi membership: interactive use only". */
   reason?: string;
   createdAt: string;
+  /* ---- card details (W4, additive) ---- */
+  /** `queued`: the user chose "Queue until one finishes"; it starts when a child slot frees up. */
+  state?: 'pending' | 'queued';
+  parentTitle?: string;
+  parentProvider?: ProviderId;
+  /** Parent's auto-delegate at request time (the card shows "auto-delegate on"). */
+  parentAutoDelegate?: boolean;
+  /** Branch the new worktree would get, and the branch it starts from: `wt/verify-curve ← feat/tide-chart`. */
+  worktreeBranch?: string;
+  baseBranch?: string | null;
+  /** Parent's running children at request time, and the limits in force. */
+  runningChildren?: number;
+  maxRunningChildren?: number;
+  maxDepth?: number;
+  /** True when the running-children limit stopped auto-delegate (ag-auto limit card). */
+  limitReached?: boolean;
 }
 
 export interface SpawnResolution {
@@ -55,6 +71,8 @@ export interface SpawnResolution {
   approved: boolean;
   childSessionId?: string;
   by: 'desktop' | 'device' | 'auto-delegate';
+  /** The user's note on a deny, passed back to the parent agent. */
+  note?: string;
 }
 
 export interface HubMessage {

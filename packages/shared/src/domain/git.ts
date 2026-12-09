@@ -178,6 +178,17 @@ export interface WorktreeInfo {
   locked: boolean;
   /** Session that created it (D5), if any. */
   sessionId?: string;
+  /* ---- W4 additions ---- */
+  /** Repo id of this checkout, for `repo.get` (review a worktree: cr-worktree). */
+  repoId?: string;
+  /** Title of the session that created it. */
+  sessionTitle?: string;
+  /** Branch it was created from (merge-back target). */
+  baseBranch?: string | null;
+  /** Uncommitted changes in this checkout (`1 changed`). */
+  changed?: number;
+  /** Commits ahead of `baseBranch`. */
+  ahead?: number;
 }
 
 export interface FileEntry {

@@ -206,7 +206,15 @@ export const METHODS = {
     'desktop',
   ),
   'worktree.remove': def<GitOpResult>()(
-    z.object({ repoId, path: z.string().min(1), force: z.boolean().optional() }).strict(),
+    z
+      .object({
+        repoId,
+        path: z.string().min(1).max(4096),
+        force: z.boolean().optional(),
+        /** Also delete the worktree's branch (Discard worktree…). */
+        deleteBranch: z.boolean().optional(),
+      })
+      .strict(),
     'desktop',
   ),
 
@@ -292,7 +300,19 @@ export const METHODS = {
   'hub.spawn.list': def<SpawnRequest[]>()(empty, 'device'),
   'hub.spawn.respond': def<null>()(
     z
-      .object({ requestId: z.string(), approve: z.boolean(), task: z.string().max(200_000).optional() })
+      .object({
+        requestId: z.string().max(128),
+        approve: z.boolean(),
+        task: z.string().max(200_000).optional(),
+        /** The card lets the user change agent, model and workspace before approving (ag-spawn). */
+        provider: providerId.optional(),
+        model: z.string().max(100).optional(),
+        worktree: z.enum(['new', 'parent']).optional(),
+        /** Deny with note: passed to the parent agent. */
+        note: z.string().max(2000).optional(),
+        /** Queue until a child slot frees up instead of starting now (ag-auto limit card). */
+        queue: z.boolean().optional(),
+      })
       .strict(),
     'device',
   ),
@@ -301,7 +321,23 @@ export const METHODS = {
     'device',
   ),
   /** One-click handoff to another provider when a limit is hit (D35). Never automatic. */
-  'hub.handoff': def<SessionSummary>()(z.object({ sessionId, provider: providerId }).strict(), 'device'),
+  'hub.handoff': def<SessionSummary>()(
+    z
+      .object({
+        sessionId,
+        provider: providerId,
+        backend: backendId.optional(),
+        model: z.string().max(100).optional(),
+        /** User-edited summary sent as the new session's first prompt (ag-handoff). */
+        summary: z.string().max(20_000).optional(),
+        /** Let the new session read the old chat via hub read_session (default true). */
+        readChat: z.boolean().optional(),
+        /** `same` (default): same checkout as the paused session. `new`: own worktree. */
+        worktree: z.enum(['same', 'new']).optional(),
+      })
+      .strict(),
+    'device',
+  ),
 
   /* ---------------- usage (D30) ---------------- */
   'usage.snapshot': def<ProviderUsage[]>()(empty, 'device'),
