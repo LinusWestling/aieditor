@@ -1,0 +1,513 @@
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import type { EventTopic, MethodName, SessionSummary, SpawnRequest } from '@aieditor/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { configFromEnv } from '../src/core/config.ts';
+import type { DaemonContext } from '../src/core/context.ts';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger } from '../src/core/log.ts';
+import { Router } from '../src/core/router.ts';
+import type { HubLaunch } from '../src/modules/agents/backend.ts';
+import { HUB_HTTP_PATH } from '../src/modules/hub/http.ts';
+import { type HubRuntime, registerHub } from '../src/modules/hub/index.ts';
+import { RepoRegistry } from '../src/modules/repos/registry.ts';
+import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
+import { SettingsStore } from '../src/modules/settings/store.ts';
+import { registerWorktrees } from '../src/modules/worktrees/index.ts';
+import { tempDir, tempRepo } from './helpers.ts';
+
+type Repo = Awaited<ReturnType<typeof tempRepo>>;
+
+interface Rig {
+  repo: Repo;
+  repoId: string;
+  repoPath: string;
+  ctx: DaemonContext;
+  sessions: FakeSessionRegistry;
+  rt: HubRuntime;
+  port: number;
+  events: Array<{ topic: EventTopic; data: unknown }>;
+  call: (method: MethodName, params: unknown) => Promise<unknown>;
+  session: (o: Partial<Parameters<FakeSessionRegistry['create']>[0]>) => Promise<SessionSummary>;
+}
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+async function rig(): Promise<Rig> {
+  const repo = await tempRepo();
+  cleanups.push(async () => {
+    await repo.cleanup();
+    await import('node:fs/promises').then((fs) => fs.rm(`${repo.dir}.wt`, { recursive: true, force: true }));
+  });
+  await repo.write('README.md', '# tide-table\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'init');
+  repo.git('checkout', '-qb', 'feat/tide-chart');
+
+  const dataDir = await tempDir();
+  const log = createLogger('test', true);
+  const bus = new EventBus();
+  const repos = new RepoRegistry(dataDir);
+  const settings = new SettingsStore(dataDir);
+  await Promise.all([repos.load(), settings.load()]);
+  const sessions = new FakeSessionRegistry();
+  const ctx: DaemonContext = {
+    config: { ...configFromEnv([], {}), dataDir, port: 0, quiet: true },
+    bus,
+    log,
+    repos,
+    settings,
+    sessions,
+  };
+  const events: Rig['events'] = [];
+  bus.onAny((topic, data) => events.push({ topic, data }));
+  const router = new Router(log);
+  registerWorktrees(router, ctx);
+  const rt = registerHub(router, ctx);
+  cleanups.push(() => rt.service.dispose());
+
+  const server: Server = createServer(async (req, res) => {
+    if (!(await rt.route(req, res))) res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  cleanups.push(
+    () =>
+      new Promise<void>((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
+  );
+  const port = (server.address() as AddressInfo).port;
+  rt.setPort(port);
+
+  const info = await repos.open(repo.dir);
+  const call = async (method: MethodName, params: unknown) => {
+    const r = await router.dispatch(method, params, { role: 'desktop', clientId: 't' });
+    if (!r.ok) throw Object.assign(new Error(r.error.message), { code: r.error.code });
+    return r.result;
+  };
+  const session = (o: Partial<Parameters<FakeSessionRegistry['create']>[0]>) =>
+    sessions.create({ repoId: info.id, cwd: info.path, provider: 'codex', title: 'Tide chart view', ...o });
+  return { repo, repoId: info.id, repoPath: info.path, ctx, sessions, rt, port, events, call, session };
+}
+
+/** A minimal MCP client speaking to the hub through the real stdio shim, like an ACP agent would. */
+function connect(launch: HubLaunch | null) {
+  if (!launch) throw new Error('no hub launch');
+  const child: ChildProcessWithoutNullStreams = spawn(launch.command, launch.args, {
+    env: { ...process.env, ...launch.env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  cleanups.push(() => child.kill());
+  const waiting = new Map<number, (m: Record<string, unknown>) => void>();
+  createInterface({ input: child.stdout }).on('line', (l) => {
+    const m = JSON.parse(l) as Record<string, unknown>;
+    waiting.get(m.id as number)?.(m);
+  });
+  let n = 0;
+  const req = (method: string, params?: unknown) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const id = ++n;
+      waiting.set(id, resolve);
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+  const tool = async (
+    name: string,
+    args: unknown,
+  // biome-ignore lint/suspicious/noExplicitAny: test client reads loosely typed MCP results
+  ): Promise<{ isError: boolean; text: string; data: any }> => {
+    const r = (await req('tools/call', { name, arguments: args })).result as {
+      isError: boolean;
+      content: Array<{ text: string }>;
+      structuredContent?: unknown;
+    };
+    return { isError: r.isError, text: r.content[0]?.text ?? '', data: r.structuredContent };
+  };
+  return { req, tool };
+}
+
+async function until<T>(fn: () => T | undefined | Promise<T | undefined>, ms = 5000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined && v !== null && v !== false) return v as T;
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+const pendingFor = (r: Rig, parentId: string) =>
+  until(async () =>
+    ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.parentSessionId === parentId),
+  );
+
+describe('hub MCP server through the stdio shim', () => {
+  it('speaks MCP: initialize and the six tools', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const mcp = connect(r.rt.launchFor(parent));
+    const init = await mcp.req('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '1' },
+    });
+    expect(init.result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} } });
+    const list = (await mcp.req('tools/list')).result as {
+      tools: Array<{ name: string; inputSchema: object }>;
+    };
+    expect(list.tools.map((t) => t.name).sort()).toEqual(
+      ['list_sessions', 'read_session', 'report_to_parent', 'send_message', 'spawn_session', 'wait'].sort(),
+    );
+    expect(list.tools.find((t) => t.name === 'spawn_session')?.inputSchema).toMatchObject({ type: 'object' });
+    const ls = await mcp.tool('list_sessions', {});
+    expect(ls.data.sessions).toEqual([
+      expect.objectContaining({ session_id: parent.id, you: true, worktree: 'main checkout' }),
+    ]);
+  });
+
+  it('approve → child in its own worktree gets the TASK → report_to_parent ends the parent wait', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const p = connect(r.rt.launchFor(parent));
+
+    const spawning = p.tool('spawn_session', {
+      provider: 'gemini',
+      title: 'Verify curve',
+      task: 'Compare heightAt() against the published table.',
+    });
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({
+      provider: 'gemini',
+      autoApprovable: false,
+      depth: 1,
+      worktree: 'new',
+      worktreeBranch: 'wt/verify-curve',
+      baseBranch: 'feat/tide-chart',
+      runningChildren: 0,
+      maxRunningChildren: 4,
+      parentTitle: 'Tide chart view',
+    });
+    expect(r.events.some((e) => e.topic === 'hub.spawnRequested')).toBe(true);
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, model: 'gemini-pro' });
+    const started = await spawning;
+    expect(started.isError).toBe(false);
+    expect(started.data).toMatchObject({ status: 'started', request_id: req.id });
+
+    const child = r.sessions.get(started.data.session_id)!;
+    expect(child).toMatchObject({
+      parentId: parent.id,
+      origin: 'hub',
+      depth: 1,
+      autoDelegate: false,
+      model: 'gemini-pro',
+    });
+    expect(child.worktreePath).toBe(path.join(`${r.repoPath}.wt`, 'verify-curve'));
+    expect(r.repo.git('-C', child.worktreePath, 'branch', '--show-current').trim()).toBe('wt/verify-curve');
+    expect(r.sessions.items(child.id)[0]).toMatchObject({
+      kind: 'hub',
+      direction: 'task',
+      untrusted: true,
+      text: 'Compare heightAt() against the published table.',
+    });
+
+    // The worktree shows up with its session.
+    const wts = (await r.call('worktree.list', { repoId: r.repoId })) as Array<Record<string, unknown>>;
+    expect(wts.find((w) => w.branch === 'wt/verify-curve')).toMatchObject({
+      sessionId: child.id,
+      sessionTitle: 'Verify curve',
+      baseBranch: 'feat/tide-chart',
+      isMain: false,
+    });
+
+    const waiting = p.tool('wait', { session_id: child.id, timeout_s: 20 });
+    await until(() => (r.sessions.get(child.id)?.state === 'idle' ? true : undefined));
+    await new Promise((res) => setTimeout(res, 100));
+    const c = connect(r.rt.launchFor(child));
+    const rep = await c.tool('report_to_parent', { text: 'Largest error 3.1 cm at 05:00.' });
+    expect(rep.data).toEqual({ delivered: true, parent_id: parent.id });
+    const w = await waiting;
+    expect(w.data).toMatchObject({ session_id: child.id, finished: true, timed_out: false });
+    expect(w.data.reports[0]).toContain('Message from session "Verify curve" (gemini), not from the user:');
+    expect(w.data.reports[0]).toContain('Largest error 3.1 cm');
+    // Recorded in the parent's chat as an untrusted REPORT, without a second prompt (parent was waiting).
+    expect(r.sessions.items(parent.id).at(-1)).toMatchObject({
+      kind: 'hub',
+      direction: 'report',
+      untrusted: true,
+    });
+    expect(r.sessions.delivered.at(-1)).toMatchObject({ direction: 'report', deliver: false });
+  });
+
+  it('deny with a note reaches the agent', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const p = connect(r.rt.launchFor(parent));
+    const spawning = p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'Dark mode',
+      task: 'x',
+      worktree: 'parent',
+    });
+    const req = await pendingFor(r, parent.id);
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: false, note: 'not now' });
+    expect((await spawning).data).toMatchObject({ status: 'denied', reason: 'denied by the user: not now' });
+    expect(r.sessions.list({ parentId: parent.id })).toEqual([]);
+    expect(r.events.find((e) => e.topic === 'hub.spawnResolved')?.data).toMatchObject({
+      approved: false,
+      note: 'not now',
+    });
+  });
+
+  it('auto-delegate starts within limits without a card; children never inherit it', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    await r.call('hub.autoDelegate.set', { sessionId: parent.id, enabled: true });
+    const p = connect(r.rt.launchFor(parent));
+    const res = await p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'Props docs',
+      task: 'x',
+      worktree: 'parent',
+    });
+    expect(res.data.status).toBe('started');
+    expect(r.events.some((e) => e.topic === 'hub.spawnRequested')).toBe(false);
+    expect(r.events.find((e) => e.topic === 'hub.spawnResolved')?.data).toMatchObject({
+      by: 'auto-delegate',
+    });
+    expect(r.sessions.get(res.data.session_id)).toMatchObject({
+      autoDelegate: false,
+      worktreePath: r.repoPath,
+    });
+  });
+
+  it('Kimi always asks, even with auto-delegate on (D33)', async () => {
+    const r = await rig();
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const spawning = p.tool('spawn_session', {
+      provider: 'kimi',
+      title: 'README',
+      task: 'x',
+      worktree: 'parent',
+    });
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({
+      autoApprovable: false,
+      reason: 'Kimi membership: interactive use only',
+      parentAutoDelegate: true,
+    });
+    // "Use another agent…": the user switches the provider on the card and approves.
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, provider: 'claude' });
+    const res = await spawning;
+    expect(r.sessions.get(res.data.session_id)?.provider).toBe('claude');
+  });
+
+  it('refuses spawns past depth 2 as a tool error', async () => {
+    const r = await rig();
+    const root = await r.session({ autoDelegate: true });
+    const d1 = await r.session({ parentId: root.id, origin: 'hub', autoDelegate: true });
+    const d2 = await r.session({ parentId: d1.id, origin: 'hub', autoDelegate: true });
+    expect(d2.depth).toBe(2);
+    const ok = await connect(r.rt.launchFor(d1)).tool('spawn_session', {
+      provider: 'codex',
+      title: 'grandchild',
+      task: 'x',
+      worktree: 'parent',
+    });
+    expect(ok.data).toMatchObject({ status: 'started' });
+    const res = await connect(r.rt.launchFor(d2)).tool('spawn_session', {
+      provider: 'codex',
+      title: 'too deep',
+      task: 'x',
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/depth limit/);
+  });
+
+  it('running-children limit: card at the limit, queue until a slot frees, or start anyway', async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 2 } });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const spawnOne = (title: string) =>
+      p.tool('spawn_session', { provider: 'claude', title, task: 'x', worktree: 'parent' });
+    const a = await spawnOne('A');
+    const b = await spawnOne('B');
+    expect([a.data.status, b.data.status]).toEqual(['started', 'started']);
+
+    const third = spawnOne('C');
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({
+      limitReached: true,
+      runningChildren: 2,
+      reason: 'Limit reached: 2 of 2 children running',
+    });
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, queue: true });
+    expect((await third).data).toMatchObject({ status: 'queued', request_id: req.id });
+
+    // Child A finishes → the queued spawn starts.
+    await connect(r.rt.launchFor(r.sessions.get(a.data.session_id)!)).tool('report_to_parent', {
+      text: 'done',
+    });
+    const w = await p.tool('wait', { request_id: req.id, timeout_s: 5 });
+    expect(w.data).toMatchObject({ status: 'started' });
+
+    // At the limit again: "Start anyway, this once" passes it because the card showed the limit.
+    const fourth = spawnOne('D');
+    const req2 = await until(async () =>
+      ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'D'),
+    );
+    expect(req2.limitReached).toBe(true);
+    await r.call('hub.spawn.respond', { requestId: req2.id, approve: true });
+    expect((await fourth).data.status).toBe('started');
+  });
+
+  it('cross-repo reads and messages are refused (D25); same-repo reads return the transcript', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const sibling = await r.session({ title: 'Station search debounce', provider: 'claude' });
+    await r.sessions.prompt(sibling.id, 'cache stations in src/api/stations.ts', 'desktop');
+    const other = await r.sessions.create({
+      repoId: 'other-repo',
+      cwd: '/tmp',
+      provider: 'claude',
+      title: 'dotfiles',
+    });
+    const p = connect(r.rt.launchFor(parent));
+
+    const ls = await p.tool('list_sessions', {});
+    expect(ls.data.sessions.map((s: { session_id: string }) => s.session_id).sort()).toEqual(
+      [parent.id, sibling.id].sort(),
+    );
+
+    const read = await p.tool('read_session', { session_id: sibling.id });
+    expect(read.data.transcript).toContain('[user] cache stations in src/api/stations.ts');
+
+    const refused = await p.tool('read_session', { session_id: other.id });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/other repositories/);
+    expect((await p.tool('send_message', { session_id: other.id, text: 'hi' })).isError).toBe(true);
+    expect((await p.tool('wait', { session_id: other.id, timeout_s: 1 })).isError).toBe(true);
+
+    const msg = await p.tool('send_message', { session_id: sibling.id, text: 'share the cache?' });
+    expect(msg.data).toEqual({ delivered: true, session_id: sibling.id });
+    expect(r.sessions.items(sibling.id).at(-1)).toMatchObject({
+      kind: 'hub',
+      direction: 'message',
+      untrusted: true,
+    });
+  });
+
+  it('report_to_parent needs a hub parent; wait times out', async () => {
+    const r = await rig();
+    const s = await r.session({});
+    const p = connect(r.rt.launchFor(s));
+    expect((await p.tool('report_to_parent', { text: 'x' })).isError).toBe(true);
+    const child = await r.session({ parentId: s.id, origin: 'hub' });
+    r.sessions.setState(child.id, 'running');
+    const w = await p.tool('wait', { session_id: child.id, timeout_s: 1 });
+    expect(w.data).toMatchObject({ timed_out: true, reports: [] });
+  });
+});
+
+describe('hub HTTP endpoint', () => {
+  const post = (
+    port: number,
+    headers: Record<string, string>,
+    body = '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+  ) =>
+    new Promise<number>((resolve) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: HUB_HTTP_PATH,
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.end(body);
+    });
+
+  it('needs a session token, loopback Host and no browser Origin', async () => {
+    const r = await rig();
+    const s = await r.session({});
+    const env = r.rt.launchFor(s)!.env;
+    const token = env[Object.keys(env).find((k) => k.endsWith('HUB_TOKEN'))!];
+    const auth = { authorization: `Bearer ${token}` };
+    expect(await post(r.port, {})).toBe(401);
+    expect(await post(r.port, { authorization: 'Bearer wrong' })).toBe(401);
+    expect(await post(r.port, auth)).toBe(200);
+    expect(await post(r.port, { ...auth, origin: 'https://evil.example' })).toBe(403);
+    expect(await post(r.port, { ...auth, host: 'mybox.tail1234.ts.net' })).toBe(403);
+    // Tokens die with the session.
+    r.ctx.bus.emit('session.removed', { sessionId: s.id });
+    expect(await post(r.port, auth)).toBe(401);
+  });
+});
+
+describe('worktree methods', () => {
+  it('create, list (with repo id for review), remove with branch', async () => {
+    const r = await rig();
+    const wt = (await r.call('worktree.create', { repoId: r.repoId, branch: 'wt/chart-a11y' })) as Record<
+      string,
+      unknown
+    >;
+    expect(wt).toMatchObject({
+      branch: 'wt/chart-a11y',
+      isMain: false,
+      baseBranch: 'feat/tide-chart',
+      changed: 0,
+    });
+    expect(wt.path).toBe(path.join(`${r.repoPath}.wt`, 'chart-a11y'));
+    // The worktree is addressable by id (cr-worktree reviews it with W1's git methods).
+    await expect(r.ctx.repos.require(wt.repoId as string)).resolves.toMatchObject({ isWorktree: true });
+    await expect(r.call('worktree.remove', { repoId: r.repoId, path: r.repoPath })).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    await expect(r.call('worktree.remove', { repoId: r.repoId, path: '/etc' })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const res = (await r.call('worktree.remove', {
+      repoId: r.repoId,
+      path: wt.path,
+      deleteBranch: true,
+    })) as { ok: boolean };
+    expect(res.ok).toBe(true);
+    expect(r.repo.git('branch', '--list', 'wt/chart-a11y').trim()).toBe('');
+  });
+});
+
+describe('hub.handoff (D35)', () => {
+  it('starts a new session with the user summary and a read_session pointer; never the same provider', async () => {
+    const r = await rig();
+    const s = await r.session({});
+    await expect(r.call('hub.handoff', { sessionId: s.id, provider: 'codex' })).rejects.toMatchObject({
+      code: 'bad_request',
+    });
+    const n = (await r.call('hub.handoff', {
+      sessionId: s.id,
+      provider: 'claude',
+      summary: 'Fix the two typecheck errors.',
+    })) as SessionSummary;
+    expect(n).toMatchObject({
+      provider: 'claude',
+      worktreePath: r.repoPath,
+      title: 'Tide chart view',
+      origin: 'user',
+    });
+    const first = r.sessions.items(n.id)[0] as { text: string };
+    expect(first.text).toContain(`read_session (session_id "${s.id}")`);
+    expect(first.text).toContain('Summary from the user:\nFix the two typecheck errors.');
+  });
+});

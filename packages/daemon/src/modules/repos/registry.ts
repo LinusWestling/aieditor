@@ -20,6 +20,8 @@ export const repoIdFor = (realPath: string): string =>
 export class RepoRegistry {
   #file: string;
   #recent: RecentRepo[] = [];
+  /** Checkouts known by id but not in the recent list: linked worktrees (W4, cr-worktree). In memory only. */
+  #tracked = new Map<string, string>();
 
   constructor(dataDir: string) {
     this.#file = path.join(dataDir, 'repos.json');
@@ -61,9 +63,20 @@ export class RepoRegistry {
 
   /** Repo by id with fresh head info; not_found if unknown. */
   async require(repoId: string): Promise<RepoInfo> {
-    const r = this.#recent.find((x) => x.id === repoId);
-    if (!r) return fail('not_found', 'unknown repository');
-    return this.inspect(r.path);
+    const p = this.#recent.find((x) => x.id === repoId)?.path ?? this.#tracked.get(repoId);
+    if (!p) return fail('not_found', 'unknown repository');
+    return this.inspect(p);
+  }
+
+  /**
+   * Make a linked worktree of a known repo addressable by id (so `repo.get` and the git methods work
+   * on it) without adding it to the recent list. Callers pass paths from `git worktree list`, never
+   * client input.
+   */
+  async track(checkoutPath: string): Promise<RepoInfo> {
+    const info = await this.inspect(checkoutPath);
+    this.#tracked.set(info.id, info.path);
+    return info;
   }
 
   async inspect(dir: string): Promise<RepoInfo> {
