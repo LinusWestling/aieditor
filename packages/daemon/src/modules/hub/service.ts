@@ -280,7 +280,10 @@ export class HubService {
       await this.#start(pending, 'auto-delegate');
     } else if (autoQueue) {
       this.#d.bus.emit('hub.spawnRequested', req);
-      this.#d.log.info('spawn queued (auto-delegate, limit reached)', { parent: caller.id, reason: req.reason });
+      this.#d.log.info('spawn queued (auto-delegate, limit reached)', {
+        parent: caller.id,
+        reason: req.reason,
+      });
       this.#ensureQueueTimer();
       // Nobody has to answer: tell the agent at once, it can `wait` on the request id.
       return { status: 'queued', request_id: req.id, ...(req.reason ? { reason: req.reason } : {}) };
@@ -342,7 +345,13 @@ export class HubService {
     for (const p of this.#pending.values()) {
       if (p.starting || p.req.parentSessionId !== parentId || p.req.state === 'queued') continue;
       if (p.req.runningChildren === running && p.req.treeRunning === treeRunning) continue;
-      const d = checkSpawn({ parent, provider: p.input.provider, runningChildren: running, treeRunning, limits });
+      const d = checkSpawn({
+        parent,
+        provider: p.input.provider,
+        runningChildren: running,
+        treeRunning,
+        limits,
+      });
       const { reason: _old, ...rest } = p.req;
       p.req = {
         ...rest,

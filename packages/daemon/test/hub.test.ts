@@ -455,7 +455,9 @@ describe('hub MCP server through the stdio shim', () => {
       r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
     };
     move('running');
-    r.sessions.items(childId).push({ kind: 'agent', id: 'reply', at: new Date().toISOString(), text: '- apps: 8' });
+    r.sessions
+      .items(childId)
+      .push({ kind: 'agent', id: 'reply', at: new Date().toISOString(), text: '- apps: 8' });
     move('idle');
 
     const report = await until(() =>
@@ -475,13 +477,20 @@ describe('hub MCP server through the stdio shim', () => {
     await r.ctx.settings.patch({ hub: { autoArchive: false } });
     const parent = await r.session({ autoDelegate: true });
     const p = connect(r.rt.launchFor(parent));
-    const a = await p.tool('spawn_session', { provider: 'claude', title: 'A', task: 'x', worktree: 'parent' });
+    const a = await p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'A',
+      task: 'x',
+      worktree: 'parent',
+    });
     const childId = a.data.session_id as string;
     for (const state of ['running', 'idle'] as const) {
       r.sessions.setState(childId, state);
       r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
     }
-    await until(() => r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId));
+    await until(() =>
+      r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId),
+    );
     await new Promise((res) => setTimeout(res, 50));
     expect(r.sessions.get(childId)?.archived).toBeFalsy();
   });

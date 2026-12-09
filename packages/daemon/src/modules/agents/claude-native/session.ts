@@ -561,7 +561,8 @@ export class NativeSession implements BackendSession, HookTarget {
     // "Interrupted", and a second Esc at Claude's then-idle prompt opens its rewind panel.
     // Another Esc goes out only once Claude did something since (a hook) or a while passed.
     const now = Date.now();
-    if (this.#lastEsc && this.#lastEsc.hookSeq === this.#hookSeq && now - this.#lastEsc.at < ESC_REPEAT_MS) return;
+    if (this.#lastEsc && this.#lastEsc.hookSeq === this.#hookSeq && now - this.#lastEsc.at < ESC_REPEAT_MS)
+      return;
     this.#lastEsc = { at: now, hookSeq: this.#hookSeq };
     this.#requirePty().write('\x1b');
     void this.#watchInterrupt();

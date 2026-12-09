@@ -885,7 +885,8 @@ export class LiveSessionRegistry implements SessionRegistry {
       this.#update(e, { statusLine: e.live ? e.summary.statusLine : 'unarchived' });
       return e.summary;
     }
-    for (const child of this.list({ parentId: sessionId })) await this.archive(child.id, true).catch(() => {});
+    for (const child of this.list({ parentId: sessionId }))
+      await this.archive(child.id, true).catch(() => {});
     if (e.summary.archived) return e.summary;
     if (e.rate) {
       clearTimeout(e.rate.timer);
@@ -893,7 +894,12 @@ export class LiveSessionRegistry implements SessionRegistry {
     }
     for (const p of this.permissions(sessionId)) {
       this.#perms.delete(p.id);
-      this.#deps.bus.emit('permission.resolved', { requestId: p.id, sessionId, outcome: 'cancelled', by: 'daemon' });
+      this.#deps.bus.emit('permission.resolved', {
+        requestId: p.id,
+        sessionId,
+        outcome: 'cancelled',
+        by: 'daemon',
+      });
     }
     // CLI sub-agents have no process of their own: their root's CLI is stopped above or stays as is.
     const live = e.live;
