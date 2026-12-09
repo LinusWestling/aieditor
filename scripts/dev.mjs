@@ -3,7 +3,9 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const PREFIX = 'AIEDITOR'; // keep in sync with APP_ENV_PREFIX in packages/shared/src/app.ts
+// Node strips the types; app.ts has no imports, so the prefix always follows APP_NAME.
+import { APP_ENV_PREFIX as PREFIX } from '../packages/shared/src/app.ts';
+
 const env = {
   ...process.env,
   [`${PREFIX}_DEV`]: '1',
