@@ -9,15 +9,20 @@ import type { ViewerProps } from './types.ts';
 export function HtmlViewer({ url }: ViewerProps) {
   const { data, error } = useFetched<string>(url, 'text');
   if (error) return <div className="empty t2">Could not load: {error}</div>;
+  // Mount the iframe only once the HTML is here (keyed on the file): a sandboxed srcdoc iframe that is
+  // created empty and filled afterwards can stay blank in Chromium, while a fresh one paints.
   return (
     <div className="fill" style={{ background: '#fff' }}>
-      <iframe
-        title="HTML preview"
-        sandbox=""
-        srcDoc={data ?? ''}
-        data-testid="pv-html"
-        style={{ border: 0, width: '100%', height: '100%' }}
-      />
+      {data == null ? null : (
+        <iframe
+          key={url}
+          title="HTML preview"
+          sandbox=""
+          srcDoc={data}
+          data-testid="pv-html"
+          style={{ border: 0, width: '100%', height: '100%' }}
+        />
+      )}
     </div>
   );
 }
