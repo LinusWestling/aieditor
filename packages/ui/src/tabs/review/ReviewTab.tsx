@@ -4,6 +4,7 @@ import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
 import { useApp } from '../../state/app.tsx';
+import { useUnsaved } from '../../state/unsaved.ts';
 import { BasePicker, defaultBase } from './BasePicker.tsx';
 import { CommitBar } from './CommitBar.tsx';
 import { ConflictView } from './ConflictView.tsx';
@@ -132,6 +133,7 @@ export function ReviewTab({
   const [busy, setBusy] = useState(false);
   const [fsTick, setFsTick] = useState(0);
   const [dirty, setDirty] = useState(false);
+  useUnsaved('editor', dirty);
   const [baseOpen, setBaseOpen] = useState(false);
   const [baseAnchor, setBaseAnchor] = useState<HTMLElement | null>(null);
 

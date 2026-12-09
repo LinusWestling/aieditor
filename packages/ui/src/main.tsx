@@ -7,6 +7,7 @@ import './design/app.css';
 import { hasDesktopToken } from './api/client.ts';
 import { PhoneApp } from './features/phone/PhoneApp.tsx';
 import { Shell } from './shell/Shell.tsx';
+import { StaleBuild } from './shell/StaleBuild.tsx';
 import { AppProvider } from './state/app.tsx';
 import { desktop } from './state/desktop.ts';
 import { applyTheme, getThemePref, watchSystemTheme } from './state/theme.ts';
@@ -21,6 +22,15 @@ watchSystemTheme();
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
-    <AppProvider>{desktopUi ? <Shell /> : <PhoneApp />}</AppProvider>
+    <AppProvider>
+      {desktopUi ? (
+        <>
+          <Shell />
+          <StaleBuild />
+        </>
+      ) : (
+        <PhoneApp />
+      )}
+    </AppProvider>
   </StrictMode>,
 );
