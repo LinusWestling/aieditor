@@ -78,36 +78,37 @@ function BackendRow({
   const ok = info?.installed && info.login.status === 'signed-in';
   return (
     <div className="stack" style={{ gap: 6 }} data-testid={`backend-${id}`}>
-      <div className="row sm" style={{ paddingLeft: 36 }}>
-        <span className={`chip${ok ? ' ac' : ''}`}>
+      <div className="row sm" style={{ paddingLeft: 36, flexWrap: 'wrap', rowGap: 6 }}>
+        <span className={`chip${ok ? ' ac' : ''}`} style={{ maxWidth: '100%' }}>
           <span className={`dot ${ok ? 'ok' : 'idle'}`} />
           {BACKEND[id].label}
         </span>
         <span
           className="mono xs t3 ell"
-          style={{ maxWidth: 420, minWidth: 0, flex: '0 1 auto' }}
+          style={{ maxWidth: 420, minWidth: 0, flex: '1 1 140px' }}
           title={info?.command ?? BACKEND[id].cmd}
         >
           {info?.command ?? BACKEND[id].cmd}
         </span>
-        <span className="sp" />
-        <ConnectButtons info={info} connect={connect} />
-        <button
-          type="button"
-          className="btn sm ghost"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-        >
-          Options
-        </button>
-        <button
-          type="button"
-          className={`tog${enabled ? ' on' : ''}`}
-          aria-label={`Use ${BACKEND[id].label}`}
-          aria-pressed={enabled}
-          style={{ border: 0 }}
-          onClick={() => patch({ backends: { [id]: { ...(cfg ?? {}), enabled: !enabled } } })}
-        />
+        <span className="row" style={{ marginLeft: 'auto', flex: 'none' }}>
+          <ConnectButtons info={info} connect={connect} />
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+          >
+            Options
+          </button>
+          <button
+            type="button"
+            className={`tog${enabled ? ' on' : ''}`}
+            aria-label={`Use ${BACKEND[id].label}`}
+            aria-pressed={enabled}
+            style={{ border: 0 }}
+            onClick={() => patch({ backends: { [id]: { ...(cfg ?? {}), enabled: !enabled } } })}
+          />
+        </span>
       </div>
       <div className="t3 xs" style={{ paddingLeft: 36 }}>
         {loginText(info)} · {BACKEND[id].usage}

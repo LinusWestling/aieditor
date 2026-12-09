@@ -5,7 +5,7 @@ import {
   type ProviderUsage,
   type SessionSummary,
 } from '@aieditor/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import {
@@ -29,36 +29,6 @@ import { type UsageSnapshot, useUsage } from './useUsage.ts';
 const PCOLOR: Record<ProviderId, string> = { claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' };
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
-function useNarrow(): boolean {
-  const q = '(max-width: 1100px)';
-  const [m, setM] = useState(() => window.matchMedia(q).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(q);
-    const fn = () => setM(mq.matches);
-    mq.addEventListener('change', fn);
-    return () => mq.removeEventListener('change', fn);
-  }, []);
-  return m;
-}
-
-/** Compact below this strip width (the Agent pane can be narrow on a wide screen), or on a small viewport. */
-const COMPACT_BELOW = 560;
-
-function useCompact(): [(el: HTMLElement | null) => void, boolean] {
-  const viewport = useNarrow();
-  const [width, setWidth] = useState<number | null>(null);
-  const ro = useRef<ResizeObserver | null>(null);
-  const ref = useCallback((el: HTMLElement | null) => {
-    ro.current?.disconnect();
-    ro.current = null;
-    if (!el) return;
-    setWidth(el.getBoundingClientRect().width);
-    ro.current = new ResizeObserver(() => setWidth(el.getBoundingClientRect().width));
-    ro.current.observe(el);
-  }, []);
-  return [ref, viewport || (width !== null && width < COMPACT_BELOW)];
-}
-
 function useNow(ms: number, active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -70,7 +40,7 @@ function useNow(ms: number, active: boolean): number {
 }
 
 /** The compact status of another provider: its main window, API spend or n/a (never an estimate). */
-export function otherChip(u: ProviderUsage | undefined, provider: ProviderId, warnPct: number) {
+function otherChipParts(u: ProviderUsage | undefined, warnPct: number): { text: string; tone: string } {
   const w = primaryWindow(u);
   let text = 'n/a';
   let tone = '';
@@ -81,10 +51,61 @@ export function otherChip(u: ProviderUsage | undefined, provider: ProviderId, wa
   } else if (u?.spend && (u.spend.today ?? u.spend.session ?? u.spend.month) !== undefined) {
     text = fmtMoney((u.spend.today ?? u.spend.session ?? u.spend.month) as number, u.spend.currency);
   }
+  return { text, tone };
+}
+const otherChipText = (u: ProviderUsage | undefined) => otherChipParts(u, 100).text;
+
+export function otherChip(u: ProviderUsage | undefined, provider: ProviderId, warnPct: number) {
+  const { text, tone } = otherChipParts(u, warnPct);
   return (
     <span key={provider} className={`pchip${tone}`} title={`${PROVIDERS[provider].label}: ${text}`}>
       <Avatar provider={provider} size="s" />
       {text}
+    </span>
+  );
+}
+
+/**
+ * The other providers as chips that shrink with the strip's width (container queries in components.css):
+ * all of them, then the first plus "+N", then only "+N". Never clipped; the title lists every one.
+ */
+export function OtherChips({
+  others,
+  usage,
+  warnPct,
+}: {
+  others: ProviderId[];
+  usage: ProviderUsage[];
+  warnPct: number;
+}) {
+  const ready = (p: ProviderId) => {
+    const w = primaryWindow(usage.find((x) => x.provider === p));
+    return w && w.usedPct !== null ? 0 : 1;
+  };
+  // Providers with a number to show come first, so the chips that survive are the useful ones.
+  const sorted = [...others].sort((x, y) => ready(x) - ready(y));
+  const all = sorted
+    .map((p) => `${PROVIDERS[p].label}: ${otherChipText(usage.find((x) => x.provider === p))}`)
+    .join(' · ');
+  return (
+    <span className="ochips" title={all}>
+      {sorted.map((p, i) => (
+        <span key={p} className={`oc oc${i}`}>
+          {otherChip(
+            usage.find((x) => x.provider === p),
+            p,
+            warnPct,
+          )}
+        </span>
+      ))}
+      {sorted.length > 1 && (
+        <span className="pchip more more-b" title={`${sorted.length - 1} more providers`}>
+          +{sorted.length - 1}
+        </span>
+      )}
+      <span className="pchip more more-c" title={`${sorted.length} providers`}>
+        +{sorted.length}
+      </span>
     </span>
   );
 }
@@ -151,7 +172,6 @@ interface Props {
  */
 export function UsageStrip({ sessionId, provider, steps }: Props) {
   const snap = useUsage();
-  const [stripRef, narrow] = useCompact();
   const [open, setOpen] = useState(false);
   const [hintGone, setHintGone] = useState<string | null>(() => localStorage.getItem(HINT_KEY));
   const handoff = useHandoff();
@@ -190,66 +210,60 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
     });
     return (
       <>
-        <div
-          className="us limit"
-          style={{
-            flexDirection: 'column',
-            alignItems: 'stretch',
-            gap: 'var(--s2)',
-            padding: 'var(--s3) var(--s3) var(--s3) var(--s4)',
-            cursor: 'default',
-          }}
-          data-testid="usage-strip"
-          data-tone="limit"
-          ref={stripRef}
-        >
-          <div className="row">
-            <span className="dot err" />
-            <b>
-              Paused · {PROVIDERS[prov].label} {w?.label ?? 'limit'} reached
-            </b>
-            {resets && (
-              <>
-                <span className="t2">resets in</span>
-                <b className="mono" style={{ fontSize: 'var(--t-md)' }} data-testid="countdown">
-                  {fmtCountdown(new Date(resets).getTime() - now)}
-                </b>
-                <span className="t3">
-                  · {fmtReset(resets)}
-                  {wk?.usedPct != null ? ` · weekly ${roundPct(wk.usedPct)}%` : ''}
-                </span>
-              </>
-            )}
-            <span className="sp" />
-            {!narrow &&
-              others.map((p) =>
-                otherChip(
-                  snap.usage.find((x) => x.provider === p),
-                  p,
-                  warnPct,
-                ),
+        <div className="us-wrap">
+          <div
+            className="us limit"
+            style={{
+              flexDirection: 'column',
+              alignItems: 'stretch',
+              gap: 'var(--s2)',
+              padding: 'var(--s3) var(--s3) var(--s3) var(--s4)',
+              cursor: 'default',
+            }}
+            data-testid="usage-strip"
+            data-tone="limit"
+          >
+            <div className="row">
+              <span className="dot err" />
+              <b>
+                Paused · {PROVIDERS[prov].label} {w?.label ?? 'limit'} reached
+              </b>
+              {resets && (
+                <>
+                  <span className="t2">resets in</span>
+                  <b className="mono" style={{ fontSize: 'var(--t-md)' }} data-testid="countdown">
+                    {fmtCountdown(new Date(resets).getTime() - now)}
+                  </b>
+                  <span className="t3">
+                    · {fmtReset(resets)}
+                    {wk?.usedPct != null ? ` · weekly ${roundPct(wk.usedPct)}%` : ''}
+                  </span>
+                </>
               )}
-          </div>
-          {u.limitHit.message && (
-            <div className="out mono xs t2" style={{ whiteSpace: 'pre-wrap' }} data-testid="limit-message">
-              {u.limitHit.message}
+              <span className="sp" />
+              <OtherChips others={others} usage={snap.usage} warnPct={warnPct} />
             </div>
-          )}
-          <div className="t2 sm">Never automatic: hand off to another provider, which reads this chat.</div>
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            {targets.length === 0 && <span className="t3 xs">No other provider is signed in</span>}
-            {targets.map((p, i) => (
-              <button
-                type="button"
-                key={p}
-                className={`btn sm${i === 0 ? ' pri' : ''}`}
-                disabled={!sessionId}
-                onClick={() => sessionId && handoff.request(sessionId, p)}
-              >
-                <Avatar provider={p} size="s" />
-                Hand off to {PROVIDERS[p].label}
-              </button>
-            ))}
+            {u.limitHit.message && (
+              <div className="out mono xs t2" style={{ whiteSpace: 'pre-wrap' }} data-testid="limit-message">
+                {u.limitHit.message}
+              </div>
+            )}
+            <div className="t2 sm">Never automatic: hand off to another provider, which reads this chat.</div>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              {targets.length === 0 && <span className="t3 xs">No other provider is signed in</span>}
+              {targets.map((p, i) => (
+                <button
+                  type="button"
+                  key={p}
+                  className={`btn sm${i === 0 ? ' pri' : ''}`}
+                  disabled={!sessionId}
+                  onClick={() => sessionId && handoff.request(sessionId, p)}
+                >
+                  <Avatar provider={p} size="s" />
+                  Hand off to {PROVIDERS[p].label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         {handoff.modal}
@@ -266,7 +280,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
   const left = tone === 'warn' && samples ? minutesLeftAtPace(samples, pw?.resetsAt) : undefined;
   const hintId = pw ? `${prov}:${pw.id}:${pw.resetsAt ?? ''}` : '';
   const showHint = tone === 'warn' && pw && hintGone !== hintId;
-  const cls = `us${live && !yolo ? ' live' : ''}${tone === 'warn' ? ' warn' : ''}${narrow ? ' compact' : ''}${yolo ? ' yolo' : ''}`;
+  const cls = `us${live && !yolo ? ' live' : ''}${tone === 'warn' ? ' warn' : ''}${yolo ? ' yolo' : ''}`;
 
   return (
     <>
@@ -323,7 +337,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
           </button>
         </div>
       )}
-      <div style={{ position: 'relative', flex: 'none' }}>
+      <div className="us-wrap">
         {open && <UsagePanel activeProvider={prov} sessionId={sessionId} onClose={() => setOpen(false)} />}
         {/* biome-ignore lint/a11y/useSemanticElements: the strip holds block content and nested chips; a <button> cannot */}
         <div
@@ -332,7 +346,6 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
           tabIndex={0}
           title="Usage · click for all providers"
           data-testid="usage-strip"
-          ref={stripRef}
           data-tone={tone}
           data-na={na ? '1' : undefined}
           onClick={() => setOpen((o) => !o)}
@@ -342,7 +355,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
             {yolo && (
               <span className="yolo-tag">
                 <Icon name="bolt" size="s" />
-                YOLO
+                <span className="q-4">YOLO</span>
               </span>
             )}
             <span className={`dot ${SESSION_STATE_DOT[state]}`} />
@@ -372,7 +385,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
                     ? fmtMoney(u.spend.session, u.spend.currency)
                     : fmtMoney(u.spend.today ?? 0, u.spend.currency)}
                 </b>
-                <span className="t3">{u.spend.session !== undefined ? 'this session' : 'today'}</span>
+                <span className="t3 q-1">{u.spend.session !== undefined ? 'this session' : 'today'}</span>
                 {u.spend.month !== undefined && u.spend.budget ? (
                   <>
                     <span
@@ -386,7 +399,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
                   </>
                 ) : (
                   u.spend.month !== undefined && (
-                    <span className="t2">{fmtMoney(u.spend.month, u.spend.currency)} this month</span>
+                    <span className="t2 q-1">{fmtMoney(u.spend.month, u.spend.currency)} this month</span>
                   )
                 )}
               </>
@@ -397,7 +410,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
                   <i style={{ ['--v' as string]: '0%' }} />
                 </span>
                 <b className="t2">n/a</b>
-                <span className="t3" title={u?.unavailableReason}>
+                <span className="t3 q-1" title={u?.unavailableReason}>
                   limits not reported
                 </span>
               </>
@@ -416,13 +429,12 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
                   <i style={{ ['--v' as string]: `${wk?.usedPct ?? 0}%` }} />
                 </span>
                 <b className={tone === 'warn' ? 'warn-t' : ''}>{roundPct(pw.usedPct as number)}%</b>
-                {!narrow && wk?.usedPct != null && <span className="t3">· {roundPct(wk.usedPct)}% wk</span>}
+                {wk?.usedPct != null && <span className="t3 q-2">· {roundPct(wk.usedPct)}% wk</span>}
                 {tone === 'warn' && left !== undefined ? (
                   <span className="warn-t">· ~{fmtMinutes(left)} left</span>
                 ) : (
-                  !narrow &&
                   pw.resetsAt && (
-                    <span className="t3 row" style={{ gap: 3 }}>
+                    <span className="t3 row q-2" style={{ gap: 3 }}>
                       <Icon name="refresh" size="s" />
                       {fmtReset(pw.resetsAt)}
                     </span>
@@ -432,10 +444,10 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
             )}
           </span>
           {/* Narrow screens keep state, window and the provider chips; the panel has the rest. */}
-          {!narrow && (
+          {
             <>
-              <span className="div" />
-              <span className="sec" data-testid="usage-ctx">
+              <span className="div q-3" />
+              <span className="sec q-3" data-testid="usage-ctx">
                 {ctx ? (
                   <>
                     {
@@ -448,45 +460,31 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
                       />
                     }
                     <b>{fmtTokens(ctx.usedTokens)}</b>
-                    <span className="t3">ctx</span>
+                    <span className="t3 q-2">ctx</span>
                   </>
                 ) : (
                   <>
                     <span className="bar meter na" style={{ flex: 'none' }} />
-                    <span className="t3">ctx n/a</span>
+                    <span className="t3 q-2">ctx n/a</span>
                   </>
                 )}
               </span>
-              <span className="div" />
-              <span className="sec" data-testid="usage-cache">
+              <span className="div q-3" />
+              <span className="sec q-3" data-testid="usage-cache">
                 {cache ? (
                   <>
                     <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} title={`cache ${cache}`} />
-                    {!narrow && <span className="t2">{cache}</span>}
+                    <span className="t2 q-2">{cache}</span>
                   </>
                 ) : (
-                  <span className="t3">cache —</span>
+                  <span className="t3 q-2">cache —</span>
                 )}
               </span>
             </>
-          )}
+          }
           <span className="sp" />
           <span className="sec" style={{ gap: 4 }}>
-            {narrow ? (
-              <span className="pchip" title="Other providers">
-                {others.map((p) => (
-                  <Avatar key={p} provider={p} size="s" />
-                ))}
-              </span>
-            ) : (
-              others.map((p) =>
-                otherChip(
-                  snap.usage.find((x) => x.provider === p),
-                  p,
-                  warnPct,
-                ),
-              )
-            )}
+            <OtherChips others={others} usage={snap.usage} warnPct={warnPct} />
             <Icon name={open ? 'cd' : 'cu'} size="s" />
           </span>
         </div>

@@ -1,18 +1,18 @@
 import {
+  type AgentBackendInfo,
   APP_NAME,
-  type BackendId,
   PROVIDERS,
   type ProviderId,
-  type ProviderUsage,
   type ThemePref,
 } from '@aieditor/shared';
 import { useEffect } from 'react';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
 import {
-  BACKEND_NAME,
   ConnectButtons,
+  type ConnectState,
   connectState,
+  loginCommandFor,
   statusText,
   useConnect,
 } from '../features/agents/AgentConnect.tsx';
@@ -27,53 +27,32 @@ import { useUpdate } from './useUpdate.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
-function loginChip(u: ProviderUsage | undefined): { text: string; icon: string; ac: boolean } {
-  if (!u || u.login.status === 'unknown') return { text: 'not detected', icon: 'help', ac: false };
-  if (u.login.status === 'signed-out') return { text: 'not signed in', icon: 'lock', ac: false };
-  if (u.login.status === 'expired') return { text: 'login expired', icon: 'warn', ac: false };
-  // An API key has no rate windows: when the CLI reports some, the method is not an API key, so claim nothing.
-  if (u.login.method === 'api-key' && !u.windows.some((w) => w.usedPct !== null))
-    return { text: 'API key', icon: 'key', ac: false };
-  if (u.login.method === 'api-key') return { text: 'signed in', icon: 'check', ac: false };
-  if (u.login.method === 'native') return { text: 'native login', icon: 'lock', ac: true };
-  return { text: 'signed in', icon: 'check', ac: false };
+/** The one backend that speaks for a provider: the one in use, else any signed in, else the one to fix. */
+function pickBackend(
+  agents: AgentBackendInfo[],
+  provider: ProviderId,
+  inUse: string | undefined,
+): AgentBackendInfo | undefined {
+  const mine = agents.filter((a) => a.provider === provider);
+  return (
+    mine.find((a) => a.backend === inUse && connectState(a) === 'ok') ??
+    mine.find((a) => connectState(a) === 'ok') ??
+    mine.find((a) => a.installed && loginCommandFor(a)) ??
+    mine.find((a) => a.installed) ??
+    mine[0]
+  );
 }
 
-const BACKEND_SHORT: Partial<Record<BackendId, string>> = {
-  'claude-native': 'Native',
-  'claude-acp': 'ACP',
-  'antigravity-acp': 'Antigravity',
-  'gemini-cli-acp': 'Gemini CLI',
-};
-const METHOD_TEXT: Record<string, string> = {
-  'api-key': 'API key',
-  subscription: 'subscription',
-  native: 'subscription',
-  enterprise: 'enterprise',
+const PILL: Record<ConnectState, { text: string; tone: string }> = {
+  ok: { text: 'Signed in', tone: 'ac' },
+  'signed-out': { text: 'Not signed in', tone: 'warn' },
+  expired: { text: 'Login expired', tone: 'warn' },
+  unknown: { text: 'Not confirmed', tone: 'warn' },
+  'no-cli-login': { text: 'No API key', tone: 'warn' },
+  missing: { text: 'Not installed', tone: '' },
 };
 
-/** One chip per signed-in backend when a provider has two (the one in use is highlighted), else one chip. */
-function loginChips(
-  u: ProviderUsage | undefined,
-): { key: string; text: string; icon: string; ac: boolean }[] {
-  const many = u?.logins;
-  if (!u || !many) return [{ key: 'one', ...loginChip(u) }];
-  return many.map((l) => {
-    const short = BACKEND_SHORT[l.backend] ?? l.backend;
-    const inUse = l.backend === u.backend;
-    if (l.status !== 'signed-in')
-      return { key: l.backend, text: `${short} · not signed in`, icon: 'lock', ac: false };
-    const method = l.method ? (METHOD_TEXT[l.method] ?? l.method) : 'signed in';
-    return {
-      key: l.backend,
-      text: `${short} · ${method}`,
-      icon: l.method === 'api-key' ? 'key' : 'check',
-      ac: inUse,
-    };
-  });
-}
-
-/** sh-profile (D31): providers with plan/login/usage, paired devices, theme, settings, updates, quit. */
+/** sh-profile (D31): the account panel. Computer, agents (status + one action), devices, theme, app actions. */
 export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const { api, theme, setTheme } = useApp();
   const { usage, refresh } = useUsage();
@@ -97,173 +76,172 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
     fn();
   };
   return (
-    <div
-      className="pop"
-      style={{ right: 0, top: 40, width: 392, padding: 'var(--s2)' }}
-      data-testid="profile-menu"
-    >
-      <div className="row" style={{ padding: 'var(--s2) var(--s2) var(--s3)' }}>
-        <span className="me-btn" style={{ width: 36, height: 36 }}>
+    <div className="pop acct" data-testid="profile-menu">
+      <div className="acct-sec acct-hd">
+        <span className="me-btn" style={{ width: 40, height: 40, flex: 'none' }}>
           <span className="ring" />
           <span className="face">
             <Icon name="user" />
           </span>
         </span>
-        <div className="grow">
-          <b>This computer</b>
-          <div className="t3 xs">
-            {api.app?.hostname} · {APP_NAME} {api.app?.version} · no {APP_NAME} account
+        <div style={{ minWidth: 0 }}>
+          <b className="ell" style={{ display: 'block' }}>
+            {api.app?.hostname ?? 'This computer'}
+          </b>
+          <div className="t3 xs ell">
+            {APP_NAME} {api.app?.version} · no {APP_NAME} account
           </div>
         </div>
       </div>
-      <div className="row" style={{ padding: '0 var(--s2)' }}>
-        <span className="cap">Providers</span>
-        <span className="sp" />
-        <button
-          type="button"
-          className="btn sm ghost"
-          disabled={connect.checking}
-          title="Check every agent again"
-          onClick={() => void connect.check()}
-        >
-          <Icon name="refresh" size="s" />
-          Re-check
-        </button>
-        {isDesktop && (
-          <button type="button" className="btn sm ghost" onClick={go(() => overlays.openSettings('agents'))}>
-            Manage
+
+      <div className="acct-sec">
+        <div className="row">
+          <span className="cap grow">Agents</span>
+          <button
+            type="button"
+            className="btn sm ghost"
+            disabled={connect.checking}
+            title="Check every agent again"
+            onClick={() => void connect.check()}
+          >
+            <Icon name="refresh" size="s" />
+            Re-check
           </button>
-        )}
-      </div>
-      {ORDER.map((p) => {
-        const u = usage.find((x) => x.provider === p);
-        const chips = loginChips(u);
-        const w = u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? [];
-        return (
-          <div key={p} className="provrow" data-testid={`prov-${p}`}>
-            <Avatar provider={p} size="l" />
-            <div className="stack" style={{ gap: 4 }}>
-              <div className="row">
-                <b className="sm">{PROVIDERS[p].label}</b>
-                <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
-                <span className="sp" />
-                {!agents && (
-                  <span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {chips.map((chip) => (
-                      <span key={chip.key} className={`chip${chip.ac ? ' ac' : ''}`} style={{ height: 20 }}>
-                        <Icon name={chip.icon} size="s" />
-                        {chip.text}
-                      </span>
-                    ))}
-                  </span>
-                )}
-              </div>
-              {w.length > 0 ? (
-                w.map((x) => (
-                  <Meter key={x.id} label={x.label} pct={x.usedPct} resets={x.resetsAt} provider={p} />
-                ))
-              ) : u?.spend?.month !== undefined && u.spend.budget ? (
-                <div className="mline">
-                  <span>month</span>
-                  <span
-                    className="meter p"
-                    style={{
-                      ['--v' as string]: `${Math.min(100, (u.spend.month / u.spend.budget) * 100)}%`,
-                      ['--pc' as string]: `var(--p-${{ claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' }[p]})`,
-                    }}
-                  />
-                  <b>{roundPct((u.spend.month / u.spend.budget) * 100)}%</b>
-                  <span className="rs">
-                    {u.spend.today !== undefined ? fmtMoney(u.spend.today, u.spend.currency) : ''}
-                  </span>
-                </div>
-              ) : (
-                <div className="mline">
-                  <span>limits</span>
-                  <span className="meter na" />
-                  <b className="t3">n/a</b>
-                  <span className="rs">not reported</span>
-                </div>
-              )}
-              {PROVIDERS[p].backends.map((b) => {
-                const info = agents?.find((x) => x.backend === b);
-                if (!info) return null;
-                const st = connectState(info);
-                const inUse = PROVIDERS[p].backends.length > 1 && u?.backend === b && st === 'ok';
-                return (
-                  <div key={b} className="row xs" style={{ gap: 6 }} data-testid={`conn-${b}`}>
-                    <span className={`dot ${st === 'ok' ? 'ok' : st === 'missing' ? 'idle' : 'warn'}`} />
-                    <span
-                      className="ell"
-                      style={{ minWidth: 0, flex: '1 1 0' }}
-                      title={`${BACKEND_NAME[b]} · ${statusText(info)}`}
-                    >
-                      <span
-                        className={inUse ? undefined : 't2'}
-                        style={inUse ? { color: 'var(--ac)' } : undefined}
-                      >
-                        {BACKEND_NAME[b]}
-                      </span>{' '}
-                      <span className="t3">{statusText(info)}</span>
-                      {inUse && <span className="t3"> · in use</span>}
-                    </span>
-                    {st !== 'ok' && (
-                      <ConnectButtons info={info} connect={connect} compact onSignIn={onClose} />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-      <hr className="d" />
-      <div className="row" style={{ padding: 'var(--s1) var(--s2)' }}>
-        <span className="cap">Paired devices</span>
-        <span className="sp" />
-        {isDesktop && (
-          <button type="button" className="btn sm ghost" onClick={go(() => overlays.openSettings('remote'))}>
-            <Icon name="plus" size="s" />
-            Pair
-          </button>
-        )}
-      </div>
-      {(devices.data ?? []).map((d) => (
-        <button type="button" key={d.id} className="it" onClick={go(() => overlays.openSettings('remote'))}>
-          <Icon name={d.kind === 'installed-app' ? 'phone' : 'monitor'} size="s" />
-          <span className="sm">
-            {d.name} · {d.kind === 'installed-app' ? 'installed app' : 'browser'}
-          </span>
-          <span className="sp" />
-          {d.connected && <span className="dot ok" />}
-          <span className="t3 xs">
-            {d.connected ? 'now' : d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : ''}
-          </span>
-        </button>
-      ))}
-      {!devices.data?.length && <div className="it t3 sm">No paired devices</div>}
-      <hr className="d" />
-      <div className="row" style={{ padding: 'var(--s1) var(--s2)' }}>
-        <span className="sm">Theme</span>
-        <span className="sp" />
-        <span className="seg">
-          {themes.map(([k, icon, label]) => (
+          {isDesktop && (
             <button
               type="button"
-              key={k}
-              aria-pressed={theme === k}
-              className={theme === k ? 'on' : ''}
-              onClick={() => setTheme(k)}
+              className="btn sm ghost"
+              onClick={go(() => overlays.openSettings('agents'))}
             >
-              <Icon name={icon} size="s" />
-              {label}
+              Manage
             </button>
-          ))}
-        </span>
+          )}
+        </div>
+        {ORDER.map((p) => {
+          const u = usage.find((x) => x.provider === p);
+          const info = agents ? pickBackend(agents, p, u?.backend) : undefined;
+          // Without agent detection (not implemented yet) fall back to what the usage store knows.
+          const state: ConnectState = agents
+            ? connectState(info)
+            : u?.login.status === 'signed-in'
+              ? 'ok'
+              : u?.login.status === 'signed-out'
+                ? 'signed-out'
+                : u?.login.status === 'expired'
+                  ? 'expired'
+                  : 'unknown';
+          const pill = PILL[state];
+          const plan = info?.login.plan ?? u?.login.plan;
+          const multi = PROVIDERS[p].backends.length > 1;
+          const w = state === 'ok' ? (u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? []) : [];
+          const spend =
+            state === 'ok' && !w.length && u?.spend?.month !== undefined && u.spend.budget
+              ? u.spend
+              : undefined;
+          return (
+            <div key={p} className="acct-ag" data-testid={`prov-${p}`}>
+              <Avatar provider={p} size="l" />
+              <div className="stack" style={{ gap: 6, minWidth: 0 }}>
+                <div className="row" style={{ minHeight: 28 }}>
+                  <b className="sm ell grow">{PROVIDERS[p].label}</b>
+                  {info && state !== 'ok' && (
+                    <ConnectButtons info={info} connect={connect} compact onSignIn={onClose} />
+                  )}
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <span
+                    className={`chip${pill.tone ? ` ${pill.tone}` : ''}`}
+                    title={info ? `${info.backend} · ${statusText(info)}` : undefined}
+                  >
+                    <span
+                      className={`dot ${state === 'ok' ? 'ok' : state === 'missing' ? 'idle' : 'warn'}`}
+                    />
+                    {pill.text}
+                    {state === 'ok' && plan ? ` · ${plan}` : ''}
+                  </span>
+                  {state === 'ok' && multi && info && (
+                    <span className="t3 xs">
+                      via{' '}
+                      {info.backend === 'claude-native' ? 'native login' : info.backend.replace('-acp', '')}
+                    </span>
+                  )}
+                </div>
+                {w.map((x) => (
+                  <Meter key={x.id} label={x.label} pct={x.usedPct} resets={x.resetsAt} provider={p} />
+                ))}
+                {spend && spend.month !== undefined && spend.budget ? (
+                  <div className="mline">
+                    <span>month</span>
+                    <span
+                      className="meter p"
+                      style={{
+                        ['--v' as string]: `${Math.min(100, (spend.month / spend.budget) * 100)}%`,
+                        ['--pc' as string]: `var(--p-${{ claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' }[p]})`,
+                      }}
+                    />
+                    <b>{roundPct((spend.month / spend.budget) * 100)}%</b>
+                    <span className="rs">
+                      {spend.today !== undefined ? fmtMoney(spend.today, spend.currency) : ''}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="acct-sec">
+        <div className="row">
+          <span className="cap grow">Devices</span>
+          {isDesktop && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={go(() => overlays.openSettings('remote'))}
+            >
+              <Icon name="plus" size="s" />
+              Pair
+            </button>
+          )}
+        </div>
+        {(devices.data ?? []).map((d) => (
+          <button type="button" key={d.id} className="it" onClick={go(() => overlays.openSettings('remote'))}>
+            <Icon name={d.kind === 'installed-app' ? 'phone' : 'monitor'} size="s" />
+            <span className="sm ell">
+              {d.name} · {d.kind === 'installed-app' ? 'installed app' : 'browser'}
+            </span>
+            <span className="sp" />
+            {d.connected && <span className="dot ok" />}
+            <span className="t3 xs">
+              {d.connected ? 'now' : d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : ''}
+            </span>
+          </button>
+        ))}
+        {!devices.data?.length && <div className="t3 sm">No paired devices</div>}
+      </div>
+
+      <div className="acct-sec">
+        <div className="row">
+          <span className="sm grow">Theme</span>
+          <span className="seg">
+            {themes.map(([k, icon, label]) => (
+              <button
+                type="button"
+                key={k}
+                aria-pressed={theme === k}
+                className={theme === k ? 'on' : ''}
+                onClick={() => setTheme(k)}
+              >
+                <Icon name={icon} size="s" />
+                {label}
+              </button>
+            ))}
+          </span>
+        </div>
       </div>
       {isDesktop && (
-        <>
-          <hr className="d" />
+        <div className="acct-sec" style={{ gap: 2, paddingBlock: 'var(--s2)' }}>
           <button
             type="button"
             className="it"
@@ -300,7 +278,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
             <span className="sm">Quit {APP_NAME}</span>
             <span className="kbd k">{hint('Q')}</span>
           </button>
-        </>
+        </div>
       )}
     </div>
   );

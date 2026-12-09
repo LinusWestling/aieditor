@@ -30,8 +30,16 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
     <div className="top">
       <div className="l">
         <div ref={switcher.ref} style={{ position: 'relative' }}>
-          <button type="button" className="pill" onClick={switcher.toggle} data-testid="repo-pill">
-            <b>{repo?.name ?? 'Open a repository'}</b>
+          <button
+            type="button"
+            className="pill"
+            onClick={switcher.toggle}
+            data-testid="repo-pill"
+            title={repo?.name}
+          >
+            <b className="ell" style={{ maxWidth: 160 }}>
+              {repo?.name ?? 'Open a repository'}
+            </b>
             <Icon name="cd" size="s" />
           </button>
           {switcher.open && <RepoSwitcher onClose={() => switcher.setOpen(false)} />}
@@ -44,6 +52,8 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             type="button"
             role="tab"
             key={id}
+            aria-label={label}
+            title={label}
             aria-selected={!settings && tab === id}
             className={!settings && tab === id ? 'on' : ''}
             onClick={() => {
@@ -52,7 +62,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             }}
           >
             <Icon name={icon} size="s" />
-            {label}
+            <span className="tl">{label}</span>
             {badge > 0 && <span className="badge">{badge}</span>}
           </button>
         ))}

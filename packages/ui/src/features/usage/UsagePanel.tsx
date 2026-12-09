@@ -250,7 +250,13 @@ export function UsagePanel({
           <Icon name="cd" size="s" />
         </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+          gap: 'var(--s3)',
+        }}
+      >
         {order.map((p) => (
           <ProviderCard
             key={p}

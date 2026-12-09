@@ -56,7 +56,7 @@ export function SkillsSettings() {
         {repo && <span className="chip mono">repo · {repo.name}/.agents/skills</span>}
       </div>
       {err && <div className="note-k">{err}</div>}
-      <div className="card" style={{ overflow: 'hidden' }}>
+      <div className="card" style={{ overflowX: 'auto' }}>
         <table className="tbl" data-testid="skills-table">
           <thead>
             <tr>
