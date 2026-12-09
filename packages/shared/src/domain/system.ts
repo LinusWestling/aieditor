@@ -35,6 +35,8 @@ export interface DevServerConfig {
   cwd?: string;
   port: number;
   env?: Record<string, string>;
+  /** Paired devices may open this port through the isolated preview proxy (pv-dev-config "Phone"). */
+  phone?: boolean;
 }
 
 export interface DevServerState {

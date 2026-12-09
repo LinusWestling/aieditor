@@ -33,6 +33,8 @@ const CSP = [
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'none'",
+  // Dev-server previews live on their own loopback origins (one port each); remote origins come from W5.
+  'frame-src http://127.0.0.1:* http://localhost:*',
 ].join('; ');
 
 export interface HttpDeps {

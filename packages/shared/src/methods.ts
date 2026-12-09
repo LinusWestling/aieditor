@@ -303,6 +303,7 @@ export const METHODS = {
               cwd: z.string().max(4096).optional(),
               port: z.number().int().min(1).max(65535),
               env: z.record(z.string(), z.string()).optional(),
+              phone: z.boolean().optional(),
             })
             .strict(),
         ),

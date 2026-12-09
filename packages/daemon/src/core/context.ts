@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RepoRegistry } from '../modules/repos/registry.ts';
 import type { SessionRegistry } from '../modules/sessions/registry.ts';
 import type { SettingsStore } from '../modules/settings/store.ts';
@@ -9,6 +10,9 @@ import type { Logger } from './log.ts';
  * Shared services handed to every module. Keep this small: modules talk to each other
  * through these services and the event bus, not by importing each other's internals.
  */
+/** Extra HTTP route (files, hooks, install). Return true when handled. */
+export type HttpRoute = (req: IncomingMessage, res: ServerResponse) => Promise<boolean> | boolean;
+
 export interface DaemonContext {
   config: DaemonConfig;
   bus: EventBus;
@@ -17,4 +21,8 @@ export interface DaemonContext {
   settings: SettingsStore;
   /** Agent sessions, chat items, approvals (W2). See modules/sessions/registry.ts. */
   sessions: SessionRegistry;
+  /** Modules push HTTP routes here; the HTTP server consults them in order. */
+  httpRoutes: HttpRoute[];
+  /** Modules push shutdown work here (kill children, close servers). Run once, on daemon stop. */
+  onStop: Array<() => Promise<void> | void>;
 }

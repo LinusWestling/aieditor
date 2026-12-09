@@ -31,7 +31,7 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
   await Promise.all([settings.load(), repos.load()]);
   // W2 swaps in the live registry once the ACP backends land.
   const sessions = new FakeSessionRegistry();
-  const ctx: DaemonContext = { config, bus, log, repos, settings, sessions };
+  const ctx: DaemonContext = { config, bus, log, repos, settings, sessions, httpRoutes: [], onStop: [] };
 
   const router = new Router(log.child('rpc'));
   router.register('app.info', (_p, caller) => appInfo(caller.role));
@@ -58,7 +58,9 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     devices: noDevices,
     appInfo,
   });
-  const server: Server = createServer(createHttpHandler({ uiDir: config.uiDir, policy, routes: [] }));
+  const server: Server = createServer(
+    createHttpHandler({ uiDir: config.uiDir, policy, routes: ctx.httpRoutes }),
+  );
   server.on('upgrade', (req, socket, head) => ws.handleUpgrade(req, socket, head));
 
   await new Promise<void>((resolve, reject) => {
@@ -76,6 +78,13 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     ctx,
     stop: async () => {
       await sessions.stopAll().catch((e) => log.error('stopping sessions failed', { error: String(e) }));
+      for (const hook of ctx.onStop.splice(0)) {
+        try {
+          await hook();
+        } catch (e) {
+          log.warn('stop hook failed', { error: String(e) });
+        }
+      }
       await new Promise<void>((resolve) => {
         ws.close();
         server.close(() => resolve());
