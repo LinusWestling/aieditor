@@ -14,8 +14,8 @@ export const CMD_EVENT = `${APP_NAME}:tree-cmd`;
 export const sendTreeCmd = (cmd: TreeCmd) =>
   window.dispatchEvent(new CustomEvent<TreeCmd>(CMD_EVENT, { detail: cmd }));
 
-/** Pixels of indent per level; capped so deep paths never push the name out of the panel. */
-export const indent = (depth: number) => `calc(var(--s2) + ${Math.min(depth, 10)} * 14px)`;
+/** Pixels of indent per level (12); capped so deep paths never push the name out of the panel. */
+export const indent = (depth: number) => `calc(var(--s2) + ${Math.min(depth, 10)} * 12px)`;
 
 /**
  * Which folders are open, remembered per repository. Only the folders that differ from the default

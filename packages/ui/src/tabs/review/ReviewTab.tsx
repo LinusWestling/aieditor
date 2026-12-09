@@ -758,7 +758,7 @@ export function ReviewTab({
       {!narrow && (
         <aside
           className="panel side"
-          style={{ width: 'clamp(208px, 25vw, 268px)', position: 'relative' }}
+          style={{ width: 'clamp(232px, 27vw, 268px)', position: 'relative' }}
           data-testid="review-files"
         >
           <div

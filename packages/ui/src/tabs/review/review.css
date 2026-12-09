@@ -65,3 +65,5 @@ button.frow:hover:not(:disabled) {
 .ftoolbar{display:flex;align-items:center;gap:var(--s1);padding:0 0 var(--s2)}
 .dirh{min-width:0}
 .dirh .ell{min-width:0}
+.ftree .frow{gap:6px}
+[data-testid=commit-message]:focus-visible{outline:2px solid var(--ac-line);outline-offset:0}
