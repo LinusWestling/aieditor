@@ -16,3 +16,4 @@
 .native-irail{width:44px;padding-top:var(--s3);border:0;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center}
 .native-vert{writing-mode:vertical-rl;margin-top:var(--s2)}
 .native-btn{border:0;background:transparent;width:100%;text-align:left;font:inherit;color:inherit}
+.native-reverted{text-decoration:line-through;opacity:.6}

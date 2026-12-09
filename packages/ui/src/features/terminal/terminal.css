@@ -1,6 +1,8 @@
 /* Terminal drawer (sh-terminal) and the xterm host shared with Claude native mode (ag-native). */
-.xterm-host{flex:1;min-height:0;min-width:0;position:relative;padding:var(--s2) var(--s3) var(--s2) var(--s4)}
-.xterm-host .xterm{height:100%}
+.xterm-host{flex:1;min-height:0;min-width:0;position:relative;overflow:hidden;padding:var(--s2) var(--s3) var(--s2) var(--s4)}
+.xterm-host{display:flex}
+.xterm-fit{flex:1;min-width:0;min-height:0;height:100%}
+.xterm-fit .xterm{height:100%}
 .xterm-host .xterm-viewport{background:transparent!important;scrollbar-width:thin}
 .xterm-host .xterm-screen canvas{border-radius:var(--r1, 4px)}
 .term-drawer{position:relative;min-height:0}
@@ -11,3 +13,6 @@
 .term-drawer .empty{position:static;flex:1}
 .term-pick{top:36px;left:0;min-width:240px}
 .term-new{position:relative;display:inline-flex}
+/* Light theme, Claude native terminal: stays dark like `.term.dark`. */
+html[data-theme=light] .xterm-host.xterm-dark{background:#14172a;border-radius:var(--r2, 10px);margin:0 var(--s3) var(--s2)}
+.xterm-host.xterm-dark .xterm-viewport{scrollbar-color:#3a3f5c transparent}

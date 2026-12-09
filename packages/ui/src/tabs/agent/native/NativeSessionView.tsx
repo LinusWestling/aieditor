@@ -2,7 +2,6 @@ import {
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
-  type FileChange,
   type PermissionRequest,
   type SessionState,
   type SessionSummary,
@@ -90,7 +89,7 @@ export function NativeSessionView({
               <span>Claude Code runs in a terminal on your desktop. Approvals and activity are below.</span>
             </div>
           ) : terminal ? (
-            <XtermView key={terminal.id} terminalId={terminal.id} autoFocus />
+            <XtermView key={terminal.id} terminalId={terminal.id} autoFocus alwaysDark />
           ) : (
             <TermPlaceholder s={s} connected={conn === 'open'} />
           )}
@@ -255,11 +254,15 @@ function ActivityRail({
                   title="Open in Code review"
                   onClick={onReview}
                 >
-                  <span className="gst M">M</span>
-                  <span className="nm mono xs">{f.path}</span>
-                  <span className="n">
-                    <span className="a">+{f.additions}</span> <span className="d">−{f.deletions}</span>
-                  </span>
+                  <span className={`gst ${f.added ? 'A' : 'M'}`}>{f.added ? 'A' : 'M'}</span>
+                  <span className={`nm mono xs${f.reverted ? ' native-reverted' : ''}`}>{f.path}</span>
+                  {f.reverted ? (
+                    <span className="t3 xs">reverted</span>
+                  ) : (
+                    <span className="n">
+                      <span className="a">+{f.additions}</span> <span className="d">−{f.deletions}</span>
+                    </span>
+                  )}
                 </button>
               ))}
               <div className="row" style={{ padding: 'var(--s2)', gap: 'var(--s2)' }}>
@@ -450,17 +453,30 @@ function useSessionTerminal(s: SessionSummary | null): TerminalInfo | null {
   return term;
 }
 
-function changedFiles(tools: ToolCall[]): FileChange[] {
-  const by = new Map<string, FileChange>();
+interface ChangedFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  /** Created by Claude in this session (first change came from /dev/null). */
+  added: boolean;
+  /** Every change to it was reverted from here. */
+  reverted: boolean;
+}
+
+function changedFiles(tools: ToolCall[]): ChangedFile[] {
+  const by = new Map<string, ChangedFile>();
   for (const t of tools) {
     if (t.status === 'failed' || t.status === 'cancelled') continue;
     for (const c of t.changes ?? []) {
       const cur = by.get(c.path);
+      // A change with a patch that is no longer revertible was reverted (session.revertEdit).
+      const reverted = Boolean(c.patch) && !c.revertible;
       by.set(c.path, {
         path: c.path,
-        additions: (cur?.additions ?? 0) + c.additions,
-        deletions: (cur?.deletions ?? 0) + c.deletions,
-        revertible: false,
+        additions: (cur?.additions ?? 0) + (reverted ? 0 : c.additions),
+        deletions: (cur?.deletions ?? 0) + (reverted ? 0 : c.deletions),
+        added: cur ? cur.added : /^--- \/dev\/null$/m.test(c.patch ?? ''),
+        reverted: (cur ? cur.reverted : true) && reverted,
       });
     }
   }

@@ -10,7 +10,20 @@ import { useApp } from '../../state/app.tsx';
  * Keystrokes typed here go straight to the PTY: this is the user's own keyboard, the one writer
  * the input gate exempts (ARCHITECTURE §4.3 rule 3).
  */
-export function XtermView({ terminalId, autoFocus }: { terminalId: string; autoFocus?: boolean }) {
+export function XtermView({
+  terminalId,
+  autoFocus,
+  alwaysDark,
+}: {
+  terminalId: string;
+  autoFocus?: boolean;
+  /**
+   * Keep a dark terminal in the light theme too (`.term.dark` in the design system). For Claude
+   * native mode: Claude Code draws with its own colours (dark theme by default), unreadable on a
+   * light background, and we never touch the user's Claude settings.
+   */
+  alwaysDark?: boolean;
+}) {
   const { api } = useApp();
   const host = useRef<HTMLDivElement>(null);
 
@@ -24,7 +37,7 @@ export function XtermView({ terminalId, autoFocus }: { terminalId: string; autoF
       fontSize: 12.5,
       lineHeight: 1.2,
       scrollback: 5000,
-      theme: xtermTheme(),
+      theme: xtermTheme(alwaysDark),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -72,15 +85,18 @@ export function XtermView({ terminalId, autoFocus }: { terminalId: string; autoF
     const ro = new ResizeObserver(resize);
     ro.observe(el);
     resize();
+    // Layout around the host (rail, usage strip, theme margins) settles after mount: fit again.
+    const raf = requestAnimationFrame(resize);
     if (autoFocus) term.focus();
 
     // Follow the app theme (data-theme on <html>).
     const mo = new MutationObserver(() => {
-      term.options.theme = xtermTheme();
+      term.options.theme = xtermTheme(alwaysDark);
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
     return () => {
+      cancelAnimationFrame(raf);
       off();
       offExit();
       input.dispose();
@@ -89,16 +105,18 @@ export function XtermView({ terminalId, autoFocus }: { terminalId: string; autoF
       if (timer) clearTimeout(timer);
       term.dispose();
     };
-  }, [api, terminalId, autoFocus]);
+  }, [api, terminalId, autoFocus, alwaysDark]);
 
   return (
     <div
-      ref={host}
-      className="xterm-host"
+      className={`xterm-host${alwaysDark ? ' xterm-dark' : ''}`}
       data-testid="xterm"
       data-terminal-id={terminalId}
       onMouseDown={(e) => e.stopPropagation()}
-    />
+    >
+      {/* FitAddon measures the parent's height and ignores its padding: keep this box padding-free. */}
+      <div ref={host} className="xterm-fit" />
+    </div>
   );
 }
 
@@ -106,11 +124,13 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-function xtermTheme() {
-  const dark = document.documentElement.dataset.theme !== 'light';
+function xtermTheme(alwaysDark = false) {
+  const appDark = document.documentElement.dataset.theme !== 'light';
+  const dark = appDark || alwaysDark;
   return {
     background: '#00000000',
-    foreground: cssVar('--text') || (dark ? '#e6ebf2' : '#171a2b'),
+    // Light app + dark terminal: the design system's `.term.dark` text colour.
+    foreground: appDark ? cssVar('--text') || '#e6ebf2' : dark ? '#c6cbe4' : cssVar('--text') || '#171a2b',
     cursor: cssVar('--ac') || '#3cf2d4',
     cursorAccent: dark ? '#06070a' : '#ffffff',
     selectionBackground: dark ? '#3cf2d440' : '#2f4bff33',
