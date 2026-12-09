@@ -1,0 +1,224 @@
+import type { FileChange, ToolCall } from '@aieditor/shared';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Icon } from '../../design/Icon.tsx';
+
+const KIND: Record<string, { label: string; icon: string }> = {
+  read: { label: 'read', icon: 'read' },
+  edit: { label: 'edit', icon: 'edit' },
+  delete: { label: 'delete', icon: 'trash' },
+  move: { label: 'move', icon: 'swap' },
+  search: { label: 'search', icon: 'search' },
+  execute: { label: 'shell', icon: 'term' },
+  think: { label: 'think', icon: 'spark' },
+  fetch: { label: 'fetch', icon: 'globe' },
+  hub: { label: 'hub', icon: 'hub' },
+  agent: { label: 'agent', icon: 'agent' },
+  other: { label: 'tool', icon: 'agent' },
+};
+
+export function KindLabel({ kind }: { kind: string }) {
+  const k = KIND[kind] ?? (KIND.other as { label: string; icon: string });
+  return (
+    <span className="kind">
+      <Icon name={k.icon} />
+      {k.label}
+    </span>
+  );
+}
+
+/** Diff lines of a unified patch for the inline card (ag-chat) and the revert modal (ag-revert). */
+export function patchRows(
+  patch: string,
+  max = 14,
+): Array<{ t: ' ' | '+' | '-'; n: number | ''; text: string }> {
+  const rows: Array<{ t: ' ' | '+' | '-'; n: number | ''; text: string }> = [];
+  let a = 0;
+  let b = 0;
+  for (const line of patch.split('\n')) {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (m) {
+      a = Number(m[1]);
+      b = Number(m[2]);
+      continue;
+    }
+    if (line.startsWith('---') || line.startsWith('+++') || !line) continue;
+    const t = line[0] as ' ' | '+' | '-';
+    if (t === ' ') {
+      rows.push({ t, n: b, text: line.slice(1) });
+      a++;
+      b++;
+    } else if (t === '-') {
+      rows.push({ t, n: a, text: line.slice(1) });
+      a++;
+    } else if (t === '+') {
+      rows.push({ t, n: b, text: line.slice(1) });
+      b++;
+    }
+  }
+  // Keep the changed region visible: drop leading context beyond one line.
+  const first = rows.findIndex((r) => r.t !== ' ');
+  const start = Math.max(0, first - 1);
+  return rows.slice(start, start + max);
+}
+
+export function DiffLines({ rows }: { rows: ReturnType<typeof patchRows> }) {
+  return (
+    <div className="code">
+      {rows.map((r, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: static rows of one patch
+        <div key={i} className={`ln${r.t === '+' ? ' add' : r.t === '-' ? ' del' : ''}`}>
+          <i>{r.n}</i>
+          <s>{r.t === '+' ? '+' : r.t === '-' ? '−' : ''}</s>
+          <span>{r.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const dur = (call: ToolCall, nowMs: number) => {
+  const start = Date.parse(call.startedAt);
+  const end = call.endedAt ? Date.parse(call.endedAt) : nowMs;
+  const s = Math.max(0, Math.round((end - start) / 1000));
+  return call.endedAt
+    ? `${s < 10 ? (Math.max(0, end - start) / 1000).toFixed(1) : s} s`
+    : `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function useTick(on: boolean) {
+  const [n, setN] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setN(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return n;
+}
+
+const sumChanges = (c: FileChange[]) => ({
+  a: c.reduce((n, x) => n + x.additions, 0),
+  d: c.reduce((n, x) => n + x.deletions, 0),
+});
+
+/**
+ * One tool call (ag-chat): kind label, title, meta; edits show their diff with hover Revert /
+ * Open in review; a running command is the live card with streamed output (ag-output, read-only).
+ */
+export function ToolCard({
+  call,
+  ranUnasked,
+  inWorktree,
+  onRevert,
+  onOpenReview,
+  onOpenChild,
+}: {
+  call: ToolCall;
+  /** Yolo: shell/network that ran without a prompt (ag-yolo). */
+  ranUnasked: boolean;
+  inWorktree: boolean;
+  onRevert: (call: ToolCall, change: FileChange) => void;
+  onOpenReview: () => void;
+  onOpenChild?: (id: string) => void;
+}) {
+  const live = call.status === 'running' || call.status === 'pending';
+  const [expanded, setExpanded] = useState(false);
+  const now = useTick(live);
+  const changes = call.changes ?? [];
+  let meta: ReactNode;
+  let body: ReactNode = null;
+  let hov: ReactNode = null;
+  const failed = call.status === 'failed' ? <span className="bad-t">failed</span> : null;
+  const cancelled = call.status === 'cancelled' ? <span className="t3">cancelled</span> : null;
+
+  if (changes.length) {
+    const { a, d } = sumChanges(changes);
+    const reverted = changes.every((c) => !c.revertible);
+    meta = (
+      <>
+        <span className="acc">+{a}</span> {d > 0 && <span className="bad-t">−{d}</span>} ·{' '}
+        {reverted ? 'reverted' : inWorktree ? 'applied in worktree' : 'applied'}
+        {ranUnasked && <span className="bad-t"> · ran without asking</span>}
+      </>
+    );
+    const first = changes[0] as FileChange;
+    const revertable = changes.find((c) => c.revertible && c.patch);
+    body = first.patch ? <DiffLines rows={patchRows(first.patch)} /> : null;
+    hov = (
+      <>
+        {revertable && (
+          <button type="button" className="btn sm ghost" onClick={() => onRevert(call, revertable)}>
+            <Icon name="undo" size="s" />
+            Revert
+          </button>
+        )}
+        <button type="button" className="btn sm ghost" onClick={onOpenReview}>
+          Open in review
+        </button>
+      </>
+    );
+  } else if (call.kind === 'execute' || (call.output && live)) {
+    meta = failed ?? cancelled ?? (
+      <>
+        {ranUnasked && !live && <span className="bad-t">ran without asking · </span>}
+        {dur(call, now)}
+        {live && expanded ? ' · read-only' : ''}
+      </>
+    );
+    const out = call.output ?? '';
+    const tail = out
+      .split('\n')
+      .slice(-(expanded ? 400 : live ? 4 : 0))
+      .join('\n');
+    if (out && (live || expanded)) {
+      body = (
+        <div className={`out${expanded ? ' ag-out-x' : ''}`}>
+          {tail}
+          {live && <b> █</b>}
+        </div>
+      );
+    }
+    if (out) {
+      hov = (
+        <button type="button" className="btn sm ghost" onClick={() => setExpanded((x) => !x)}>
+          {expanded ? 'Collapse' : 'Expand'}
+        </button>
+      );
+    }
+  } else {
+    const loc = call.locations?.[0];
+    meta = failed ?? cancelled ?? (
+      <>
+        {ranUnasked && <span className="bad-t">ran without asking</span>}
+        {!ranUnasked && call.status === 'awaiting-permission' && <span className="acc">needs you</span>}
+        {!ranUnasked && call.status !== 'awaiting-permission' && loc?.line ? `line ${loc.line}` : ''}
+      </>
+    );
+    if (call.childSessionId && onOpenChild) {
+      const id = call.childSessionId;
+      hov = (
+        <button type="button" className="btn sm ghost" onClick={() => onOpenChild(id)}>
+          Open child
+        </button>
+      );
+    }
+  }
+
+  const title =
+    call.kind === 'read' || call.kind === 'edit'
+      ? (changes[0]?.path ?? call.locations?.[0]?.path ?? call.title)
+      : call.title;
+  return (
+    <div className={`tc${live ? ' live' : ''}`} data-testid="tool-card" data-kind={call.kind}>
+      <div className="h">
+        {live && <span className="dot run" />}
+        {call.status === 'awaiting-permission' && <span className="dot wait" />}
+        <KindLabel kind={call.kind} />
+        <span className="ttl">{title}</span>
+        <span className="sp" />
+        {hov && <span className="row hov">{hov}</span>}
+        <span className="meta">{meta}</span>
+      </div>
+      {body}
+    </div>
+  );
+}

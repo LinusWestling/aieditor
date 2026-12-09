@@ -1,0 +1,191 @@
+/* Agent tab (W2): app behaviour on top of the wireframe classes (scrolling stream, buttons styled as
+   wireframe divs). Visuals come from design/components.css; only layout glue lives here. */
+
+/* Wireframe elements rendered as <button>: drop native button chrome. */
+button.ses,
+button.ib,
+button.mi,
+button.mode,
+button.opt,
+button.ag-plain,
+button.ag-link,
+button.ag-chipbtn,
+button.it {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  margin: 0;
+}
+button.ses,
+button.mi,
+button.it {
+  width: 100%;
+}
+button.mode {
+  border: 1px solid var(--line-2);
+}
+button.mode.yolo {
+  border-color: var(--bad-line);
+  background: var(--bad-soft);
+}
+button.opt {
+  border: 1px solid var(--line);
+  background: var(--sunk);
+}
+button.opt.on {
+  border-color: var(--ac-line);
+}
+button.chip.ag-chipbtn {
+  background: var(--btn);
+  border: var(--btn-bd);
+  cursor: pointer;
+}
+button.chip.bad.ag-chipbtn {
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
+  color: var(--bad);
+}
+button.ag-link {
+  cursor: pointer;
+  padding: 0;
+}
+.seg > button.ag-off,
+button.opt.ag-off {
+  opacity: 0.45;
+  cursor: default;
+}
+.kids > div[style*='contents'] > .ses {
+  /* nested rows keep the wireframe's 13px indent from .kids */
+}
+
+/* The stream scrolls (the wireframe pins it to the bottom of a fixed frame). */
+.ag-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.stream.ag-stream {
+  position: relative;
+  inset: auto;
+  min-height: 100%;
+}
+.ag-text,
+.ag-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.out.ag-wrap {
+  white-space: pre-wrap;
+}
+.out.ag-out-x {
+  max-height: 320px;
+  overflow: auto;
+}
+.ag-thought {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-style: italic;
+}
+.ag-center {
+  justify-content: center;
+  text-align: center;
+  align-self: center;
+  gap: 6px;
+}
+.ag-working {
+  gap: 8px;
+}
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--ac);
+  animation: ag-blink 1s steps(1) infinite;
+}
+@keyframes ag-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ag-mode menu sits above the composer's mode pill. */
+.ag-mode-pop {
+  left: 64px;
+  bottom: calc(100% + 6px);
+  width: 410px;
+  max-width: calc(100vw - 32px);
+  padding: var(--s2);
+  gap: 2px;
+}
+.cmp.ag-cmp textarea:disabled {
+  cursor: not-allowed;
+}
+
+/* ag-new */
+.ag-prov {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s2);
+}
+.ag-prov .opt {
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--s3);
+}
+textarea.in.ag-ta {
+  font: inherit;
+  font-size: var(--t-md);
+  color: var(--text);
+  resize: vertical;
+  width: 100%;
+  box-sizing: border-box;
+}
+.in input.mono {
+  font-family: var(--mono);
+}
+.ag-resume {
+  max-height: 340px;
+  overflow: auto;
+}
+.opt.ag-row {
+  align-items: center;
+  width: 100%;
+}
+
+/* ag-empty agent picker */
+.ag-picker {
+  position: relative;
+  gap: 5px;
+}
+.ag-picker select {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--t-xs);
+  padding-right: 2px;
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .ag-prov {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ag-mode-pop {
+    left: 0;
+  }
+}
+
+/* Field captions for grouped controls (a <label> needs a single control). */
+.field > .field-l {
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  padding-top: 5px;
+}

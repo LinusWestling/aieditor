@@ -1,123 +1,260 @@
-import { type ApprovalMode, type GitStatus, PROVIDERS, type ProviderId } from '@aieditor/shared';
-import { useState } from 'react';
-import { isNotImplemented, useRpc } from '../../api/hooks.ts';
+import { APP_NAME, type ApprovalMode, type GitStatus, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import { useCallback, useEffect, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import './agent.css';
+import { Chat } from './Chat.tsx';
+import { Composer } from './Composer.tsx';
+import { YoloConfirm } from './Modes.tsx';
+import { NewSessionDialog, providerStatus } from './NewSession.tsx';
+import { SessionRail, SessionTree } from './SessionTree.tsx';
+import { useAgents, useMedia, usePermissions, useSessionList } from './useSessions.ts';
+
+const lastKey = (repoId: string) => `${APP_NAME}.session.${repoId}`;
 
 /**
- * Agent tab (W2 owns this folder). Scaffold = ag-empty: session tree + "What should we work on?"
- * with a composer wired to session.create. Chat, tool cards, approvals and the usage strip come in W2/W7.
+ * Agent tab (W2): session tree, chat with tool cards and approvals, composer with approval modes,
+ * new-session dialog, failure states. Native Claude views live in ./native (W3), hub cards in ./hub (W4).
  */
 export function AgentTab({ status }: { status: GitStatus | undefined }) {
   const { api, repo, toast } = useApp();
-  const sessions = useRpc('session.list', repo ? { repoId: repo.id } : null);
-  const [text, setText] = useState('');
-  const [provider, setProvider] = useState<ProviderId>('claude');
-  const [mode] = useState<ApprovalMode>('accept-edits');
+  const { list, loaded } = useSessionList(repo?.id);
+  const perms = usePermissions();
+  const { agents, byBackend, reload } = useAgents();
+  const narrow = useMedia('(max-width: 1100px)');
+  const [selected, setSelectedState] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<null | 'new' | 'resume'>(null);
 
-  const send = async () => {
-    if (!repo || !text.trim()) return;
+  const select = useCallback(
+    (id: string | null) => {
+      setSelectedState(id);
+      if (repo && id) {
+        try {
+          localStorage.setItem(lastKey(repo.id), id);
+        } catch {}
+      }
+    },
+    [repo],
+  );
+
+  // Restore the last session for this repo, else the newest root.
+  useEffect(() => {
+    if (!repo || !loaded) return;
+    if (selected && list.some((s) => s.id === selected)) return;
+    let last: string | null = null;
     try {
-      await api.call('session.create', { repoId: repo.id, provider, mode, worktree: 'main', prompt: text });
-      setText('');
+      last = localStorage.getItem(lastKey(repo.id));
+    } catch {}
+    const pick =
+      list.find((s) => s.id === last) ??
+      [...list].filter((s) => !s.parentId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    setSelectedState(pick?.id ?? null);
+  }, [repo, loaded, list, selected]);
+
+  // ⌘N: new session.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setDialog('new');
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
+  const close = async (id: string) => {
+    const s = list.find((x) => x.id === id);
+    if (!s || !window.confirm(`Close “${s.title}”? The CLI stops and the session leaves this list.`)) return;
+    try {
+      await api.call('session.close', { sessionId: id });
+      if (selected === id) select(null);
     } catch (e) {
-      toast(isNotImplemented(e) ? 'Agent sessions arrive with workstream W2' : (e as Error).message, 'error');
+      toast((e as Error).message, 'error');
     }
   };
 
-  const list = sessions.data ?? [];
+  const cur = list.find((s) => s.id === selected);
+  const parent = cur?.parentId ? list.find((s) => s.id === cur.parentId) : undefined;
+  const branch = status?.branch.branch ?? repo?.head.branch ?? 'detached';
+  const tree = narrow ? (
+    <SessionRail
+      sessions={list}
+      selected={selected}
+      perms={perms}
+      onSelect={select}
+      onNew={() => setDialog('new')}
+    />
+  ) : (
+    <SessionTree
+      sessions={list}
+      selected={selected}
+      perms={perms}
+      onSelect={select}
+      onNew={() => setDialog('new')}
+    />
+  );
+
+  return (
+    <>
+      {tree}
+      {cur ? (
+        <Chat
+          key={cur.id}
+          s={cur}
+          parent={parent}
+          sessions={list}
+          info={byBackend.get(cur.backend)}
+          perms={perms}
+          repoPath={repo?.path}
+          narrow={narrow}
+          reloadAgents={reload}
+          onSelect={select}
+          onClose={close}
+        />
+      ) : (
+        <EmptyState
+          status={status}
+          agents={agents}
+          onNew={(t) => setDialog(t)}
+          onCreated={(id) => select(id)}
+        />
+      )}
+      {dialog && repo && (
+        <NewSessionDialog
+          repoId={repo.id}
+          repoName={repo.name}
+          branch={branch}
+          agents={agents}
+          sessions={list}
+          initialTab={dialog}
+          defaultMode="accept-edits"
+          onClose={() => setDialog(null)}
+          onCreated={(s) => {
+            setDialog(null);
+            select(s.id);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** No sessions yet (ag-empty): one input; the agent picker lives in the composer. */
+function EmptyState({
+  status,
+  agents,
+  onNew,
+  onCreated,
+}: {
+  status: GitStatus | undefined;
+  agents: ReturnType<typeof useAgents>['agents'];
+  onNew: (t: 'new' | 'resume') => void;
+  onCreated: (id: string) => void;
+}) {
+  const { api, repo, toast } = useApp();
+  const ids = Object.keys(PROVIDERS) as ProviderId[];
+  const [provider, setProvider] = useState<ProviderId>('codex');
+  const [mode, setMode] = useState<ApprovalMode>('accept-edits');
+  const [yoloAsk, setYoloAsk] = useState(false);
+  // Default to the first ready provider once agents are known.
+  useEffect(() => {
+    if (!agents) return;
+    if (!providerStatus(provider, agents).ok) {
+      const ok = ids.find((p) => providerStatus(p, agents).ok);
+      if (ok) setProvider(ok);
+    }
+  }, [agents, provider, ids]);
+  const st = providerStatus(provider, agents);
+  const info = agents?.find((a) => a.backend === st.backend);
   const summary = status
     ? `${repo?.name} · ${status.branch.branch ?? 'detached'} · ${status.clean ? 'clean' : `${status.entries.length} changed`}`
     : (repo?.name ?? 'No repository open');
+  const picker = (
+    <label className="pill ghost sm ag-picker" style={{ height: 26 }}>
+      <Avatar provider={provider} size="s" />
+      <select
+        aria-label="Agent"
+        value={provider}
+        onChange={(e) => setProvider(e.target.value as ProviderId)}
+        data-testid="agent-picker"
+      >
+        {ids.map((p) => {
+          const s = providerStatus(p, agents);
+          return (
+            <option key={p} value={p} disabled={!s.ok}>
+              {PROVIDERS[p].label}
+              {s.ok ? '' : ` (${s.line})`}
+            </option>
+          );
+        })}
+      </select>
+      <Icon name="cd" size="s" />
+    </label>
+  );
   return (
-    <>
-      <aside className="panel side">
-        <div className="ph">
-          <span className="cap">Sessions</span>
-          <span className="sp" />
-          <button type="button" className="btn icon sm ghost" title="New session (⌘N)" onClick={send}>
-            <Icon name="plus" />
+    <section className="panel grow" style={{ position: 'relative' }} data-testid="agent-tab">
+      <div className="empty" style={{ gap: 'var(--s5)' }}>
+        <div className="glyph">
+          <Icon name="agent" />
+        </div>
+        <div className="xxl">What should we work on?</div>
+        <div className="t2" style={{ marginTop: -12 }} data-testid="repo-summary">
+          {summary}
+        </div>
+        <div style={{ width: 'min(600px, 100%)', textAlign: 'left' }}>
+          <Composer
+            placeholder="Describe a task. Pick who does it below."
+            mode={mode}
+            info={info}
+            provider={provider}
+            working={false}
+            disabled={!repo || !st.ok}
+            picker={picker}
+            onMode={(m) => (m === 'yolo' ? setYoloAsk(true) : setMode(m))}
+            onSend={async (text) => {
+              if (!repo || !st.backend) return false;
+              try {
+                const s = await api.call('session.create', {
+                  repoId: repo.id,
+                  provider,
+                  backend: st.backend,
+                  mode,
+                  worktree: 'main',
+                  prompt: text,
+                });
+                onCreated(s.id);
+                return true;
+              } catch (e) {
+                toast((e as Error).message, 'error');
+                return false;
+              }
+            }}
+          />
+        </div>
+        <div className="row">
+          <button type="button" className="btn" onClick={() => onNew('new')}>
+            <Icon name="plus" size="s" />
+            New session with options…
+          </button>
+          <button type="button" className="btn ghost" onClick={() => onNew('resume')}>
+            <Icon name="history" size="s" />
+            Resume a past CLI session…
           </button>
         </div>
-        <div className="fill">
-          {list.length === 0 ? (
-            <div className="empty" style={{ gap: 6 }}>
-              <span className="t3 sm">No sessions yet</span>
-            </div>
-          ) : (
-            <div className="list">
-              {list.map((s) => (
-                <div key={s.id} className="ses">
-                  <span className={`dot ${s.state === 'running' ? 'run' : 'done'}`} />
-                  <Avatar provider={s.provider} />
-                  <div className="tx">
-                    <div className="tt">{s.title}</div>
-                    <div className="st">{s.statusLine}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </aside>
-      <section className="panel grow" style={{ position: 'relative' }} data-testid="agent-tab">
-        <div className="empty" style={{ gap: 'var(--s5)' }}>
-          <div className="glyph">
-            <Icon name="agent" />
-          </div>
-          <div className="xxl">What should we work on?</div>
-          <div className="t2" style={{ marginTop: -12 }} data-testid="repo-summary">
-            {summary}
-          </div>
-          <div style={{ width: 'min(600px, 100%)', textAlign: 'left' }}>
-            <div className="cmp">
-              <textarea
-                placeholder="Describe a task. Pick who does it below."
-                value={text}
-                rows={2}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-              />
-              <div className="ft">
-                <span className="btn icon sm ghost" title="Attach file">
-                  <Icon name="clip" size="s" />
-                </span>
-                <span className="chip" title="Approval mode (ag-mode)">
-                  <Icon name="edit" size="s" />
-                  Accept edits
-                </span>
-                <span className="sp" />
-                <select
-                  className="pill ghost sm"
-                  aria-label="Agent"
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value as ProviderId)}
-                >
-                  {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
-                    <option key={p} value={p}>
-                      {PROVIDERS[p].label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className={`send${text.trim() ? '' : ' off'}`}
-                  title="Send (⏎)"
-                  onClick={send}
-                  style={{ border: 0 }}
-                >
-                  <Icon name="send" size="s" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </>
+      </div>
+      {yoloAsk && (
+        <YoloConfirm
+          title="New session"
+          provider={provider}
+          native={info?.modes.find((m) => m.mode === 'yolo')?.native}
+          onCancel={() => setYoloAsk(false)}
+          onConfirm={() => {
+            setYoloAsk(false);
+            setMode('yolo');
+          }}
+        />
+      )}
+    </section>
   );
 }

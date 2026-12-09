@@ -1,0 +1,177 @@
+import type {
+  AgentBackendInfo,
+  ApprovalMode,
+  BackendId,
+  ChatItem,
+  PermissionRequest,
+  SessionState,
+  SessionSummary,
+} from '@aieditor/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEvent } from '../../api/hooks.ts';
+import { useApp } from '../../state/app.tsx';
+
+/** Live session list for a repo (session.* events keep it current). */
+export function useSessionList(repoId: string | undefined) {
+  const { api, conn } = useApp();
+  const [list, setList] = useState<SessionSummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!repoId || conn !== 'open') return;
+    let live = true;
+    api.call('session.list', { repoId }).then(
+      (l) => {
+        if (!live) return;
+        setList(l);
+        setLoaded(true);
+      },
+      () => live && setLoaded(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, conn, repoId]);
+  useEvent(
+    'session.created',
+    (s) => s.repoId === repoId && setList((l) => [...l.filter((x) => x.id !== s.id), s]),
+  );
+  useEvent(
+    'session.updated',
+    (s) => s.repoId === repoId && setList((l) => l.map((x) => (x.id === s.id ? s : x))),
+  );
+  useEvent('session.removed', ({ sessionId }) => setList((l) => l.filter((x) => x.id !== sessionId)));
+  return { list, loaded };
+}
+
+/** Transcript of one session: session.get + session.item events. */
+export function useTranscript(sessionId: string | null) {
+  const { api, conn } = useApp();
+  const [items, setItems] = useState<ChatItem[]>([]);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => {
+    setItems([]);
+    setError(null);
+    if (!sessionId || conn !== 'open') return;
+    let live = true;
+    api.call('session.get', { sessionId }).then(
+      (r) => live && setItems(r.items),
+      (e: Error) => live && setError(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, conn, sessionId]);
+  useEvent('session.item', (ev) => {
+    if (ev.sessionId !== sessionId) return;
+    setItems((cur) => {
+      const i = cur.findIndex((x) => x.id === ev.item.id);
+      if (i >= 0) {
+        const next = cur.slice();
+        next[i] = ev.item;
+        return next;
+      }
+      return [...cur, ev.item];
+    });
+  });
+  return { items, error };
+}
+
+/** Pending permission requests (all sessions), kept live. */
+export function usePermissions() {
+  const { api, conn } = useApp();
+  const [perms, setPerms] = useState<PermissionRequest[]>([]);
+  useEffect(() => {
+    if (conn !== 'open') return;
+    let live = true;
+    api.call('permission.list', {}).then(
+      (p) => live && setPerms(p),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, conn]);
+  useEvent('permission.requested', (p) => setPerms((l) => [...l.filter((x) => x.id !== p.id), p]));
+  useEvent('permission.resolved', (r) => setPerms((l) => l.filter((x) => x.id !== r.requestId)));
+  return perms;
+}
+
+/** agents.list with an explicit refresh (re-probe). */
+export function useAgents() {
+  const { api, conn } = useApp();
+  const [agents, setAgents] = useState<AgentBackendInfo[] | null>(null);
+  const load = useCallback(
+    (refresh = false) =>
+      api.call('agents.list', refresh ? { refresh: true } : {}).then((a) => {
+        setAgents(a);
+        return a;
+      }),
+    [api],
+  );
+  useEffect(() => {
+    if (conn === 'open') load().catch(() => setAgents([]));
+  }, [conn, load]);
+  const byBackend = useMemo(() => {
+    const m = new Map<BackendId, AgentBackendInfo>();
+    for (const a of agents ?? []) m.set(a.backend, a);
+    return m;
+  }, [agents]);
+  return { agents, byBackend, reload: load };
+}
+
+/** Tree order: roots by creation, each followed by its children (recursively). */
+export function treeOrder(list: SessionSummary[]): Array<{ s: SessionSummary; depth: number }> {
+  const ids = new Set(list.map((s) => s.id));
+  const kids = new Map<string, SessionSummary[]>();
+  const roots: SessionSummary[] = [];
+  for (const s of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    if (s.parentId && ids.has(s.parentId)) kids.set(s.parentId, [...(kids.get(s.parentId) ?? []), s]);
+    else roots.push(s);
+  }
+  const out: Array<{ s: SessionSummary; depth: number }> = [];
+  const walk = (s: SessionSummary, depth: number) => {
+    out.push({ s, depth });
+    for (const k of kids.get(s.id) ?? []) walk(k, depth + 1);
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
+export const stateDot = (s: SessionState): string =>
+  ({
+    starting: 'run',
+    running: 'run',
+    waiting: 'wait',
+    idle: 'idle',
+    done: 'done',
+    error: 'err',
+    stopped: 'done',
+  })[s];
+
+export const isBusy = (s: SessionState) => s === 'running' || s === 'starting' || s === 'waiting';
+
+export const MODES: Record<ApprovalMode, { icon: string; label: string; desc: string; short: string }> = {
+  ask: { icon: 'shield', label: 'Ask all', desc: 'Asks before every edit, command and fetch', short: 'Ask' },
+  'accept-edits': {
+    icon: 'edit',
+    label: 'Accept edits',
+    desc: 'Edits apply (revertible). Commands, network and anything outside the repo ask',
+    short: 'Edits',
+  },
+  plan: { icon: 'read', label: 'Plan', desc: 'Reads and proposes a plan. Changes nothing', short: 'Plan' },
+  yolo: { icon: 'bolt', label: 'Yolo', desc: 'No prompts at all: edits, commands, network', short: 'Yolo' },
+};
+export const MODE_ORDER: ApprovalMode[] = ['ask', 'accept-edits', 'plan', 'yolo'];
+
+/** Matches a media query, e.g. the narrow-window rail (sh-narrow). */
+export function useMedia(query: string): boolean {
+  const [m, setM] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    on();
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return m;
+}
