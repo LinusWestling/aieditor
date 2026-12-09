@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BACKEND_PROVIDER, type BackendId, envVar } from '@aieditor/shared';
@@ -62,23 +62,86 @@ export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): Re
   if (opts.commandOverride?.trim()) {
     const [command, ...args] = splitCommand(opts.commandOverride.trim());
     const found = findOnPath(command ?? '', env);
-    return {
-      command: found ?? command ?? '',
-      args: args.length > 0 ? args : REAL_LAUNCH[backend].args,
-      mock: false,
-      installed: found !== null,
-      source: 'settings',
-    };
+    return withShim(
+      {
+        command: found ?? command ?? '',
+        args: args.length > 0 ? args : REAL_LAUNCH[backend].args,
+        mock: false,
+        installed: found !== null,
+        source: 'settings',
+      },
+      env,
+    );
   }
   const real = REAL_LAUNCH[backend];
   const found = findOnPath(real.command, env);
+  return withShim(
+    {
+      command: found ?? real.command,
+      args: [...real.args],
+      mock: false,
+      installed: found !== null,
+      source: found ? 'path' : 'missing',
+    },
+    env,
+  );
+}
+
+/**
+ * Windows: npm, pnpm and yarn install CLIs as `.cmd` wrappers, and Node refuses to run a
+ * `.cmd`/`.bat` with `spawn`/`execFile` (EINVAL since the 2024 BatBadBut fix). Launch the
+ * program the wrapper points at instead, so `--version` probes and ACP spawns work.
+ */
+function withShim(launch: ResolvedLaunch, env: NodeJS.ProcessEnv): ResolvedLaunch {
+  if (process.platform !== 'win32' || !launch.installed) return launch;
+  const target = unwrapCmdShim(launch.command, env);
+  if (!target) return launch;
   return {
-    command: found ?? real.command,
-    args: [...real.args],
-    mock: false,
-    installed: found !== null,
-    source: found ? 'path' : 'missing',
+    ...launch,
+    command: target.command,
+    args: [...target.args, ...launch.args],
+    ...(target.env ? { env: { ...(launch.env ?? {}), ...target.env } } : {}),
   };
+}
+
+/**
+ * Read an npm-style `.cmd` wrapper and return what it really runs: the `.exe` it calls, or Node
+ * with the script it calls. Null when the file is not a wrapper this understands.
+ */
+export function unwrapCmdShim(
+  file: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { command: string; args: string[]; env?: Record<string, string> } | null {
+  if (!/\.(cmd|bat)$/i.test(file)) return null;
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const dir = path.dirname(file);
+  const expand = (s: string) =>
+    path.normalize(s.replace(/%~?dp0%?[\\/]?/gi, `${dir}/`).replace(/[\\/]/g, path.sep));
+  // The line that forwards the arguments (`%*`) holds the target; quoted tokens are its parts.
+  const line = text.split(/\r?\n/).findLast((l) => l.includes('%*') && /%~?dp0/i.test(l));
+  if (!line) return null;
+  const tokens = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1] ?? '');
+  const targetTok = tokens.findLast((t) => /%~?dp0/i.test(t));
+  if (!targetTok) return null;
+  const target = expand(targetTok);
+  if (!existsSync(target)) return null;
+  if (/\.(exe|com)$/i.test(target)) return { command: target, args: [] };
+  if (/\.[cm]?js$/i.test(target)) {
+    const local = path.join(dir, 'node.exe');
+    if (existsSync(local)) return { command: local, args: [target] };
+    const node = nodeBinary(env);
+    return {
+      command: node.command,
+      args: [...node.args, target],
+      ...(node.env.ELECTRON_RUN_AS_NODE ? { env: node.env } : {}),
+    };
+  }
+  return null;
 }
 
 function mockLaunch(backend: BackendId, env: NodeJS.ProcessEnv, opts: ResolveOptions): ResolvedLaunch {

@@ -3,7 +3,12 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { envVar } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import { MockAgentsRefused, resolveLaunch, splitCommand } from '../src/modules/agents/launch.ts';
+import {
+  MockAgentsRefused,
+  resolveLaunch,
+  splitCommand,
+  unwrapCmdShim,
+} from '../src/modules/agents/launch.ts';
 import { tempDir } from './helpers.ts';
 
 const MOCK = { [envVar('MOCK_AGENTS')]: '1' };
@@ -47,6 +52,77 @@ describe('resolveLaunch: real CLIs', () => {
       source: 'settings',
     });
     expect(splitCommand(`'a b' c "d e"`)).toEqual(['a b', 'c', 'd e']);
+  });
+});
+
+describe('unwrapCmdShim: npm .cmd wrappers (Windows)', () => {
+  const EXE_SHIM = [
+    '@ECHO off',
+    'GOTO start',
+    ':find_dp0',
+    'SET dp0=%~dp0',
+    'EXIT /b',
+    ':start',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*',
+  ].join('\r\n');
+  const JS_SHIM = [
+    '@ECHO off',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ') ELSE (',
+    '  SET "_prog=node"',
+    ')',
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\agent\\dist\\index.js" %*',
+  ].join('\r\n');
+
+  it('returns the .exe an npm wrapper calls', async () => {
+    const dir = await tempDir();
+    const exe = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    mkdirSync(path.dirname(exe), { recursive: true });
+    writeFileSync(exe, '');
+    writeFileSync(path.join(dir, 'claude.cmd'), EXE_SHIM);
+    expect(unwrapCmdShim(path.join(dir, 'claude.cmd'))).toEqual({ command: exe, args: [] });
+  });
+
+  it('returns node plus the script for a Node CLI, preferring a node.exe beside the wrapper', async () => {
+    const dir = await tempDir();
+    const script = path.join(dir, 'node_modules', 'agent', 'dist', 'index.js');
+    mkdirSync(path.dirname(script), { recursive: true });
+    writeFileSync(script, '');
+    writeFileSync(path.join(dir, 'agent.cmd'), JS_SHIM);
+    expect(unwrapCmdShim(path.join(dir, 'agent.cmd'))?.args).toEqual([script]);
+    writeFileSync(path.join(dir, 'node.exe'), '');
+    expect(unwrapCmdShim(path.join(dir, 'agent.cmd'))).toEqual({
+      command: path.join(dir, 'node.exe'),
+      args: [script],
+    });
+  });
+
+  it('gives up on anything else', async () => {
+    const dir = await tempDir();
+    writeFileSync(path.join(dir, 'odd.cmd'), '@echo hi %*');
+    expect(unwrapCmdShim(path.join(dir, 'odd.cmd'))).toBeNull();
+    expect(unwrapCmdShim(path.join(dir, 'missing.cmd'))).toBeNull();
+    writeFileSync(path.join(dir, 'gone.cmd'), EXE_SHIM);
+    expect(unwrapCmdShim(path.join(dir, 'gone.cmd'))).toBeNull();
+  });
+
+  it.runIf(process.platform === 'win32')('resolveLaunch never hands back a .cmd it can unwrap', async () => {
+    const dir = await tempDir();
+    const exe = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    mkdirSync(path.dirname(exe), { recursive: true });
+    writeFileSync(exe, '');
+    writeFileSync(path.join(dir, 'claude.cmd'), EXE_SHIM);
+    expect(resolveLaunch('claude-native', { env: { PATH: dir } })).toMatchObject({
+      command: exe,
+      args: [],
+      installed: true,
+      source: 'path',
+    });
   });
 });
 
