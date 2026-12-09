@@ -110,6 +110,19 @@ export function Chat({
   useEffect(() => {
     stick.current = true;
   }, [s.id]);
+  // Content also grows without a new item (live output, card actions): keep the bottom pinned.
+  const content = useRef<HTMLDivElement>(null);
+  const lastTop = useRef(0);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
 
   const setMode = async (m: ApprovalMode, confirmYolo = false) => {
     if (m === 'yolo' && !confirmYolo) {
@@ -423,10 +436,14 @@ export function Chat({
           ref={scroller}
           onScroll={(e) => {
             const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            // Only a move up unpins: content growing under a programmatic scroll must not.
+            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            if (atBottom) stick.current = true;
+            else if (el.scrollTop < lastTop.current) stick.current = false;
+            lastTop.current = el.scrollTop;
           }}
         >
-          <div className="stream ag-stream">
+          <div className="stream ag-stream" ref={content}>
             {items.length === 0 && s.state === 'starting' && (
               <div className="t3 sm ag-center">Starting {label}…</div>
             )}

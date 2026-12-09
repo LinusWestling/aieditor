@@ -11,8 +11,14 @@ export function YoloTag() {
   );
 }
 
-function subLine(s: SessionSummary, waiting: boolean): { text: string; cls: string } {
-  if (waiting) return { text: s.worktreePath && s.depth ? 'needs you · worktree' : 'needs you', cls: 'ac' };
+function subLine(
+  s: SessionSummary,
+  waiting: boolean,
+  parent?: SessionSummary,
+): { text: string; cls: string } {
+  // "worktree": a child working in its own checkout, not its parent's.
+  const ownWt = parent !== undefined && s.worktreePath !== parent.worktreePath;
+  if (waiting) return { text: ownWt ? 'needs you · worktree' : 'needs you', cls: 'ac' };
   if (s.state === 'error')
     return { text: s.statusLine ?? 'stopped', cls: s.statusLine === 'signed out' ? 'warn' : 'bad' };
   const base = s.statusLine ?? s.state;
@@ -42,7 +48,11 @@ export function SessionTree({
   const roots = sorted.filter((s) => !s.parentId || !ids.has(s.parentId));
   const row = (s: SessionSummary) => {
     const waiting = perms.some((p) => p.sessionId === s.id);
-    const sub = subLine(s, waiting);
+    const sub = subLine(
+      s,
+      waiting,
+      sorted.find((p) => p.id === s.parentId),
+    );
     const children = kids(s.id);
     return (
       <div key={s.id} style={{ display: 'contents' }}>

@@ -411,6 +411,8 @@ function permDetail(call: AcpPermissionParams['toolCall'], cwd: string): Permiss
     isWithin(cwd, l.path) ? path.relative(cwd, l.path) : l.path,
   );
   if (paths.length) d.paths = paths;
+  // Plan approval ("Ready to code?"): the card shows the CLI's own choices.
+  if (call.kind === 'switch_mode') d.tool = 'switch_mode';
   return d;
 }
 

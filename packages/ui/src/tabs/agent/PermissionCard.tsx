@@ -74,6 +74,53 @@ export function PermissionCard({
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
+  if (req.detail.tool === 'switch_mode') {
+    // Plan approval: the CLI's own wording ("Yes, and auto-accept edits", "No, keep planning").
+    const yes = req.options.filter((o) => o.kind.startsWith('allow'));
+    const no = req.options.filter((o) => o.kind.startsWith('reject'));
+    return (
+      <div className="tc ask" data-testid="permission-card">
+        <div className="h">
+          <span className="dot wait" />
+          <span className="ttl">{PROVIDERS[provider].label} is ready to leave Plan mode</span>
+          <span className="sp" />
+          <span className="chip">
+            <Icon name="read" size="s" />
+            plan
+          </span>
+        </div>
+        <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+          <div className="t2 sm">{req.title} Nothing has been changed yet; the plan is above.</div>
+          <div className="acts">
+            {yes.map((o, i) => (
+              <button
+                key={o.id}
+                type="button"
+                className={`btn${i === 0 ? ' pri' : ''}`}
+                disabled={busy}
+                onClick={() => answer(o.id)}
+              >
+                {o.label}
+                {i === 0 && <span className="k">⌘⏎</span>}
+              </button>
+            ))}
+            <span className="sp" />
+            {no.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => answer(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
   const chip = CHIP[req.kind];
   const command = req.detail.command;
   const what = command
