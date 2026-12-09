@@ -386,7 +386,8 @@ export class LiveSessionRegistry implements SessionRegistry {
   #sink(e: Entry): BackendSink {
     return {
       state: (state, statusLine) => {
-        if (e.closing) return;
+        // Archived: late callbacks of the stopped CLI must not bring the session back to life.
+        if (e.closing || e.summary.archived) return;
         this.#update(e, { state, statusLine });
       },
       item: (op, item) => this.#item(e, op, item),
@@ -462,6 +463,8 @@ export class LiveSessionRegistry implements SessionRegistry {
   }
 
   #exited(e: Entry, code: number | null, error?: string): void {
+    // The archive stopped this CLI on purpose (its exit can arrive after `closing` was cleared).
+    if (e.summary.archived) return;
     e.live = undefined;
     if (e.closing) return;
     for (const p of this.permissions(e.summary.id)) this.#sink(e).permissionGone(p.id, 'cancelled');
@@ -547,6 +550,11 @@ export class LiveSessionRegistry implements SessionRegistry {
       this.#system(e, 'error', `Backend ${e.summary.backend} is not available.`, 'unavailable');
       this.#update(e, { state: 'error', statusLine: 'unavailable' });
       return;
+    }
+    // Starting again (a prompt, a hub message, Retry) takes a session out of the archive.
+    if (e.summary.archived) {
+      const { archived: _drop, ...rest } = e.summary;
+      e.summary = rest;
     }
     this.#update(e, { state: 'starting', statusLine: resumeExternalId ? 'resuming' : 'starting' });
     try {
@@ -868,6 +876,39 @@ export class LiveSessionRegistry implements SessionRegistry {
     for (const w of [...this.#waiters]) w();
   }
 
+  async archive(sessionId: string, archived: boolean): Promise<SessionSummary> {
+    const e = this.#entry(sessionId);
+    if (!archived) {
+      if (!e.summary.archived) return e.summary;
+      const { archived: _drop, ...rest } = e.summary;
+      e.summary = rest;
+      this.#update(e, { statusLine: e.live ? e.summary.statusLine : 'unarchived' });
+      return e.summary;
+    }
+    for (const child of this.list({ parentId: sessionId })) await this.archive(child.id, true).catch(() => {});
+    if (e.summary.archived) return e.summary;
+    if (e.rate) {
+      clearTimeout(e.rate.timer);
+      e.rate = undefined;
+    }
+    for (const p of this.permissions(sessionId)) {
+      this.#perms.delete(p.id);
+      this.#deps.bus.emit('permission.resolved', { requestId: p.id, sessionId, outcome: 'cancelled', by: 'daemon' });
+    }
+    // CLI sub-agents have no process of their own: their root's CLI is stopped above or stays as is.
+    const live = e.live;
+    if (live) {
+      // `closing` keeps the exit from reading as a crash; the entry stays.
+      e.closing = true;
+      e.live = undefined;
+      await live.close().catch((err) => this.#deps.log.warn('archive: close failed', { error: String(err) }));
+      e.closing = false;
+    }
+    this.#settleTools(e);
+    this.#update(e, { archived: true, state: 'done', statusLine: 'archived' });
+    return e.summary;
+  }
+
   async setMode(
     sessionId: string,
     mode: ApprovalMode,
@@ -961,6 +1002,12 @@ export class LiveSessionRegistry implements SessionRegistry {
     else if (to.starting) {
       // Hub children start without a prompt and get their task this way: send it once the backend is up.
       to.pendingHub = [...(to.pendingHub ?? []), { text, from: msg.fromSessionId }];
+    } else if (to.summary.archived && !to.childExternalId) {
+      // A finished, archived child got a follow-up: bring it back (resume) and hand it the message.
+      to.pendingHub = [...(to.pendingHub ?? []), { text, from: msg.fromSessionId }];
+      void this.retry(to.summary.id).catch((err: unknown) =>
+        this.#deps.log.warn('could not restart archived session', { id: to.summary.id, error: String(err) }),
+      );
     } else {
       to.notes = [...(to.notes ?? []), text];
       this.#save(to);

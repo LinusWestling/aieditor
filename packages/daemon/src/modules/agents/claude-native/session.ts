@@ -129,6 +129,8 @@ const READY_STABLE_MS = 800;
 /** After Esc / a withdrawn approval: how long to wait for hooks, and how long to watch the screen. */
 const INTERRUPT_SETTLE_MS = 400;
 const INTERRUPT_WATCH_MS = 3000;
+/** Stop clicks within this window (and no hook in between) send no further Esc. */
+const ESC_REPEAT_MS = 5000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString();
 const obj = (v: unknown): Record<string, unknown> =>
@@ -187,6 +189,8 @@ export class NativeSession implements BackendSession, HookTarget {
   /** Bumped on every hook, so the interrupt watch can tell whether Claude reported anything since. */
   #hookSeq = 0;
   #interruptWatch = false;
+  /** The last Esc that Stop sent, to turn repeated Stop clicks into one Esc. */
+  #lastEsc: { at: number; hookSeq: number } | null = null;
   readonly #calls = new Map<string, ToolCall>();
   readonly #children = new Map<string, Child>();
   readonly #confirms = new Set<{ text: string; from: 'desktop' | 'device'; resolve: () => void }>();
@@ -553,7 +557,14 @@ export class NativeSession implements BackendSession, HookTarget {
       return;
     }
     if (this.#state !== 'running' && this.#state !== 'waiting') return;
+    // One Esc per Stop, not per click: the app shows "running" until Claude's screen says
+    // "Interrupted", and a second Esc at Claude's then-idle prompt opens its rewind panel.
+    // Another Esc goes out only once Claude did something since (a hook) or a while passed.
+    const now = Date.now();
+    if (this.#lastEsc && this.#lastEsc.hookSeq === this.#hookSeq && now - this.#lastEsc.at < ESC_REPEAT_MS) return;
+    this.#lastEsc = { at: now, hookSeq: this.#hookSeq };
     this.#requirePty().write('\x1b');
+    void this.#watchInterrupt();
   }
 
   /**

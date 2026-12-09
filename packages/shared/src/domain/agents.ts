@@ -135,6 +135,8 @@ export interface SessionSummary {
   /** One-line live status: "running typecheck", "needs you", … */
   statusLine?: string;
   autoDelegate: boolean;
+  /** Put away: its CLI is stopped, the chat is kept and the tree lists it under Archived. */
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }

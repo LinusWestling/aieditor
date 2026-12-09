@@ -63,7 +63,9 @@ export function installMenu(a: MenuActions): void {
         { label: 'File', submenu: [settings, { type: 'separator' }, quit] },
         { role: 'editMenu' },
         view,
-        { role: 'windowMenu' },
+        // Not the stock windowMenu: its Close (Ctrl+W) closes the only window, which quits the app,
+        // and Ctrl+W reads as "close this session / tab" to most people.
+        { label: 'Window', submenu: [{ role: 'minimize' }] },
         { label: 'Help', submenu: [updates] },
       ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));

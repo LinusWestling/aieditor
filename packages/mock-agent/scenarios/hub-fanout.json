@@ -1,7 +1,7 @@
 {
   "name": "hub-fanout",
   "title": "Spawn five (limit)",
-  "summary": "Five spawns in a row: with auto-delegate on, the first four start at once and the fifth hits the running-children limit (ag-auto limit card).",
+  "summary": "Five spawns in a row: with auto-delegate on, the first four start at once and the fifth hits the running-children limit (set to 4) and is queued until a slot frees up.",
   "screens": ["ag-auto"],
   "steps": [
     {

@@ -290,6 +290,11 @@ export const METHODS = {
    */
   'session.retry': def<SessionSummary>()(z.object({ sessionId }).strict(), 'device'),
   'session.close': def<null>()(z.object({ sessionId }).strict(), 'device'),
+  /**
+   * Archive (stop the CLI, keep the chat, list it under Archived) or unarchive a session.
+   * Archiving takes its children along; prompting an archived session unarchives it.
+   */
+  'session.archive': def<SessionSummary>()(z.object({ sessionId, archived: z.boolean() }).strict(), 'device'),
   'session.setMode': def<SessionSummary>()(
     /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */
     z.object({ sessionId, mode: approvalMode, confirmYolo: z.boolean().optional() }).strict(),

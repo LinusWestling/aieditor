@@ -45,6 +45,11 @@ export interface SessionRegistry {
   cancel(sessionId: string): Promise<void>;
   /** Stop the CLI and remove the session (its children too). */
   close(sessionId: string): Promise<void>;
+  /**
+   * Archive: stop the CLI but keep the session and its chat (state `done`, `archived: true`), its
+   * children too. Unarchive only clears the flag; a prompt or hub message restarts it (resume).
+   */
+  archive(sessionId: string, archived: boolean): Promise<SessionSummary>;
   /** Switching to yolo throws `forbidden` unless `confirmYolo` (ag-yolo-confirm, D34). */
   setMode(sessionId: string, mode: ApprovalMode, opts?: { confirmYolo?: boolean }): Promise<SessionSummary>;
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary;
@@ -202,6 +207,15 @@ export class FakeSessionRegistry implements SessionRegistry {
     const e = this.#entry(sessionId);
     this.#touch(e.summary, 'stopped');
     this.sessions.delete(sessionId);
+  }
+  async archive(sessionId: string, archived: boolean): Promise<SessionSummary> {
+    if (archived) for (const child of this.list({ parentId: sessionId })) await this.archive(child.id, true);
+    const e = this.#entry(sessionId);
+    e.summary = archived
+      ? { ...e.summary, archived: true, state: 'done', statusLine: 'archived' }
+      : { ...e.summary, archived: false };
+    this.#touch(e.summary, e.summary.state);
+    return this.#entry(sessionId).summary;
   }
   async setMode(sessionId: string, mode: ApprovalMode, opts: { confirmYolo?: boolean } = {}) {
     if (mode === 'yolo' && !opts.confirmYolo) fail('forbidden', 'switching to yolo needs confirmYolo');

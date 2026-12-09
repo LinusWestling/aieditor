@@ -35,7 +35,7 @@ describe('settings.set validation', () => {
         'codex-acp': { enabled: true, command: '/usr/local/bin/codex-acp --x', defaultMode: 'plan' },
       },
       usageWarnPct: 75,
-      hub: { maxDepth: 1, maxRunningChildren: 2 },
+      hub: { maxDepth: 1, maxRunningChildren: 2, maxRunningTotal: 5, autoArchive: false },
       worktreeRoot: '/Users/me/worktrees',
       remote: { provider: 'tailscale', hostname: 'studio.tailnet.ts.net' },
     };
@@ -70,7 +70,9 @@ describe('settings.set validation', () => {
     ['usageWarnPct', { usageWarnPct: 80.5 }],
     ['hub', { hub: { maxDepth: 0 } }],
     ['hub', { hub: { maxDepth: HUB_LIMITS.maxDepth + 1 } }],
-    ['hub', { hub: { maxRunningChildren: 5 } }],
+    ['hub', { hub: { maxRunningChildren: HUB_LIMITS.maxRunningChildren + 1 } }],
+    ['hub', { hub: { maxRunningTotal: HUB_LIMITS.maxRunningTotal + 1 } }],
+    ['hub', { hub: { autoArchive: 'yes' } }],
     ['hub', { hub: { maxRunningChildren: 0 } }],
     ['hub', { hub: { maxRunningChildren: null } }],
     ['worktreeRoot', { worktreeRoot: 'relative/path' }],
@@ -131,6 +133,8 @@ describe('settings patch semantics', () => {
     expect(h.ctx.settings.get().hub).toEqual({
       maxDepth: 1,
       maxRunningChildren: HUB_LIMITS.maxRunningChildren,
+      maxRunningTotal: HUB_LIMITS.maxRunningTotal,
+      autoArchive: true,
     });
     await set({ remote: { provider: 'cloudflare' } });
     await set({ remote: { hostname: 'h.example.com' } });
@@ -205,8 +209,18 @@ describe('settings.json recovery', () => {
     const s = await store.load();
     expect(s.theme).toBe('dark');
     expect(s.usageWarnPct).toBe(DEFAULT_SETTINGS.usageWarnPct);
-    expect(s.hub).toEqual({ maxDepth: 1, maxRunningChildren: HUB_LIMITS.maxRunningChildren });
+    expect(s.hub).toEqual({ ...DEFAULT_SETTINGS.hub, maxDepth: 1 });
     expect(s.backends).toEqual({});
     expect('extra' in s).toBe(false);
+  });
+
+  it('a file from before the tree limit moves the old default of 4 children up; a user pick stays', async () => {
+    const load = async (hub: object) => {
+      await writeFile(path.join(h.dataDir, 'settings.json'), JSON.stringify({ hub }));
+      return (await new SettingsStore(h.dataDir).load()).hub;
+    };
+    expect(await load({ maxDepth: 2, maxRunningChildren: 4 })).toEqual(DEFAULT_SETTINGS.hub);
+    expect((await load({ maxDepth: 2, maxRunningChildren: 3 })).maxRunningChildren).toBe(3);
+    expect((await load({ maxDepth: 2, maxRunningChildren: 4, maxRunningTotal: 8 })).maxRunningChildren).toBe(4);
   });
 });

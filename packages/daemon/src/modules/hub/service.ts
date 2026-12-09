@@ -24,7 +24,14 @@ import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { HubDelivery, SessionRegistry } from '../sessions/registry.ts';
 import { hubEnvelope } from '../sessions/registry.ts';
-import { checkApproval, checkSpawn, countRunningChildren, type HubLimits } from './policy.ts';
+import {
+  autoQueueable,
+  checkApproval,
+  checkSpawn,
+  countRunningChildren,
+  type HubLimits,
+  isRunningChild,
+} from './policy.ts';
 
 /** A refusal the calling agent sees as an MCP tool error (`isError: true`), not a protocol error. */
 export class HubToolError extends Error {}
@@ -50,6 +57,8 @@ export interface HubDeps {
   log: Logger;
   limits: () => HubLimits;
   worktrees: HubWorktrees;
+  /** Archive a hub child once it has finished its task (settings `hub.autoArchive`). Default true. */
+  autoArchive?: () => boolean;
 }
 
 interface SpawnInput {
@@ -70,6 +79,8 @@ interface PendingSpawn {
   bump: EventEmitter;
   /** Decided and starting (worktree, session): no longer a card, can't be answered again. */
   starting?: boolean;
+  /** Queued by auto-delegate itself (limit reached), not by the user's "Queue" answer. */
+  autoQueued?: boolean;
 }
 
 const DONE_STATES: SessionState[] = ['done', 'error', 'stopped'];
@@ -90,8 +101,14 @@ export class HubService {
   readonly #decided = new Map<string, { parentId: string; result: SpawnResult }>();
   /** Approved spawns still being created, per parent (count against the limit). */
   readonly #starting = new Map<string, number>();
-  /** Children that sent their final report (no longer count as running). */
+  /** Children that sent their final report or ended their task turn (no longer count as running). */
   readonly #finished = new Set<string>();
+  /** Last state seen per hub child, to tell a new turn (idle → running) from the same one. */
+  readonly #lastState = new Map<string, SessionState>();
+  /** Hub children that worked (running / waiting) since they last went idle. */
+  readonly #worked = new Set<string>();
+  /** Children with a final report this turn: the turn's end archives them without a second report. */
+  readonly #reportedThisTurn = new Set<string>();
   /** Reports waiting to be picked up by the parent's `wait`, per child. */
   readonly #reports = new Map<string, string[]>();
   /** Active `wait({session_id})` calls per `${caller}>${target}`. */
@@ -106,8 +123,9 @@ export class HubService {
     this.#offBus = deps.bus.onAny((topic, data) => {
       if (topic === 'session.updated' || topic === 'session.created') {
         const s = data as SessionSummary;
+        if (s.origin === 'hub' && s.parentId) this.#trackTurn(s);
         this.#changed.emit('session', s.id);
-        if (s.parentId && DONE_STATES.includes(s.state)) this.#startQueued(s.parentId);
+        if (s.parentId && (DONE_STATES.includes(s.state) || s.archived)) this.#startAllQueued();
       } else if (topic === 'session.removed') {
         this.sessionGone((data as { sessionId: string }).sessionId);
       }
@@ -217,13 +235,12 @@ export class HubService {
     };
     const limits = this.#d.limits();
     const running = this.#running(caller.id);
-    const decision = checkSpawn({
-      parent: caller,
-      provider: input.provider,
-      runningChildren: running,
-      limits,
-    });
+    const treeRunning = this.#treeRunning(caller.id);
+    const check = { parent: caller, provider: input.provider, runningChildren: running, treeRunning, limits };
+    const decision = checkSpawn(check);
     if (!decision.allowed) throw new HubToolError(`refused: ${decision.reason}`);
+    // Auto-delegate on and only a slot is missing: queue it without a card; it starts when one frees up.
+    const autoQueue = autoQueueable(check);
 
     const baseBranch = await this.#d.worktrees.branchOf(caller.worktreePath).catch(() => null);
     const req: SpawnRequest = {
@@ -236,13 +253,15 @@ export class HubService {
       depth: decision.depth,
       autoApprovable: decision.autoApprovable,
       createdAt: new Date().toISOString(),
-      state: 'pending',
+      state: autoQueue ? 'queued' : 'pending',
       parentTitle: caller.title,
       parentProvider: caller.provider,
       parentAutoDelegate: caller.autoDelegate,
       baseBranch,
       runningChildren: running,
       maxRunningChildren: limits.maxRunningChildren,
+      treeRunning,
+      maxRunningTotal: limits.maxRunningTotal,
       maxDepth: limits.maxDepth,
       limitReached: decision.limitReached,
       ...(input.model ? { model: input.model } : {}),
@@ -254,10 +273,17 @@ export class HubService {
         .catch(() => undefined);
     }
     const pending = this.#track(req, spawnInput);
+    if (autoQueue) pending.autoQueued = true;
 
     if (decision.autoApprovable) {
       // Auto-delegate within limits (D24). Never for Kimi, never past a limit (policy above).
       await this.#start(pending, 'auto-delegate');
+    } else if (autoQueue) {
+      this.#d.bus.emit('hub.spawnRequested', req);
+      this.#d.log.info('spawn queued (auto-delegate, limit reached)', { parent: caller.id, reason: req.reason });
+      this.#ensureQueueTimer();
+      // Nobody has to answer: tell the agent at once, it can `wait` on the request id.
+      return { status: 'queued', request_id: req.id, ...(req.reason ? { reason: req.reason } : {}) };
     } else {
       this.#d.bus.emit('hub.spawnRequested', req);
       this.#d.log.info('spawn needs approval', {
@@ -312,15 +338,18 @@ export class HubService {
     if (!parent) return;
     const limits = this.#d.limits();
     const running = this.#running(parentId);
+    const treeRunning = this.#treeRunning(parentId);
     for (const p of this.#pending.values()) {
       if (p.starting || p.req.parentSessionId !== parentId || p.req.state === 'queued') continue;
-      if (p.req.runningChildren === running) continue;
-      const d = checkSpawn({ parent, provider: p.input.provider, runningChildren: running, limits });
+      if (p.req.runningChildren === running && p.req.treeRunning === treeRunning) continue;
+      const d = checkSpawn({ parent, provider: p.input.provider, runningChildren: running, treeRunning, limits });
       const { reason: _old, ...rest } = p.req;
       p.req = {
         ...rest,
         runningChildren: running,
         maxRunningChildren: limits.maxRunningChildren,
+        treeRunning,
+        maxRunningTotal: limits.maxRunningTotal,
         limitReached: d.limitReached,
         ...(d.reason ? { reason: d.reason } : {}),
       };
@@ -333,6 +362,26 @@ export class HubService {
       countRunningChildren(this.#d.sessions.list({ parentId }), this.#finished) +
       (this.#starting.get(parentId) ?? 0)
     );
+  }
+
+  /** Top-level session above `sessionId` (itself when it has no parent). */
+  #rootOf(sessionId: string): string {
+    let id = sessionId;
+    for (let s = this.#d.sessions.get(id); s?.parentId; s = this.#d.sessions.get(s.parentId)) id = s.parentId;
+    return id;
+  }
+
+  /** Running hub sessions anywhere under the top-level session of `sessionId`, plus spawns starting there. */
+  #treeRunning(sessionId: string): number {
+    const root = this.#rootOf(sessionId);
+    const s = this.#d.sessions.get(root);
+    let n = 0;
+    for (const x of this.#d.sessions.list(s ? { repoId: s.repoId } : {})) {
+      if (x.id === root || this.#rootOf(x.id) !== root) continue;
+      if (isRunningChild(x, this.#finished)) n++;
+    }
+    for (const [parentId, k] of this.#starting) if (this.#rootOf(parentId) === root) n += k;
+    return n;
   }
 
   /** Create the child session, its worktree and deliver the TASK. */
@@ -421,28 +470,88 @@ export class HubService {
     }
     const parent = this.#d.sessions.get(caller.parentId);
     if (!parent) throw new HubToolError('the parent session is gone');
-    const key = `${parent.id}>${caller.id}`;
+    const done = input.done ?? true;
+    if (done) this.#reportedThisTurn.add(caller.id);
+    await this.#sendReport(caller, parent, input.text, done);
+    return { delivered: true as const, parent_id: parent.id };
+  }
+
+  /**
+   * A report from a child to its parent. When the parent is in a `wait` on that child, the wait
+   * returns it (recorded only, no second prompt); otherwise the parent is prompted with it.
+   * The bookkeeping happens before the first await, so a wait woken by the same state change sees it.
+   */
+  async #sendReport(child: SessionSummary, parent: SessionSummary, text: string, done: boolean) {
+    const key = `${parent.id}>${child.id}`;
     const parentIsWaiting = (this.#waiting.get(key) ?? 0) > 0;
     if (parentIsWaiting) {
-      // The parent's in-flight `wait` returns the report; record it without a second prompt.
-      const q = this.#reports.get(caller.id) ?? [];
-      q.push(hubEnvelope(caller, input.text));
-      this.#reports.set(caller.id, q);
+      const q = this.#reports.get(child.id) ?? [];
+      q.push(hubEnvelope(child, text));
+      this.#reports.set(child.id, q);
     }
+    if (done) this.#finished.add(child.id);
+    this.#changed.emit('session', child.id);
     await this.#deliver({
-      fromSessionId: caller.id,
+      fromSessionId: child.id,
       toSessionId: parent.id,
       direction: 'report',
-      text: input.text,
+      text,
       deliver: !parentIsWaiting,
     });
-    if (input.done ?? true) {
-      this.#finished.add(caller.id);
-      this.#startQueued(parent.id);
+    if (done) {
+      this.#startAllQueued();
       this.#refreshCards(parent.id);
     }
-    this.#changed.emit('session', caller.id);
-    return { delivered: true as const, parent_id: parent.id };
+  }
+
+  /**
+   * Follow a hub child's turns. When a turn ends (back to idle after working) the child has done
+   * its task: if it never called `report_to_parent`, its last reply becomes the report, so the
+   * parent hears back and the slot frees up. Then it is archived (settings `hub.autoArchive`).
+   * A new turn (a follow-up message) makes it count as running again.
+   */
+  #trackTurn(s: SessionSummary) {
+    const prev = this.#lastState.get(s.id);
+    this.#lastState.set(s.id, s.state);
+    if (s.archived) {
+      this.#worked.delete(s.id);
+      return;
+    }
+    if (s.state === 'running' || s.state === 'waiting') {
+      if (prev !== 'running' && prev !== 'waiting' && prev !== 'starting') {
+        // A new turn after the last one ended: it is at work again.
+        this.#finished.delete(s.id);
+        this.#reportedThisTurn.delete(s.id);
+      }
+      this.#worked.add(s.id);
+      return;
+    }
+    if (s.state !== 'idle' || !this.#worked.has(s.id)) return;
+    // Its own children still run: it will be prompted with their reports, so it is not done yet.
+    if (this.#running(s.id) > 0) return;
+    this.#worked.delete(s.id);
+    void this.#turnEnded(s).catch((e) =>
+      this.#d.log.warn('finishing a hub child failed', { id: s.id, error: String(e) }),
+    );
+  }
+
+  async #turnEnded(s: SessionSummary) {
+    const parent = s.parentId ? this.#d.sessions.get(s.parentId) : undefined;
+    if (!parent) return;
+    if (!this.#reportedThisTurn.has(s.id)) {
+      const reply = lastReply(this.#d.sessions.items(s.id));
+      const text = reply
+        ? `${reply}\n\n(The session ended its turn without report_to_parent: this is its last reply.)`
+        : '(The session ended its turn without a reply or report.)';
+      await this.#sendReport(s, parent, text, true);
+    }
+    this.#reportedThisTurn.delete(s.id);
+    if (!(this.#d.autoArchive?.() ?? true)) return;
+    const now = this.#d.sessions.get(s.id);
+    // Something brought it back to work meanwhile: leave it.
+    if (now?.state !== 'idle' || !this.#finished.has(s.id)) return;
+    await this.#d.sessions.archive(s.id, true);
+    this.#d.log.info('archived finished hub child', { parent: parent.id, child: s.id });
   }
 
   async #wait(caller: SessionSummary, input: HubToolInput<'wait'>, signal?: AbortSignal) {
@@ -597,8 +706,9 @@ export class HubService {
     }
     const limits = this.#d.limits();
     const running = this.#running(parent.id);
+    const treeRunning = this.#treeRunning(parent.id);
     if (answer.queue) {
-      p.req = { ...p.req, state: 'queued', runningChildren: running };
+      p.req = { ...p.req, state: 'queued', runningChildren: running, treeRunning };
       this.#d.bus.emit('hub.spawnRequested', p.req);
       p.bump.emit('bump');
       this.#ensureQueueTimer();
@@ -610,11 +720,18 @@ export class HubService {
       parent,
       provider: p.input.provider,
       runningChildren: running,
+      treeRunning,
       limits,
       sawLimit: p.req.limitReached === true,
     });
     if (!check.ok) {
-      p.req = { ...p.req, limitReached: check.limitReached, reason: check.reason, runningChildren: running };
+      p.req = {
+        ...p.req,
+        limitReached: check.limitReached,
+        reason: check.reason,
+        runningChildren: running,
+        treeRunning,
+      };
       this.#d.bus.emit('hub.spawnRequested', p.req);
       p.bump.emit('bump');
       return fail('conflict', check.reason);
@@ -639,14 +756,24 @@ export class HubService {
     this.#queueTimer.unref();
   }
 
-  /** Start queued (human-approved) spawns of a parent while it has free child slots. */
+  /** A slot freed up somewhere: the tree limit spans parents, so every parent with a queue gets a look. */
+  #startAllQueued() {
+    const parents = new Set(
+      [...this.#pending.values()].filter((p) => p.req.state === 'queued').map((p) => p.req.parentSessionId),
+    );
+    for (const id of parents) this.#startQueued(id);
+  }
+
+  /** Start queued spawns of a parent (oldest first) while it has free child and tree slots. */
   #startQueued(parentId: string) {
     const queued = [...this.#pending.values()].filter(
       (p) => p.req.parentSessionId === parentId && p.req.state === 'queued' && !p.starting,
     );
     for (const p of queued) {
-      if (this.#running(parentId) >= this.#d.limits().maxRunningChildren) return;
-      this.#start(p, 'desktop').catch(() => undefined);
+      const limits = this.#d.limits();
+      if (this.#running(parentId) >= limits.maxRunningChildren) return;
+      if (this.#treeRunning(parentId) >= limits.maxRunningTotal) return;
+      this.#start(p, p.autoQueued ? 'auto-delegate' : 'desktop').catch(() => undefined);
     }
   }
 
@@ -722,8 +849,24 @@ export class HubService {
     }
     this.#finished.delete(sessionId);
     this.#reports.delete(sessionId);
+    this.#lastState.delete(sessionId);
+    this.#worked.delete(sessionId);
+    this.#reportedThisTurn.delete(sessionId);
     this.#changed.emit('session', sessionId);
+    this.#startAllQueued();
   }
+}
+
+/** The child's last agent reply since its latest hub task or message, for an automatic report. */
+export function lastReply(items: ChatItem[]): string | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (!it) continue;
+    if (it.kind === 'agent' && it.text.trim()) return it.text.trim();
+    if (it.kind === 'hub' && it.direction !== 'report') return null;
+    if (it.kind === 'user') return null;
+  }
+  return null;
 }
 
 /** Plain-text transcript for `read_session`. Agent and user text as-is; hub text marked as such. */
