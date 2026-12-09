@@ -49,7 +49,7 @@ interface Entry {
   at: number;
   windows?: { list: UsageWindow[]; at: number };
   context?: { v: NonNullable<UsageReport['context']>; at: number };
-  cache?: { v: 'warm' | 'cold'; at: number };
+  cache?: { v: 'warm' | 'cold'; at: number; expiresAt?: string; ttlSec?: number };
   spend?: { v: NonNullable<UsageReport['spend']>; at: number };
 }
 
@@ -103,7 +103,13 @@ export class UsageStore {
     e.backend = s.backend;
     if (r.windows) e.windows = { list: r.windows, at };
     if (r.context) e.context = { v: r.context, at };
-    if (r.cache) e.cache = { v: r.cache, at };
+    if (r.cache)
+      e.cache = {
+        v: r.cache,
+        at,
+        ...(r.cacheExpiresAt ? { expiresAt: r.cacheExpiresAt } : {}),
+        ...(r.cacheTtlSec ? { ttlSec: r.cacheTtlSec } : {}),
+      };
     if (r.spend) e.spend = { v: r.spend, at };
     this.#entries.set(key, e);
     // An explicit limit is set by a report that carries one and cleared by a later report without.
@@ -158,7 +164,11 @@ export class UsageStore {
         continue;
       const su: SessionUsage = bySession[e.sessionId] ?? { updatedAt: new Date(e.at).toISOString() };
       if (e.context) su.context = e.context.v;
-      if (e.cache) su.cache = e.cache.v;
+      if (e.cache) {
+        su.cache = e.cache.v;
+        if (e.cache.expiresAt) su.cacheExpiresAt = e.cache.expiresAt;
+        if (e.cache.ttlSec) su.cacheTtlSec = e.cache.ttlSec;
+      }
       if (apiKey && e.spend?.v.session !== undefined) su.spend = e.spend.v.session;
       if (e.at > Date.parse(su.updatedAt)) su.updatedAt = new Date(e.at).toISOString();
       bySession[e.sessionId] = su;
@@ -180,8 +190,12 @@ export class UsageStore {
     if (logins.length > 1) out.logins = logins;
     const context = latest('context')?.v;
     if (context) out.context = context;
-    const cache = latest('cache')?.v;
-    if (cache) out.cache = cache;
+    const cacheE = latest('cache');
+    if (cacheE) {
+      out.cache = cacheE.v;
+      if (cacheE.expiresAt) out.cacheExpiresAt = cacheE.expiresAt;
+      if (cacheE.ttlSec) out.cacheTtlSec = cacheE.ttlSec;
+    }
     const spend = latest('spend')?.v;
     if (spend && apiKey) out.spend = spend;
     const limitHit = this.#limitHit(provider, windows, now);

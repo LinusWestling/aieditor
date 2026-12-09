@@ -99,6 +99,7 @@ export class WorktreeService {
 
   async list(repoId: string): Promise<WorktreeInfo[]> {
     await this.#load();
+    if ((await this.#repos.require(repoId)).kind === 'folder') return [];
     const main = await this.mainPathOf(repoId);
     const entries = parseWorktreePorcelain(await git(main, ['worktree', 'list', '--porcelain']));
     const out: WorktreeInfo[] = [];
@@ -131,6 +132,8 @@ export class WorktreeService {
 
   /** `worktree.create`: a new branch in a new worktree, from `from` (default: the main checkout's HEAD). */
   async create(repoId: string, branch: string, from?: string): Promise<WorktreeInfo> {
+    if ((await this.#repos.require(repoId)).kind === 'folder')
+      fail('not_a_repo', 'A folder has no worktrees');
     const main = await this.mainPathOf(repoId);
     const base = from ?? (await currentBranch(main));
     const created = await this.#add(main, branch, from ?? 'HEAD', base);

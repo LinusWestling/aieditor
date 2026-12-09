@@ -8,7 +8,7 @@ export function ModePill({ mode, onClick }: { mode: ApprovalMode; onClick: () =>
   return (
     <button
       type="button"
-      className={`mode${mode === 'yolo' ? ' yolo' : ''}`}
+      className="mode"
       title="Approval mode for this session (⇧⇥)"
       onClick={onClick}
       data-testid="mode-pill"
@@ -75,7 +75,7 @@ export function ModeMenu({
           <button
             type="button"
             key={m}
-            className={`mi${m === cur ? ' on' : ''}${m === 'yolo' ? ' yolo' : ''}${off ? ' off' : ''}`}
+            className={`mi${m === cur ? ' on' : ''}${off ? ' off' : ''}`}
             disabled={off}
             title={row?.note}
             onClick={() => !off && onPick(m)}
@@ -177,7 +177,7 @@ export function YoloConfirm({
             </div>
             <div className="row sm">
               <Icon name="hub" size="s" />
-              <span>Children don’t inherit Yolo. Spawns still follow Delegation.</span>
+              <span>Sub-sessions it starts run in Yolo too. Spawns still follow Delegation.</span>
             </div>
             <div className="row sm">
               <Icon name="key" size="s" />

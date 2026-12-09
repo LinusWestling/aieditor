@@ -4,6 +4,7 @@ import {
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
+  CLAUDE_EFFORTS,
   CLAUDE_MODEL_ALIASES,
   type NativeAttention,
   type SessionState,
@@ -13,7 +14,14 @@ import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
 import { type Pty, ptyEnv, spawnPty } from '../../terminal/pty.ts';
 import type { TerminalService } from '../../terminal/service.ts';
-import type { BackendSession, BackendSink, BackendStartOptions, LaunchSpec } from '../backend.ts';
+import type {
+  BackendSession,
+  BackendSink,
+  BackendStartOptions,
+  LaunchSpec,
+  PromptImage,
+  RelaunchOpts,
+} from '../backend.ts';
 import {
   analyzeScreen,
   BLOCK_MESSAGES,
@@ -28,6 +36,7 @@ import {
   sanitizePrompt,
 } from './gate.ts';
 import type { HookPayload, HookRouter, HookTarget } from './hooks.ts';
+import { logRelaunch, type RelaunchEntry } from './relaunchLog.ts';
 import { HeadlessScreen } from './screen.ts';
 import {
   buildMcpConfig,
@@ -39,6 +48,14 @@ import {
   writeSessionFiles,
 } from './settings.ts';
 import {
+  parseSubagentLine,
+  readSubagentMeta,
+  type SubagentEntry,
+  subagentDirFor,
+  subagentFile,
+  subagentTitle,
+} from './subagent.ts';
+import {
   changesFromResponse,
   OPT_ALLOW,
   OPT_ALWAYS,
@@ -46,6 +63,7 @@ import {
   oneLine,
   permissionKind,
   permissionOptions,
+  planFromTodos,
   responseText,
   toolChanges,
   toolKey,
@@ -72,20 +90,26 @@ export interface NativeTiming {
   settleMs: number;
   /** How long UserPromptSubmit may take to confirm a delivered prompt (rule 5). */
   confirmMs: number;
+  /** How long a `/command` gets before the screen decides (built-ins send no UserPromptSubmit). */
+  commandConfirmMs: number;
   /** How long a prompt waits for the input box to be drawn when the screen is not readable yet. */
   screenWaitMs: number;
   /** How long a message stays queued behind Claude's startup/terminal dialogs before it fails. */
   queueMs: number;
   /** asyncRewake long-poll keep-alive. */
   rewakePollMs: number;
+  /** After the last sub-agent stops: how long a queued restart waits (Claude often starts a turn on it). */
+  relaunchGraceMs: number;
 }
 
 export const DEFAULT_TIMING: NativeTiming = {
   settleMs: 120,
   confirmMs: 5000,
+  commandConfirmMs: 1200,
   screenWaitMs: 3000,
   queueMs: 30 * 60_000,
   rewakePollMs: 50_000,
+  relaunchGraceMs: 1500,
 };
 
 export interface NativeDeps {
@@ -120,9 +144,24 @@ interface PendingPermission {
   resolve: (answer: unknown) => void;
 }
 
+interface PendWhy {
+  reason: 'model' | 'effort' | 'mode';
+  value: string;
+  source?: { method: string; role: string };
+}
+
 interface Child {
   id: string;
   sink: BackendSink;
+  /** Follows the sub-agent's own transcript file (subagent.ts); absent when its path is unknown. */
+  tail?: TranscriptTail<SubagentEntry>;
+  /** The final report shown from SubagentStop (text → item id) until the file's copy arrives. */
+  fallbacks: Map<string, string>;
+  /** Reply texts the file delivered, so SubagentStop's copy of the final report is not a duplicate. */
+  seen: Set<string>;
+  title: string;
+  /** Started and not yet stopped: a restart now would kill it. */
+  live: boolean;
 }
 
 const READY_STABLE_MS = 800;
@@ -154,6 +193,16 @@ export class NativeSession implements BackendSession, HookTarget {
   #claudeId: string;
   #resume: boolean;
   #mode: ApprovalMode;
+  /** A mode picked mid-turn: the process still runs the old `--permission-mode` until it restarts when idle. */
+  #modeRestart = false;
+  /** A model / effort picked while sub-agents run: applied (with the mode) by one restart once none is left. */
+  #pendModel: string | undefined;
+  #pendEffort: string | undefined;
+  /** What the queued restart shows as, who asked, and whether it may stop sub-agents. */
+  #pendWhy: PendWhy | null = null;
+  #pendForce = false;
+  #pendDeferred = false;
+  #flushTimer: ReturnType<typeof setTimeout> | null = null;
   #pty: Pty | null = null;
   #generation = 0;
   #screen: HeadlessScreen;
@@ -166,6 +215,8 @@ export class NativeSession implements BackendSession, HookTarget {
   #statusLine: string | undefined;
   /** The model alias in use: `--model` at launch, then `/model` switches (survives a restart). */
   #model: string | undefined;
+  /** `--effort` level in use (survives a restart). */
+  #effort: string | undefined;
   readonly #launchedAt = Date.now() - 1000;
   /** The message held until Claude's input box is free (a dialog or startup in the way). */
   #queued: { text: string; dropped: boolean } | null = null;
@@ -181,6 +232,8 @@ export class NativeSession implements BackendSession, HookTarget {
   #agentTextThisTurn = false;
   /** Replies shown from Stop's last_assistant_message, by text → item id, until the transcript has them. */
   readonly #fallbackTexts = new Map<string, string>();
+  /** Replies shown from Stop that the transcript has not confirmed yet (this turn). */
+  #unmatchedFallbacks = 0;
   readonly #perms = new Map<string, PendingPermission>();
   /** PreToolUse key → tool_use_id, to link a PermissionRequest (which has no id) to its tool call. */
   readonly #preTools = new Map<string, string>();
@@ -192,6 +245,10 @@ export class NativeSession implements BackendSession, HookTarget {
   /** The last Esc that Stop sent, to turn repeated Stop clicks into one Esc. */
   #lastEsc: { at: number; hookSeq: number } | null = null;
   readonly #calls = new Map<string, ToolCall>();
+  /** The one plan item (TodoWrite), replaced on every call. */
+  #planId: string | null = null;
+  /** Agent / Task tool calls whose sub-agent has not started yet (SubagentStart follows PreToolUse in order). */
+  readonly #agentCalls: { id: string; input: Record<string, unknown> }[] = [];
   readonly #children = new Map<string, Child>();
   readonly #confirms = new Set<{ text: string; from: 'desktop' | 'device'; resolve: () => void }>();
   readonly #hubQueue: string[] = [];
@@ -212,7 +269,14 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#rows = deps.rows ?? 32;
     this.#screen = new HeadlessScreen(this.#cols, this.#rows);
     this.#model = opts.model;
+    this.#effort = opts.effort;
+    // A resume re-reads the whole transcript: those replies are already in the saved chat (appending
+    // them again lands old messages after the newest prompt), unless history is being rebuilt.
+    const skipOlder = Boolean(opts.resumeExternalId) && !opts.replayHistory;
     this.#transcript = new TranscriptTail((e) => {
+      // Something was read: the tail is alive (recovers a view that fell back to the terminal).
+      if (this.#tailBroken) this.#checkTranscript(false);
+      if (skipOlder && Date.parse(e.at) < this.#launchedAt) return;
       // Only replies written since this launch (a resume re-reads older ones).
       if (e.model && Date.parse(e.at) >= this.#launchedAt) this.#noteModel(e.model);
       if (e.kind === 'agent') {
@@ -221,6 +285,7 @@ export class NativeSession implements BackendSession, HookTarget {
         const shown = this.#fallbackTexts.get(e.text.trim());
         if (shown) {
           this.#fallbackTexts.delete(e.text.trim());
+          this.#unmatchedFallbacks = Math.max(0, this.#unmatchedFallbacks - 1);
           this.#missedTurns = 0;
           this.#checkTranscript();
           // Same reply, now with the model that wrote it (the turn header names it).
@@ -293,6 +358,7 @@ export class NativeSession implements BackendSession, HookTarget {
       '--permission-mode',
       NATIVE_MODE_FLAG[this.#mode],
       ...(this.#model ? ['--model', this.#model] : []),
+      ...(this.#effort ? ['--effort', this.#effort] : []),
     ];
   }
 
@@ -326,6 +392,7 @@ export class NativeSession implements BackendSession, HookTarget {
       this.gate.exited = true;
       this.gate.ready = false;
       this.#failPending('cancelled');
+      this.#interruptChildren('exit');
       this.#log.info('claude exited', { session: this.#opts.sessionId, exitCode });
       if (!this.#closed)
         this.#sink.exited(exitCode, exitCode ? `claude exited with code ${exitCode}` : undefined);
@@ -363,10 +430,19 @@ export class NativeSession implements BackendSession, HookTarget {
    * in Claude's own queue (Esc pulls that back into the input box as a draft, which then blocks
    * everything after it). `hooks.onStart` fires as it goes in; Stop rejects it with `cancelled`.
    */
-  async prompt(text: string, from: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void> {
+  async prompt(
+    text: string,
+    from: 'desktop' | 'device',
+    hooks?: { onStart?: () => void; images?: PromptImage[] },
+  ): Promise<void> {
     let clean: string;
     try {
-      clean = sanitizePrompt(text).text;
+      // The TUI reads images from file paths in the prompt.
+      const files = hooks?.images?.map((i) => i.path) ?? [];
+      const note = files.length
+        ? `\n\nAttached image${files.length > 1 ? 's' : ''}:\n${files.join('\n')}`
+        : '';
+      clean = sanitizePrompt(text + note).text;
     } catch (e) {
       throw new RpcFailure('bad_request', (e as Error).message);
     }
@@ -420,12 +496,7 @@ export class NativeSession implements BackendSession, HookTarget {
         );
       }
       this.#requirePty().write(plan.enter);
-      const ok = await Promise.race([
-        confirmed.then(() => true),
-        sleep(this.#timing.confirmMs).then(() => false),
-      ]);
-      if (!ok)
-        throw new GateError('not-confirmed', 'Claude did not confirm the prompt. It may not have been sent.');
+      await this.#confirmSent(confirmed, clean);
     } catch (e) {
       if (e instanceof RpcFailure) throw e;
       const ge = e as GateError;
@@ -435,6 +506,46 @@ export class NativeSession implements BackendSession, HookTarget {
       if (confirm) this.#confirms.delete(confirm);
       this.gate.injecting = false;
     }
+  }
+
+  /**
+   * Did Enter go through? UserPromptSubmit says so for ordinary prompts, but Claude's built-in
+   * commands (`/compact`, `/clear`, `/model`, …) never fire it. So the input box is the fallback:
+   * emptied (or replaced by the command's own picker) means Claude took the text. Only text still
+   * sitting in the box is a failure; a screen we can't read is reported as unknown, not as unsent.
+   */
+  async #confirmSent(confirmed: Promise<void>, text: string): Promise<void> {
+    let hooked = false;
+    void confirmed.then(() => {
+      hooked = true;
+    });
+    const command = text.trimStart().startsWith('/');
+    const t0 = Date.now();
+    for (;;) {
+      if (hooked) return;
+      const waited = Date.now() - t0;
+      // A slash command gets a short look: most never send the hook, so waiting the full time is pointless.
+      if (waited >= this.#timing.confirmMs || (command && waited >= this.#timing.commandConfirmMs)) break;
+      await sleep(Math.min(100, this.#timing.confirmMs));
+    }
+    await sleep(0);
+    if (hooked) return;
+    const screen = await this.#screen.state();
+    if (this.#closed) throw new GateError('not-confirmed', 'Claude exited before it took the message.');
+    if (screen.input.found && screen.input.draft.trim() === '') {
+      this.#log.info('prompt confirmed from screen', { session: this.#opts.sessionId, command });
+      return;
+    }
+    if (screen.dialog !== null && !screen.input.draft.trim()) return; // e.g. /model's picker
+    if (screen.input.found)
+      throw new GateError(
+        'not-confirmed',
+        'Your text is still in Claude’s input box: Claude did not take it. Press Enter in the terminal, or clear it and send again.',
+      );
+    throw new GateError(
+      'not-confirmed',
+      'Could not tell whether Claude received this: check the terminal before sending it again.',
+    );
   }
 
   /**
@@ -574,20 +685,155 @@ export class NativeSession implements BackendSession, HookTarget {
    * Instead claude restarts with `--resume --model <alias>` once idle (queued meanwhile, Stop drops
    * it), like a mode change. A draft in Claude's input box refuses (it would be lost).
    */
-  async setModel(model: string): Promise<void> {
+  async setModel(model: string, opts: RelaunchOpts = {}): Promise<void> {
     if (!/^[A-Za-z0-9._[\]-]{1,64}$/.test(model)) throw new RpcFailure('bad_request', 'Not a model name');
-    if (model === this.#model) return;
+    if (model === this.#model) {
+      this.#dropPending('model');
+      return;
+    }
     await this.#waitIdle(`switch to ${model}`);
+    await this.#want('model', model, opts, 'switch model');
+  }
+
+  /**
+   * Switch reasoning effort mid-session: restarts claude with `--resume --effort <level>` once idle, the
+   * same way as a model switch (`/effort` would be typed into the TUI and may save a user default).
+   */
+  async setEffort(effort: string, opts: RelaunchOpts = {}): Promise<void> {
+    if (!CLAUDE_EFFORTS.includes(effort)) throw new RpcFailure('bad_request', 'Not an effort level');
+    if (effort === this.#effort) {
+      this.#dropPending('effort');
+      return;
+    }
+    await this.#waitIdle(`switch to ${effort} effort`);
+    await this.#want('effort', effort, opts, 'switch effort');
+  }
+
+  /** The user picked the running value again: a queued change to something else is off. */
+  #dropPending(reason: 'model' | 'effort'): void {
+    if (reason === 'model') this.#pendModel = undefined;
+    else this.#pendEffort = undefined;
+    if (this.#pendWhy?.reason === reason) this.#pendWhy = null;
+    if (!this.#hasPending()) this.#pendForce = false;
+    this.#publishPending();
+  }
+
+  /** Records a model / effort change; restarts now, or queues it while sub-agents run (unless forced). */
+  async #want(reason: 'model' | 'effort', value: string, opts: RelaunchOpts, what: string): Promise<void> {
     if (this.gate.injecting || this.#perms.size)
-      throw new RpcFailure('conflict', 'Wait until Claude is idle to switch model');
-    if (this.#pty && !this.gate.exited && (await this.#screen.state()).input.draft)
+      throw new RpcFailure('conflict', `Wait until Claude is idle to ${what}`);
+    const defer = !opts.force && this.#liveChildren().length > 0;
+    if (!defer && this.#pty && !this.gate.exited && (await this.#screen.state()).input.draft)
       throw new RpcFailure('conflict', BLOCK_MESSAGES.draft, { gate: 'draft' });
-    this.#model = model;
-    this.#restart(`restarting on ${model}`);
+    if (reason === 'model') this.#pendModel = value;
+    else this.#pendEffort = value;
+    this.#pendWhy = { reason, value, ...(opts.source ? { source: opts.source } : {}) };
+    this.#pendForce = Boolean(opts.force);
+    this.#flushPending(true);
+  }
+
+  #hasPending(): boolean {
+    return this.#modeRestart || this.#pendModel !== undefined || this.#pendEffort !== undefined;
+  }
+
+  #liveChildren(): Child[] {
+    return [...this.#children.values()].filter((c) => c.live);
+  }
+
+  #publishPending(): void {
+    const w = this.#pendWhy;
+    this.#sink.info({
+      pendingRelaunch:
+        w && this.#hasPending()
+          ? { reason: w.reason, value: w.value, waitingOn: this.#liveChildren().length }
+          : null,
+    });
+  }
+
+  /**
+   * Restarts for the queued model / effort / mode when nothing is in the way: no running sub-agent
+   * (unless forced), and (unless `direct`) Claude idle. `direct` is the call that has already
+   * waited for the turn itself.
+   */
+  #flushPending(direct = false): void {
+    if (!this.#hasPending() || this.#closed || !this.#pty) return;
+    const kids = this.#liveChildren();
+    const force = this.#pendForce;
+    const turnOver = direct || (this.#state === 'idle' && !this.#perms.size && !this.gate.injecting);
+    if ((kids.length && !force) || !turnOver) {
+      this.#pendDeferred = true;
+      this.#publishPending();
+      return;
+    }
+    const why: PendWhy = this.#pendWhy ?? { reason: 'mode', value: this.#mode };
+    const entry: RelaunchEntry = {
+      time: new Date().toISOString(),
+      sessionId: this.#opts.sessionId,
+      reason: why.reason,
+      value: why.value,
+      trigger: why.source ?? 'internal',
+      children: kids.map((c) => ({ id: c.id, title: c.title })),
+      deferred: this.#pendDeferred,
+      forced: force,
+    };
+    const info: { model?: string; effort?: string } = {};
+    if (this.#pendModel !== undefined) info.model = this.#model = this.#pendModel;
+    if (this.#pendEffort !== undefined) info.effort = this.#effort = this.#pendEffort;
+    this.#pendModel = this.#pendEffort = undefined;
+    this.#modeRestart = false;
+    this.#pendWhy = null;
+    this.#pendForce = false;
+    this.#pendDeferred = false;
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
+    logRelaunch(this.#deps.dataDir, entry);
+    this.#sink.info({ ...info, pendingRelaunch: null });
+    this.#restart(
+      why.reason === 'model'
+        ? `restarting on ${why.value}`
+        : why.reason === 'effort'
+          ? `restarting on ${why.value} effort`
+          : 'restarting in the new mode',
+    );
+  }
+
+  /** A sub-agent ended: when it was the last one, the queued restart follows after a short grace. */
+  #scheduleFlush(): void {
+    this.#publishPending();
+    if (!this.#hasPending() || this.#liveChildren().length) return;
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = null;
+      this.#flushPending();
+    }, this.#timing.relaunchGraceMs);
+  }
+
+  /** Sub-agents a restart / exit is about to kill: stopped, not left "running", and the chat says so. */
+  #interruptChildren(cause: 'restart' | 'exit' | 'close'): void {
+    const kids = this.#liveChildren();
+    if (!kids.length) return;
+    const line =
+      cause === 'restart' ? 'parent restarted' : cause === 'exit' ? 'parent exited' : 'parent closed';
+    for (const c of kids) {
+      c.live = false;
+      c.tail?.stop();
+      c.sink.state('stopped', `Interrupted (${line})`);
+    }
+    const by =
+      cause === 'restart' ? 'a restart' : cause === 'exit' ? 'Claude exiting' : 'the session closing';
+    const titles = kids.map((c) => c.title).join(', ');
+    this.#sink.item('append', {
+      kind: 'system',
+      id: randomUUID(),
+      at: now(),
+      level: 'info',
+      text: `${kids.length === 1 ? '1 sub-agent was' : `${kids.length} sub-agents were`} stopped by ${by}: ${titles}`,
+    });
   }
 
   #restart(statusLine: string): void {
     if (!this.#pty || this.#closed) return;
+    this.#interruptChildren('restart');
     const old = this.#pty;
     this.#generation += 1; // ignore the old process's exit
     old.kill();
@@ -637,12 +883,26 @@ export class NativeSession implements BackendSession, HookTarget {
    * Claude's mode is a launch flag (`--permission-mode`), so a mode change restarts claude with
    * `--resume` while it is idle. The user's own shift+tab in the terminal still works too.
    */
-  async setMode(mode: ApprovalMode): Promise<void> {
-    if (mode === this.#mode) return;
-    if (this.#state === 'running' || this.#state === 'waiting' || this.gate.injecting || this.#perms.size)
-      throw new RpcFailure('conflict', 'Wait until Claude is idle to change its mode');
+  async setMode(mode: ApprovalMode, opts: RelaunchOpts = {}): Promise<void> {
+    if (mode === this.#mode && !(opts.force && this.#modeRestart)) return;
     this.#mode = mode;
-    this.#restart('restarting in the new mode');
+    this.#pendWhy = { reason: 'mode', value: mode, ...(opts.source ? { source: opts.source } : {}) };
+    this.#pendForce = Boolean(opts.force);
+    this.#modeRestart = true;
+    if (this.#state === 'running' || this.#state === 'waiting' || this.gate.injecting || this.#perms.size) {
+      // Mid-turn: restarting would kill the turn, so the flag follows once Claude is idle. Yolo counts
+      // at once: what is waiting for an answer is allowed, and so is every request until the restart.
+      this.#pendDeferred = true;
+      this.#publishPending();
+      if (mode === 'yolo')
+        for (const id of [...this.#perms.keys()]) {
+          await this.respond(id, OPT_ALLOW);
+          // The app's approval card goes away as if it had been answered (the hook already was).
+          this.#sink.permissionGone(id, 'answered-elsewhere');
+        }
+      return;
+    }
+    this.#flushPending(true);
   }
 
   async respond(requestId: string, optionId: string): Promise<void> {
@@ -677,12 +937,15 @@ export class NativeSession implements BackendSession, HookTarget {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#interruptChildren('close');
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
     if (this.#attentionTimer) clearTimeout(this.#attentionTimer);
     this.#deps.onClosed?.();
     this.#failPending('cancelled');
     this.#rewakeWaiter?.('gone');
     this.#rewakeWaiter = null;
     this.#transcript.stop();
+    for (const c of this.#children.values()) c.tail?.stop();
     this.#deps.hooks.unregister(this.#opts.sessionId, this);
     this.#generation += 1;
     this.#pty?.kill();
@@ -698,7 +961,8 @@ export class NativeSession implements BackendSession, HookTarget {
    * so the app's mode pill follows. Claude modes with no app equivalent (auto, dontAsk) are ignored.
    */
   #followMode(raw: unknown): void {
-    if (typeof raw !== 'string') return;
+    // A mode picked in the app is waiting for its restart: the old process still reports the old one.
+    if (typeof raw !== 'string' || this.#modeRestart) return;
     const mode = MODE_FROM_FLAG.get(raw);
     if (!mode || mode === this.#mode) return;
     this.#mode = mode;
@@ -709,6 +973,9 @@ export class NativeSession implements BackendSession, HookTarget {
     if (this.#closed) return {};
     this.#hookSeq += 1;
     this.#followMode(p.permission_mode);
+    // Every hook carries the transcript path: pick it up from whichever arrives first.
+    const tp = str(p.transcript_path);
+    if (tp) this.#transcript.follow(tp);
     const ev = p.hook_event_name;
     switch (ev) {
       case 'SessionStart':
@@ -801,12 +1068,26 @@ export class NativeSession implements BackendSession, HookTarget {
     const tp = str(p.transcript_path);
     if (tp) this.#transcript.follow(tp);
     // The last turn's reply never showed up in the transcript, even late.
-    if (this.#fallbackTexts.size) this.#missedTurns += 1;
+    if (this.#unmatchedFallbacks > 0) this.#missedTurns += 1;
+    this.#unmatchedFallbacks = 0;
     this.#agentTextThisTurn = false;
-    this.#fallbackTexts.clear();
-    this.#checkTranscript();
+    // Not cleared: a queued prompt is submitted right after Stop, before the transcript has caught up
+    // with the reply Stop showed; clearing here made that late line a second copy after the prompt.
+    this.#checkTranscript(false);
     this.#setState('running', 'thinking');
-    if (isSyntheticPrompt(prompt)) return {};
+    if (isSyntheticPrompt(prompt)) {
+      // Not typed by the user: a muted line that also ends the previous turn in the chat, so the
+      // reply before it is not folded away as an in-between note of the notification's turn.
+      this.#sink.item('append', {
+        kind: 'system',
+        id: randomUUID(),
+        at: now(),
+        level: 'info',
+        text: 'A background task finished',
+        code: 'task-notification',
+      });
+      return {};
+    }
     let source: 'desktop' | 'device' = 'desktop';
     let text = prompt;
     for (const c of this.#confirms) {
@@ -849,10 +1130,17 @@ export class NativeSession implements BackendSession, HookTarget {
       startedAt: now(),
     };
     this.#calls.set(id, call);
+    if (name === 'Agent' || name === 'Task') this.#agentCalls.push({ id, input });
     this.#preTools.set(toolKey(agentId, name, input), id);
     if (DIALOG_TOOLS.has(name)) this.gate.dialogTools.set(id, name);
     this.#callSinks.set(id, sink);
     emitTool(sink, call);
+    const plan = planFromTodos(name, input);
+    if (plan && plan.length > 0 && !agentId) {
+      const item = { kind: 'plan' as const, id: this.#planId ?? randomUUID(), at: now(), entries: plan };
+      sink.item(this.#planId ? 'replace' : 'append', item);
+      this.#planId = item.id;
+    }
     if (!agentId)
       this.#setState(this.#perms.size ? 'waiting' : 'running', toolTitle(name, input, this.#opts.cwd));
     return {};
@@ -864,6 +1152,12 @@ export class NativeSession implements BackendSession, HookTarget {
     const agentId = str(p.agent_id);
     // AskUserQuestion needs the user's answers, which only the terminal can give.
     if (name === 'AskUserQuestion') return {};
+    // Switched to Yolo mid-turn: the running process still asks; answer for the user until it restarts.
+    if (this.#mode === 'yolo' && this.#modeRestart) {
+      const decision: Record<string, unknown> = { behavior: 'allow' };
+      if (DIALOG_TOOLS.has(name)) decision.updatedInput = input;
+      return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
+    }
     const key = toolKey(agentId, name, input);
     const toolCallId = this.#preTools.get(key);
     const suggestions = Array.isArray(p.permission_suggestions) ? p.permission_suggestions : [];
@@ -964,20 +1258,96 @@ export class NativeSession implements BackendSession, HookTarget {
   #onSubagentStart(p: HookPayload): unknown {
     const agentId = str(p.agent_id);
     if (!agentId || this.#children.has(agentId)) return {};
-    const childId = this.#sink.subSession(agentId, str(p.agent_type) ?? 'Sub-agent');
+    const agentType = str(p.agent_type);
+    const at = this.#agentCalls.findIndex(
+      (c) => (str(c.input.subagent_type) ?? 'general-purpose') === (agentType ?? 'general-purpose'),
+    );
+    const input = at >= 0 ? (this.#agentCalls.splice(at, 1)[0]?.input ?? {}) : {};
+    const model = str(input.model);
+    const title = subagentTitle({ ...pick(input), agentType });
+    const childId = this.#sink.subSession(agentId, title, {
+      ...(agentType ? { agentType } : {}),
+      ...(model ? { model: modelAlias(model) } : {}),
+      ...(str(input.effort) ? { effort: str(input.effort) as string } : {}),
+    });
     const sink = this.#sink.childSink(childId);
-    this.#children.set(agentId, { id: childId, sink });
+    const child: Child = { id: childId, sink, fallbacks: new Map(), seen: new Set(), title, live: true };
+    this.#children.set(agentId, child);
+    // The sub-agent's own transcript: its task prompt, replies and thinking (tool cards come from hooks).
+    const tp = this.#transcript.path;
+    if (tp) {
+      child.tail = new TranscriptTail<SubagentEntry>(
+        (e) => this.#onChildEntry(child, e),
+        400,
+        parseSubagentLine,
+      );
+      child.tail.follow(subagentFile(subagentDirFor(tp), agentId));
+    }
     sink.state('running');
+    if (this.#hasPending()) this.#publishPending();
+    const tp0 = this.#transcript.path;
+    // No tool input matched: Claude's own meta.json (written at spawn) has the description and model.
+    if (tp0 && !input.description && !input.prompt) {
+      void readSubagentMeta(subagentDirFor(tp0), agentId).then((m) => {
+        if (!m) return;
+        const metaTitle = m.description ? subagentTitle({ description: m.description }) : undefined;
+        if (metaTitle) child.title = metaTitle;
+        sink.info({
+          ...(metaTitle ? { title: metaTitle } : {}),
+          ...(m.model ? { model: modelAlias(m.model) } : {}),
+        });
+      });
+    }
     return {};
   }
 
-  #onSubagentStop(p: HookPayload): unknown {
+  #onChildEntry(child: Child, e: SubagentEntry): void {
+    if (e.kind === 'tool_use' || e.kind === 'tool_result') return;
+    if (e.kind === 'user') {
+      child.sink.item('append', { kind: 'user', id: e.id, at: e.at, text: e.text, source: 'desktop' });
+      return;
+    }
+    const { model, ...item } = e;
+    if (e.kind === 'thought') {
+      child.sink.item('append', item);
+      return;
+    }
+    child.seen.add(e.text.trim());
+    const shown = child.fallbacks.get(e.text.trim());
+    if (shown) {
+      // Already shown from SubagentStop (the file lagged behind the hook): same reply, same item.
+      child.fallbacks.delete(e.text.trim());
+      child.sink.item('replace', { ...item, id: shown, ...(model ? { model: modelAlias(model) } : {}) });
+      return;
+    }
+    child.sink.item('append', { ...item, ...(model ? { model: modelAlias(model) } : {}) });
+  }
+
+  async #onSubagentStop(p: HookPayload): Promise<unknown> {
     const agentId = str(p.agent_id);
     const child = agentId ? this.#children.get(agentId) : undefined;
     if (!child) return {};
+    const file = str(p.agent_transcript_path);
+    if (file && child.tail?.path !== file) {
+      child.tail ??= new TranscriptTail<SubagentEntry>(
+        (e) => this.#onChildEntry(child, e),
+        400,
+        parseSubagentLine,
+      );
+      child.tail.follow(file);
+    }
+    await child.tail?.poll();
+    child.tail?.stop();
+    // The final report (what the parent's Task call returns): from the file when it had it, else from the hook.
     const last = str(p.last_assistant_message);
-    if (last?.trim()) child.sink.item('append', { kind: 'agent', id: randomUUID(), at: now(), text: last });
+    if (last?.trim() && !child.seen.has(last.trim())) {
+      const id = randomUUID();
+      child.fallbacks.set(last.trim(), id);
+      child.sink.item('append', { kind: 'agent', id, at: now(), text: last });
+    }
     child.sink.state('done');
+    child.live = false;
+    this.#scheduleFlush();
     return {};
   }
 
@@ -994,6 +1364,9 @@ export class NativeSession implements BackendSession, HookTarget {
         ...(this.#model ? { model: this.#model } : {}),
       };
       this.#fallbackTexts.set(last.trim(), item.id);
+      this.#unmatchedFallbacks += 1;
+      if (this.#fallbackTexts.size > 20)
+        this.#fallbackTexts.delete(this.#fallbackTexts.keys().next().value as string);
       this.#sink.item('append', item);
     } else if (this.#agentTextThisTurn) this.#missedTurns = 0;
     this.#checkTranscript();
@@ -1043,6 +1416,7 @@ export class NativeSession implements BackendSession, HookTarget {
       emitTool(sink, { ...call, status: 'cancelled', endedAt: now() });
     }
     this.#calls.clear();
+    this.#agentCalls.length = 0;
     this.#callSinks.clear();
   }
 
@@ -1072,11 +1446,18 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#state = state;
     this.#statusLine = statusLine;
     this.#sink.state(state, statusLine);
+    // The turn is over: now a mode / model / effort picked mid-turn can become a launch flag.
+    if (state === 'idle' && this.#hasPending()) queueMicrotask(() => this.#flushPending());
   }
 
   /** The chat view is built from the transcript: when it cannot be followed, the view shows the TUI. */
-  #checkTranscript(): void {
-    const broken = !this.#transcript.path || this.#transcript.failing || this.#missedTurns >= 2;
+  #checkTranscript(turnEnded = true): void {
+    // No path yet is "not known yet" until a turn has ended: a new session starts as a chat.
+    // Likewise an unreadable file: Claude creates it only with the first prompt, so a session left
+    // idle for over 10 s has a followed path that does not exist yet. That is not a failure until a
+    // turn has ended (and it recovers on its own, see the entry callback).
+    const broken =
+      (turnEnded && (!this.#transcript.path || this.#transcript.failing)) || this.#missedTurns >= 2;
     if (broken === this.#tailBroken) return;
     this.#tailBroken = broken;
     if (broken) this.#log.warn('native: transcript not readable, chat view falls back to the terminal');
@@ -1100,6 +1481,12 @@ function notSent(): Error {
   return Object.assign(new RpcFailure('conflict', 'Not sent: you stopped the turn first'), {
     cancelled: true,
   });
+}
+
+function pick(input: Record<string, unknown>): { description?: string; prompt?: string } {
+  const description = str(input.description);
+  const prompt = str(input.prompt);
+  return { ...(description ? { description } : {}), ...(prompt ? { prompt } : {}) };
 }
 
 /** `claude-haiku-5-5` → `haiku` (the chips and turn headers speak aliases); unknown ids stay as they are. */

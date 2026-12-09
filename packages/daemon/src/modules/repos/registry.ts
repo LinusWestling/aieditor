@@ -35,8 +35,11 @@ export class RepoRegistry {
     return [...this.#recent].sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
   }
 
-  /** Inspect a folder and remember it. Throws not_found if it is not inside a git work tree. */
-  async open(inputPath: string): Promise<RepoInfo> {
+  /**
+   * Inspect a folder and remember it. Throws not_found if it is not inside a git work tree, unless
+   * `allowFolder`: then a plain folder becomes a workspace of kind 'folder'.
+   */
+  async open(inputPath: string, allowFolder = false): Promise<RepoInfo> {
     const abs = path.resolve(inputPath);
     try {
       if (!(await stat(abs)).isDirectory()) fail('bad_request', 'not a folder');
@@ -44,12 +47,13 @@ export class RepoRegistry {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') fail('not_found', 'folder does not exist');
       throw e;
     }
-    const info = await this.inspect(abs);
+    const info = await this.inspect(abs, allowFolder);
     const entry: RecentRepo = {
       id: info.id,
       path: info.path,
       name: info.name,
       lastOpenedAt: new Date().toISOString(),
+      ...(info.kind === 'folder' ? { kind: 'folder' as const } : {}),
     };
     this.#recent = [entry, ...this.#recent.filter((r) => r.id !== info.id)].slice(0, MAX_RECENT);
     await writeJson(this.#file, this.#recent);
@@ -63,9 +67,10 @@ export class RepoRegistry {
 
   /** Repo by id with fresh head info; not_found if unknown. */
   async require(repoId: string): Promise<RepoInfo> {
-    const p = this.#recent.find((x) => x.id === repoId)?.path ?? this.#tracked.get(repoId);
+    const known = this.#recent.find((x) => x.id === repoId);
+    const p = known?.path ?? this.#tracked.get(repoId);
     if (!p) return fail('not_found', 'unknown repository');
-    return this.inspect(p);
+    return this.inspect(p, known?.kind === 'folder');
   }
 
   /**
@@ -79,7 +84,7 @@ export class RepoRegistry {
     return info;
   }
 
-  async inspect(dir: string): Promise<RepoInfo> {
+  async inspect(dir: string, allowFolder = false): Promise<RepoInfo> {
     let out: string;
     try {
       out = await git(dir, [
@@ -90,8 +95,18 @@ export class RepoRegistry {
         '--git-common-dir',
       ]);
     } catch (e) {
-      if (e instanceof GitError) return fail('not_found', 'not a git repository');
-      throw e;
+      if (!(e instanceof GitError)) throw e;
+      if (!allowFolder) return fail('not_found', 'not a git repository');
+      const real = await realpath(dir).catch(() => fail('not_found', 'folder does not exist'));
+      return {
+        id: repoIdFor(real),
+        kind: 'folder',
+        path: real,
+        name: path.basename(real) || real,
+        isWorktree: false,
+        mainPath: real,
+        head: { branch: null, oid: null, upstream: null, ahead: 0, behind: 0 },
+      };
     }
     const [top = dir, gitDir = '', commonDir = ''] = out.trim().split('\n');
     const real = await realpath(top);
@@ -99,6 +114,7 @@ export class RepoRegistry {
     const mainPath = isWorktree ? path.dirname(commonDir) : real;
     return {
       id: repoIdFor(real),
+      kind: 'repo',
       path: real,
       name: path.basename(real),
       isWorktree,

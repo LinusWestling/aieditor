@@ -190,3 +190,59 @@ export function markDuplicates(user: SkillInfo[], repo: SkillInfo[]): void {
   for (const s of user) flag(s, 'repo', repoNames);
   for (const s of repo) flag(s, 'user', userNames);
 }
+
+/**
+ * Skills only Claude Code sees: real folders in its own `.claude/skills` (a skill Claude made itself),
+ * and the `skills/` of plugins that are on. Our links into `.claude/skills` are the shared skills, skipped.
+ */
+export async function scanClaudeOwn(
+  scope: Scope,
+  roots: ScanRoots,
+  plugins: Array<{ name: string; dir: string }> = [],
+): Promise<SkillInfo[]> {
+  const out: SkillInfo[] = [];
+  const read = async (dir: string, folder: string, extra: Partial<SkillInfo>) => {
+    const skillFile = path.join(dir, 'SKILL.md');
+    if (!(await isFile(skillFile))) return;
+    let description = '';
+    try {
+      const parsed = parseSkillFile((await readFile(skillFile, 'utf8')).slice(0, MAX_FILE_BYTES));
+      const v = parsed.data.description;
+      description = (Array.isArray(v) ? v.join(' ') : (v ?? '')).trim();
+    } catch {
+      // unreadable: listed without a description
+    }
+    out.push({
+      name: folder,
+      description,
+      scope,
+      path: dir,
+      linkedInto: ['claude'],
+      claude: 'linked',
+      ...extra,
+    });
+  };
+  const { claudeSkills } = scopeDirs(scope, roots);
+  let entries: import('node:fs').Dirent[] = [];
+  try {
+    entries = await readdir(claudeSkills, { withFileTypes: true });
+  } catch {
+    // no such folder
+  }
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (e.name.startsWith('.') || !e.isDirectory()) continue; // symlinks (ours) are not isDirectory()
+    await read(path.join(claudeSkills, e.name), e.name, { source: 'claude' });
+  }
+  for (const p of plugins) {
+    let list: import('node:fs').Dirent[] = [];
+    try {
+      list = await readdir(path.join(p.dir, 'skills'), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of list.sort((a, b) => a.name.localeCompare(b.name)))
+      if (e.isDirectory() && !e.name.startsWith('.'))
+        await read(path.join(p.dir, 'skills', e.name), e.name, { source: 'plugin', plugin: p.name });
+  }
+  return out;
+}

@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parsePorcelainV2, readStatus } from '../src/modules/git/status.ts';
 import { tempRepo } from './helpers.ts';
@@ -73,5 +76,20 @@ describe('readStatus against a real repo', () => {
     expect(byPath['b2.txt']).toMatchObject({ index: 'renamed', origPath: 'b.txt' });
     expect(byPath['d.txt']).toMatchObject({ index: 'untracked' });
     expect(s.counts).toEqual({ staged: 2, unstaged: 1, untracked: 1, conflicted: 0 });
+  });
+
+  it('flags an untracked nested repository (no commits in the outer repo)', async () => {
+    const outer = await tempRepo();
+    cleanup = outer.cleanup;
+    await mkdir(join(outer.dir, 'app'));
+    await mkdir(join(outer.dir, 'plain'));
+    execFileSync('git', ['init', '-q'], { cwd: join(outer.dir, 'app') });
+    await outer.write('plain/x.txt', 'x\n');
+    await outer.write('plain/y.txt', 'y\n');
+    const s = await readStatus(outer.dir, 'x');
+    const byPath = Object.fromEntries(s.entries.map((e) => [e.path, e]));
+    expect(byPath['app/']).toMatchObject({ index: 'untracked', nestedRepo: true });
+    expect(byPath['plain/x.txt']?.nestedRepo).toBeUndefined();
+    expect(s.branch.oid).toBeNull();
   });
 });

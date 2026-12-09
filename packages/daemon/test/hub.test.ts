@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
+  type AgentBackendInfo,
+  type BackendId,
   type EventTopic,
   HUB_MCP_NAME,
   type MethodName,
@@ -18,7 +20,7 @@ import type { DaemonContext } from '../src/core/context.ts';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { Router } from '../src/core/router.ts';
-import type { HubLaunch } from '../src/modules/agents/backend.ts';
+import type { AgentBackend, EffortInfo, HubLaunch } from '../src/modules/agents/backend.ts';
 import { HUB_HTTP_PATH } from '../src/modules/hub/http.ts';
 import { type HubRuntime, registerHub } from '../src/modules/hub/index.ts';
 import { RepoRegistry } from '../src/modules/repos/registry.ts';
@@ -164,7 +166,7 @@ const pendingFor = (r: Rig, parentId: string, ms?: number) =>
   );
 
 describe('hub MCP server through the stdio shim', () => {
-  it('speaks MCP: initialize and the six tools', async () => {
+  it('speaks MCP: initialize and the eight tools', async () => {
     const r = await rig();
     const parent = await r.session({});
     const mcp = connect(r.rt.launchFor(parent));
@@ -178,7 +180,16 @@ describe('hub MCP server through the stdio shim', () => {
       tools: Array<{ name: string; inputSchema: object }>;
     };
     expect(list.tools.map((t) => t.name).sort()).toEqual(
-      ['list_sessions', 'read_session', 'report_to_parent', 'send_message', 'spawn_session', 'wait'].sort(),
+      [
+        'archive_session',
+        'list_agents',
+        'list_sessions',
+        'read_session',
+        'report_to_parent',
+        'send_message',
+        'spawn_session',
+        'wait',
+      ].sort(),
     );
     expect(list.tools.find((t) => t.name === 'spawn_session')?.inputSchema).toMatchObject({ type: 'object' });
     const ls = await mcp.tool('list_sessions', {});
@@ -438,7 +449,7 @@ describe('hub MCP server through the stdio shim', () => {
     expect((await second).data.status).toBe('started');
   });
 
-  it('a child that ends its task turn without report_to_parent: its last reply is the report, it is archived, the queue moves', async () => {
+  it('a child that ends its task turn without report_to_parent: its last reply is the report, it stays (it may be asking), the queue moves', async () => {
     const r = await rig();
     await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 1 } });
     const parent = await r.session({ autoDelegate: true });
@@ -465,10 +476,105 @@ describe('hub MCP server through the stdio shim', () => {
     );
     expect(report).toMatchObject({ toSessionId: parent.id });
     expect(report.text).toContain('- apps: 8');
-    await until(() => r.sessions.get(childId)?.archived === true);
-    expect(r.sessions.get(childId)?.state).toBe('done');
     expect((await p.tool('wait', { request_id: b.data.request_id, timeout_s: 5 })).data).toMatchObject({
       status: 'started',
+    });
+    expect(r.sessions.get(childId)?.archived).toBeFalsy();
+    expect(r.sessions.get(childId)?.state).toBe('idle');
+  });
+
+  it('a child starts in its parent’s permission mode', async () => {
+    const r = await rig();
+    const parent = await r.session({ autoDelegate: true, mode: 'yolo' });
+    const p = connect(r.rt.launchFor(parent));
+    const a = await p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'A',
+      task: 'x',
+      worktree: 'parent',
+    });
+    expect(r.sessions.get(a.data.session_id as string)?.mode).toBe('yolo');
+  });
+
+  it('a child that reported with report_to_parent is archived when its turn ends', async () => {
+    const r = await rig();
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const a = await p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'A',
+      task: 'x',
+      worktree: 'parent',
+    });
+    const childId = a.data.session_id as string;
+    const move = (state: 'running' | 'idle') => {
+      r.sessions.setState(childId, state);
+      r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
+    };
+    move('running');
+    await connect(r.rt.launchFor(r.sessions.get(childId) as SessionSummary)).tool('report_to_parent', {
+      text: 'done',
+    });
+    move('idle');
+    await until(() => r.sessions.get(childId)?.archived === true);
+    expect(r.sessions.get(childId)?.state).toBe('done');
+  });
+
+  it('archive_session: only finished descendants, never yourself or others', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const kid = await r.session({ parentId: parent.id, origin: 'hub' });
+    const grandkid = await r.session({ parentId: kid.id, origin: 'hub' });
+    const stranger = await r.session({});
+    const p = connect(r.rt.launchFor(parent));
+    expect((await p.tool('archive_session', { session_id: parent.id })).isError).toBe(true);
+    const other = await p.tool('archive_session', { session_id: stranger.id });
+    expect(other.isError).toBe(true);
+    expect(other.text).toContain('descendants');
+    r.sessions.setState(grandkid.id, 'running');
+    const busy = await p.tool('archive_session', { session_id: kid.id });
+    expect(busy.isError).toBe(true);
+    expect(r.sessions.get(kid.id)?.archived).toBeFalsy();
+    r.sessions.setState(grandkid.id, 'idle');
+    const ok = await p.tool('archive_session', { session_id: kid.id });
+    expect(ok.isError).toBe(false);
+    expect(ok.data).toMatchObject({ archived: true, session_id: kid.id, count: 2 });
+    expect(r.sessions.get(kid.id)?.archived).toBe(true);
+    expect(r.sessions.get(grandkid.id)?.archived).toBe(true);
+    // A child cannot archive its parent either.
+    const c = connect(r.rt.launchFor(await r.session({ parentId: parent.id, origin: 'hub' })));
+    expect((await c.tool('archive_session', { session_id: parent.id })).isError).toBe(true);
+  });
+
+  describe('CLI sub-agents', () => {
+    const emit = (r: Rig, id: string, state: 'running' | 'idle' | 'done') => {
+      r.sessions.setState(id, state);
+      r.ctx.bus.emit('session.updated', r.sessions.get(id) as SessionSummary);
+    };
+    it('finished sub-agents are archived when the parent turn ends; running ones stay', async () => {
+      const r = await rig();
+      const parent = await r.session({});
+      const done = await r.session({ parentId: parent.id, origin: 'subagent' });
+      const live = await r.session({ parentId: parent.id, origin: 'subagent' });
+      emit(r, parent.id, 'running');
+      emit(r, done.id, 'done');
+      emit(r, live.id, 'running');
+      expect(r.sessions.get(done.id)?.archived).toBeFalsy();
+      emit(r, parent.id, 'idle');
+      await until(() => r.sessions.get(done.id)?.archived === true);
+      expect(r.sessions.get(live.id)?.archived).toBeFalsy();
+      expect(r.sessions.get(parent.id)?.archived).toBeFalsy();
+    });
+    it('autoArchive off leaves them in the tree', async () => {
+      const r = await rig();
+      await r.ctx.settings.patch({ hub: { autoArchive: false } });
+      const parent = await r.session({});
+      const done = await r.session({ parentId: parent.id, origin: 'subagent' });
+      emit(r, parent.id, 'running');
+      emit(r, done.id, 'done');
+      emit(r, parent.id, 'idle');
+      await new Promise((res) => setTimeout(res, 50));
+      expect(r.sessions.get(done.id)?.archived).toBeFalsy();
     });
   });
 
@@ -879,4 +985,139 @@ describe('W0 hub scenarios against the real hub', () => {
     expect(await msg.turn).toEqual({ stopReason: 'end_turn' });
     expect(r.sessions.delivered.at(-1)).toMatchObject({ toSessionId: other.id, direction: 'message' });
   }, 30_000);
+});
+
+/** A registered stand-in for one CLI: only what the hub's availability checks read. */
+function stubBackend(
+  id: BackendId,
+  o: { installed?: boolean; login?: AgentBackendInfo['login']['status']; efforts?: string[] } = {},
+): AgentBackend {
+  const provider = id.startsWith('claude')
+    ? 'claude'
+    : id.startsWith('codex')
+      ? 'codex'
+      : id.startsWith('kimi')
+        ? 'kimi'
+        : 'gemini';
+  const effort: EffortInfo | undefined = o.efforts ? { efforts: o.efforts } : undefined;
+  return {
+    id,
+    probe: async () => ({
+      backend: id,
+      provider,
+      installed: o.installed ?? true,
+      login: { status: o.login ?? 'signed-in', method: null },
+      modes: [],
+      capabilities: { nestedSubagents: false, resume: false, list: false, fork: false, hub: true },
+      ...(effort ? { efforts: effort.efforts } : {}),
+    }),
+    start: async () => {
+      throw new Error('not started in this test');
+    },
+    ...(effort ? { effortInfo: () => effort } : {}),
+  };
+}
+
+describe('hub: delegating to a chosen provider, backend, model and effort', () => {
+  async function agentRig() {
+    const r = await rig();
+    r.sessions.registerBackend(
+      stubBackend('claude-native', { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }),
+    );
+    r.sessions.registerBackend(stubBackend('claude-acp', { login: 'signed-out' }));
+    r.sessions.registerBackend(stubBackend('codex-acp', { installed: false }));
+    r.sessions.registerBackend(stubBackend('antigravity-acp', { installed: false }));
+    r.sessions.registerBackend(stubBackend('gemini-cli-acp', { installed: false }));
+    r.sessions.registerBackend(stubBackend('kimi-acp', { installed: false }));
+    const parent = await r.session({ provider: 'claude' });
+    return { r, parent, mcp: connect(r.rt.launchFor(parent)) };
+  }
+
+  it('list_agents shows what is installed, signed in, and its efforts', async () => {
+    const { mcp } = await agentRig();
+    const res = await mcp.tool('list_agents', {});
+    expect(res.isError).toBe(false);
+    const claude = res.data.providers.find((p: { provider: string }) => p.provider === 'claude');
+    expect(claude).toMatchObject({ available: true, default_backend: 'claude-native' });
+    expect(claude.backends[0]).toMatchObject({
+      backend: 'claude-native',
+      available: true,
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    });
+    expect(claude.backends[1]).toMatchObject({ backend: 'claude-acp', available: false });
+    const codex = res.data.providers.find((p: { provider: string }) => p.provider === 'codex');
+    expect(codex).toMatchObject({ available: false });
+    expect(codex.backends[0].note).toBe('not installed');
+  });
+
+  it('a spawn with backend, model and effort reaches the card, an edited answer wins, and the child carries it', async () => {
+    const { r, parent, mcp } = await agentRig();
+    const spawning = mcp.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'claude-native',
+      model: 'opus',
+      effort: 'high',
+      title: 'Deep review',
+      task: 'Review the diff.',
+      worktree: 'parent',
+    });
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({ backend: 'claude-native', model: 'opus', effort: 'high' });
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true, effort: 'max' });
+    const started = await spawning;
+    expect(started.data.status).toBe('started');
+    expect(r.sessions.get(started.data.session_id)).toMatchObject({
+      backend: 'claude-native',
+      model: 'opus',
+      effort: 'max',
+    });
+    const ls = await mcp.tool('list_sessions', {});
+    expect(ls.data.sessions).toContainEqual(
+      expect.objectContaining({ session_id: started.data.session_id, model: 'opus', effort: 'max' }),
+    );
+  });
+
+  it('refuses a provider that is not installed and lists what is available', async () => {
+    const { mcp } = await agentRig();
+    const res = await mcp.tool('spawn_session', { provider: 'codex', title: 'x', task: 'y' });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('not installed');
+    expect(res.text).toContain('Available now: claude (claude-native)');
+  });
+
+  it('refuses a signed-out backend, a foreign backend and an effort the backend does not take', async () => {
+    const { mcp } = await agentRig();
+    const signedOut = await mcp.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'claude-acp',
+      title: 'x',
+      task: 'y',
+    });
+    expect(signedOut.isError).toBe(true);
+    expect(signedOut.text).toContain('signed out');
+    const foreign = await mcp.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'codex-acp',
+      title: 'x',
+      task: 'y',
+    });
+    expect(foreign.isError).toBe(true);
+    expect(foreign.text).toContain('not a Claude Code backend');
+    const bad = await mcp.tool('spawn_session', {
+      provider: 'claude',
+      effort: 'turbo',
+      title: 'x',
+      task: 'y',
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('low, medium, high, xhigh, max');
+    const junk = await mcp.tool('spawn_session', {
+      provider: 'claude',
+      effort: 'a b;c',
+      title: 'x',
+      task: 'y',
+    });
+    expect(junk.isError).toBe(true);
+    expect(junk.text).toContain('not an effort level');
+  });
 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_ID, APP_NAME, envVar } from '@aieditor/shared';
 import { versionFromGit } from '@aieditor/shared/version';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, shell, utilityProcess } from 'electron';
 import { installMenu } from './menu.ts';
 import { createUpdater, type UpdateEvent } from './updater.ts';
 
@@ -202,6 +202,29 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  // Electron has no default context menu: images (copy / save) and text fields (cut, copy, paste).
+  win.webContents.on('context-menu', (_e, params) => {
+    const wc = win?.webContents;
+    if (!wc) return;
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (params.mediaType === 'image' && params.srcURL) {
+      items.push(
+        { label: 'Copy Image', click: () => wc.copyImageAt(params.x, params.y) },
+        { label: 'Save Image As…', click: () => wc.downloadURL(params.srcURL) },
+      );
+    } else if (params.isEditable) {
+      items.push(
+        { role: 'cut', enabled: params.editFlags.canCut },
+        { role: 'copy', enabled: params.editFlags.canCopy },
+        { role: 'paste', enabled: params.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll' },
+      );
+    } else if (params.selectionText) {
+      items.push({ role: 'copy' }, { type: 'separator' }, { role: 'selectAll' });
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup();
   });
   win.on('closed', () => {
     win = null;

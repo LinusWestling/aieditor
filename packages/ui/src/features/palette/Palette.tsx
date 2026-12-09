@@ -35,7 +35,7 @@ export function PaletteButton() {
 
 /** Global shortcuts: ⌘K / Ctrl K palette, ⌘, settings, ⌘N new session. */
 export function useGlobalShortcuts(): void {
-  const { setTab } = useApp();
+  const { setTab, scope, setScope } = useApp();
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -46,6 +46,10 @@ export function useGlobalShortcuts(): void {
       } else if (e.key === ',') {
         e.preventDefault();
         overlays.openSettings();
+      } else if (e.key.toLowerCase() === 'a' && e.shiftKey) {
+        // ⌘⇧A: the session list across all repositories, and back.
+        e.preventDefault();
+        setScope(scope === 'all' ? 'repo' : 'all');
       } else if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
         e.preventDefault();
         overlays.closeSettings();
@@ -55,7 +59,7 @@ export function useGlobalShortcuts(): void {
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [setTab]);
+  }, [setTab, scope, setScope]);
 }
 
 /** Build the command list from what the daemon currently knows. Only real, runnable actions are listed. */
@@ -94,43 +98,44 @@ function useCommands(status: GitStatus | undefined): Command[] {
       const branch = status?.branch.branch ?? repo.head;
       const ahead = status?.branch.ahead ?? 0;
       const behind = status?.branch.behind ?? 0;
-      out.push(
-        {
-          id: 'git.push',
-          icon: 'up',
-          title: `Git: Push ${branch ?? ''}`.trim(),
-          hint: ahead ? `${ahead} commit${ahead === 1 ? '' : 's'}` : '',
-          run: go(() => api.call('git.push', { repoId: repo.id }), 'Pushed'),
-        },
-        {
-          id: 'git.pull',
-          icon: 'down',
-          title: `Git: Pull${status?.branch.upstream ? ` ${status.branch.upstream}` : ''}`,
-          hint: behind ? `${behind} behind` : '',
-          run: go(() => api.call('git.pull', { repoId: repo.id }), 'Pulled'),
-        },
-        {
-          id: 'git.fetch',
-          icon: 'refresh',
-          title: 'Git: Fetch',
-          run: go(() => api.call('git.fetch', { repoId: repo.id }), 'Fetched'),
-        },
-        {
-          id: 'git.stash',
-          icon: 'stash',
-          title: 'Git: Stash changes…',
-          run: go(() => api.call('git.stash.push', { repoId: repo.id, includeUntracked: true }), 'Stashed'),
-        },
-        {
-          id: 'git.merge',
-          icon: 'merge',
-          title: `Git: Merge a branch into ${branch ?? 'this branch'}…`,
-          run: () => {
-            setTab('review');
-            runCommand({ id: 'git.merge' });
+      if (repo.kind === 'repo')
+        out.push(
+          {
+            id: 'git.push',
+            icon: 'up',
+            title: `Git: Push ${branch ?? ''}`.trim(),
+            hint: ahead ? `${ahead} commit${ahead === 1 ? '' : 's'}` : '',
+            run: go(() => api.call('git.push', { repoId: repo.id }), 'Pushed'),
           },
-        },
-      );
+          {
+            id: 'git.pull',
+            icon: 'down',
+            title: `Git: Pull${status?.branch.upstream ? ` ${status.branch.upstream}` : ''}`,
+            hint: behind ? `${behind} behind` : '',
+            run: go(() => api.call('git.pull', { repoId: repo.id }), 'Pulled'),
+          },
+          {
+            id: 'git.fetch',
+            icon: 'refresh',
+            title: 'Git: Fetch',
+            run: go(() => api.call('git.fetch', { repoId: repo.id }), 'Fetched'),
+          },
+          {
+            id: 'git.stash',
+            icon: 'stash',
+            title: 'Git: Stash changes…',
+            run: go(() => api.call('git.stash.push', { repoId: repo.id, includeUntracked: true }), 'Stashed'),
+          },
+          {
+            id: 'git.merge',
+            icon: 'merge',
+            title: `Git: Merge a branch into ${branch ?? 'this branch'}…`,
+            run: () => {
+              setTab('review');
+              runCommand({ id: 'git.merge' });
+            },
+          },
+        );
       for (const d of extra.devs)
         out.push({
           id: `dev.${d.id}`,

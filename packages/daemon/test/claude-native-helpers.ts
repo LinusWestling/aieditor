@@ -74,6 +74,7 @@ export interface SinkLog {
   permissions: Record<string, unknown>[];
   gone: [string, string][];
   children: string[];
+  subs: { ext: string; title: string; extra?: Record<string, unknown> }[];
   exited: (number | null)[];
   info: Record<string, unknown>[];
 }
@@ -86,6 +87,7 @@ export function recordingSink(): { sink: BackendSink; log: SinkLog } {
     permissions: [],
     gone: [],
     children: [],
+    subs: [],
     exited: [],
     info: [],
   };
@@ -95,8 +97,9 @@ export function recordingSink(): { sink: BackendSink; log: SinkLog } {
     toolCall: (c) => log.tools.push({ ...c } as unknown as Record<string, unknown>),
     permission: (p) => log.permissions.push(p as unknown as Record<string, unknown>),
     permissionGone: (id, outcome) => log.gone.push([id, outcome]),
-    subSession: (ext) => {
+    subSession: (ext, title, extra) => {
       log.children.push(ext);
+      log.subs.push({ ext, title, ...(extra ? { extra } : {}) });
       return `child-${ext}`;
     },
     childSink: (id) => make(`${id}:`),
@@ -121,3 +124,92 @@ export async function until(cond: () => boolean, ms = 3000): Promise<void> {
 export function tempDirSync(): string {
   return mkdtempSync(path.join(os.tmpdir(), 'aieditor-native-'));
 }
+
+/** Trimmed records modelled on Claude Code 2.1.x `subagents/agent-<id>.jsonl` (no private content). */
+export const SIDECHAIN = [
+  {
+    type: 'user',
+    uuid: 'u0',
+    timestamp: '2026-01-01T10:00:00.000Z',
+    isSidechain: true,
+    agentId: 'a1',
+    message: { role: 'user', content: 'Find where stations are searched.' },
+  },
+  {
+    type: 'attachment',
+    uuid: 'x1',
+    timestamp: '2026-01-01T10:00:00.100Z',
+    isSidechain: true,
+    attachment: { type: 'hook_success' },
+  },
+  {
+    type: 'assistant',
+    uuid: 'a-th',
+    timestamp: '2026-01-01T10:00:01.000Z',
+    isSidechain: true,
+    message: {
+      id: 'm1',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content: [{ type: 'thinking', thinking: 'Grep first.' }],
+    },
+  },
+  {
+    type: 'assistant',
+    uuid: 'a-tx',
+    timestamp: '2026-01-01T10:00:01.500Z',
+    isSidechain: true,
+    message: {
+      id: 'm1',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content: [{ type: 'text', text: 'Searching.' }],
+    },
+  },
+  {
+    type: 'assistant',
+    uuid: 'a-tu',
+    timestamp: '2026-01-01T10:00:02.000Z',
+    isSidechain: true,
+    message: {
+      id: 'm1',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content: [{ type: 'tool_use', id: 'toolu_1', name: 'Grep', input: { pattern: 'searchStations' } }],
+    },
+  },
+  {
+    type: 'user',
+    uuid: 'u1',
+    timestamp: '2026-01-01T10:00:03.000Z',
+    isSidechain: true,
+    toolUseResult: { numFiles: 3 },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '3 files' }] },
+  },
+  {
+    type: 'assistant',
+    uuid: 'a-tu2',
+    timestamp: '2026-01-01T10:00:04.000Z',
+    isSidechain: true,
+    message: {
+      id: 'm2',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content: [{ type: 'tool_use', id: 'toolu_2', name: 'Bash', input: { command: 'sleep 99' } }],
+    },
+  },
+  {
+    type: 'assistant',
+    uuid: 'a-fin',
+    timestamp: '2026-01-01T10:00:09.000Z',
+    isSidechain: true,
+    message: {
+      id: 'm3',
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      content: [{ type: 'text', text: 'Found 3 files.' }],
+    },
+  },
+]
+  .map((r) => JSON.stringify(r))
+  .join('\n');

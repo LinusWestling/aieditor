@@ -1,7 +1,7 @@
 import { createDecipheriv, createECDH, createHmac, createPublicKey, verify } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { PermissionRequest, SessionSummary, WebPushSubscription } from '@aieditor/shared';
+import type { PermissionRequest, SessionSummary, SpawnRequest, WebPushSubscription } from '@aieditor/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -250,6 +250,38 @@ describe('push notifier', () => {
     bus.emit('session.updated', { ...session, state: 'done' });
     await new Promise((r) => setTimeout(r, 30));
     expect(bodies).toHaveLength(2);
+
+    // A turn that ends (running -> idle) pushes; archiving, sub-agents and a user's Stop do not.
+    bus.emit('session.updated', { ...session, state: 'running' });
+    bus.emit('session.updated', { ...session, state: 'idle', statusLine: 'your turn' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies).toHaveLength(3);
+    bus.emit('session.updated', { ...session, state: 'done', archived: true, statusLine: 'archived' });
+    const subagent = { ...session, id: 's2', parentId: 's1', origin: 'subagent' } as SessionSummary;
+    bus.emit('session.created', subagent);
+    bus.emit('session.updated', { ...subagent, state: 'done' });
+    bus.emit('session.updated', { ...session, state: 'running' });
+    bus.emit('session.updated', { ...session, state: 'idle', statusLine: 'stopped' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies).toHaveLength(3);
+
+    // A spawn card pushes once, however often it is re-emitted; a queued spawn never.
+    const spawn = {
+      id: 'sp-1',
+      parentSessionId: 's1',
+      provider: 'codex',
+      title: 't',
+      task: 'x',
+      worktree: 'new',
+      depth: 1,
+      autoApprovable: false,
+      createdAt: new Date().toISOString(),
+    } as SpawnRequest;
+    bus.emit('hub.spawnRequested', spawn);
+    bus.emit('hub.spawnRequested', { ...spawn, runningChildren: 2 });
+    bus.emit('hub.spawnRequested', { ...spawn, id: 'sp-2', state: 'queued' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies).toHaveLength(4);
 
     status = 410;
     await notifier.send({ title: 't', body: 'b', path: '/', topic: 'x', ttl: 1 });

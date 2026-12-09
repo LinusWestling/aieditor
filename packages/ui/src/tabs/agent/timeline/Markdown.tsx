@@ -1,11 +1,14 @@
 import { marked, type Token, type Tokens } from 'marked';
 import { memo, type ReactNode, useState } from 'react';
 import { Icon } from '../../../design/Icon.tsx';
+import { useAppOptional } from '../../../state/app.tsx';
+import { PREVIEW_SCHEME, requestPreview } from '../../../state/previewLink.ts';
 
 /**
  * Agent text as GitHub-flavoured Markdown, built from marked's token tree straight into React elements.
  * Nothing goes through innerHTML: raw HTML in the text shows as literal text, links are limited to
- * http(s)/mailto and open outside the app, and images show as links (no remote loads from agent text).
+ * http(s)/mailto and open outside the app, `preview:<path>` links open a repo file in the Preview tab,
+ * and images show as links (no remote loads from agent text).
  */
 export const Markdown = memo(function Markdown({
   text,
@@ -170,8 +173,14 @@ function inl(t: Token, key: number, rel: Rel): ReactNode {
       return <br key={key} />;
     case 'link': {
       const l = t as Tokens.Link;
-      const href = safeHref(l.href);
       const body = inline(l.tokens, rel);
+      if (PREVIEW_SCHEME.test(l.href.trim()))
+        return (
+          <PreviewLink key={key} href={l.href.trim()}>
+            {body}
+          </PreviewLink>
+        );
+      const href = safeHref(l.href);
       return href ? (
         <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={l.title ?? href}>
           {body}
@@ -200,6 +209,24 @@ function inl(t: Token, key: number, rel: Rel): ReactNode {
         String((t as { text?: string }).text ?? t.raw)
       );
   }
+}
+
+/** A `preview:<path>` link: switches to the Preview tab with that file selected. */
+function PreviewLink({ href, children }: { href: string; children: ReactNode }) {
+  const app = useAppOptional();
+  return (
+    <a
+      href={href}
+      title={`Open ${href.replace(PREVIEW_SCHEME, '')} in Preview`}
+      onClick={(e) => {
+        e.preventDefault();
+        requestPreview(href);
+        app?.setTab('preview');
+      }}
+    >
+      <Icon name="eye" size="s" /> {children}
+    </a>
+  );
 }
 
 /** A fenced code block with its language and a Copy button. */

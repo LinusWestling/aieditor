@@ -2,7 +2,13 @@ import { execFile } from 'node:child_process';
 import { mkdir, open, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentBackendInfo, ExternalSession, ModeMapping, NativeAttention } from '@aieditor/shared';
+import {
+  type AgentBackendInfo,
+  CLAUDE_EFFORTS,
+  type ExternalSession,
+  type ModeMapping,
+  type NativeAttention,
+} from '@aieditor/shared';
 import type { Logger } from '../../../core/log.ts';
 import { ptyEnv, type spawnPty } from '../../terminal/pty.ts';
 import type { TerminalService } from '../../terminal/service.ts';
@@ -11,6 +17,7 @@ import type {
   BackendSession,
   BackendSink,
   BackendStartOptions,
+  EffortInfo,
   LaunchSpec,
 } from '../backend.ts';
 import type { HookRouter } from './hooks.ts';
@@ -53,6 +60,8 @@ export interface ClaudeNativeOptions {
 export class ClaudeNativeBackend implements AgentBackend {
   /** `/model <alias>` through the gate (NativeSession.setModel). */
   readonly modelSwitch = true;
+  /** Restart with `--resume --effort <level>` (NativeSession.setEffort). */
+  readonly effortSwitch = true;
   readonly id = 'claude-native' as const;
   readonly #o: ClaudeNativeOptions;
   readonly #sessions = new Map<string, NativeSession>();
@@ -60,6 +69,11 @@ export class ClaudeNativeBackend implements AgentBackend {
 
   constructor(o: ClaudeNativeOptions) {
     this.#o = o;
+  }
+
+  /** `claude --effort` levels (`claude --help`, 2.1.x); the default level depends on the model, so none is named. */
+  effortInfo(): EffortInfo {
+    return { efforts: CLAUDE_EFFORTS };
   }
 
   get stateDir(): string {

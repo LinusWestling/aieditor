@@ -1,5 +1,5 @@
 import { APP_NAME, type DiffHunk, type GitDiffFile, type GitStatus } from '@aieditor/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
@@ -9,6 +9,7 @@ import { BasePicker, defaultBase } from './BasePicker.tsx';
 import { CommitBar } from './CommitBar.tsx';
 import { ConflictView } from './ConflictView.tsx';
 import { DiffView } from './DiffView.tsx';
+import { DirPanel } from './DirPanel.tsx';
 import { DiscardModal, type DiscardTarget } from './DiscardModal.tsx';
 import { EditorPane } from './EditorPane.tsx';
 import { EmptyState } from './EmptyState.tsx';
@@ -133,12 +134,15 @@ export function ReviewTab({
   status,
   error,
   reload,
+  picker,
 }: {
   status: GitStatus | undefined;
   error?: Error;
   reload: () => void;
+  /** Folder workspace: which repository is reviewed, shown at the top of the file column. */
+  picker?: ReactNode;
 }) {
-  const { api, repo, setTab } = useApp();
+  const { api, repo, setTab, labelOf } = useApp();
   const run = useGit();
   // phone: the file tree collapses into a pill; compact: split view is replaced by unified (the tree stays).
   const narrow = useNarrow(700);
@@ -654,6 +658,7 @@ export function ReviewTab({
         <FilePill items={items} sel={sel} onSelect={setSel} />
       ) : (
         <span className="mono b ell" data-testid="file-title">
+          {picker && repo && (editPath ?? sel?.path) ? `${labelOf(repo)} · ` : ''}
           {editPath ?? sel?.path ?? (sidebar === 'files' ? 'Pick a file to edit' : 'No file selected')}
         </span>
       )}
@@ -716,6 +721,18 @@ export function ReviewTab({
         </div>
       );
     }
+    if (sel?.path.endsWith('/') && sel.side !== 'base') {
+      return (
+        <div className="fill" style={{ position: 'relative' }}>
+          <DirPanel
+            key={sel.path}
+            path={sel.path}
+            nestedRepo={!!status.entries.find((e) => e.path === sel.path)?.nestedRepo}
+            onChanged={() => setFsTick((t) => t + 1)}
+          />
+        </div>
+      );
+    }
     if (!sel || !file) {
       const loading = unstaged.loading || staged.loading || baseDiff.loading;
       return (
@@ -761,6 +778,7 @@ export function ReviewTab({
           style={{ width: 'clamp(232px, 27vw, 268px)', position: 'relative' }}
           data-testid="review-files"
         >
+          {picker}
           <div
             className="ph"
             style={{ gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 48, paddingBlock: 6 }}
@@ -783,7 +801,14 @@ export function ReviewTab({
                   setSel(null);
                 }}
                 data-testid="tab-base"
-                title={baseRef ? `Everything since ${baseRef}` : 'Choose a base branch'}
+                disabled={!head?.oid}
+                title={
+                  !head?.oid
+                    ? 'No commits yet: nothing to compare against'
+                    : baseRef
+                      ? `Everything since ${baseRef}`
+                      : 'Choose a base branch'
+                }
               >
                 vs {baseRef ?? 'base'}
               </button>

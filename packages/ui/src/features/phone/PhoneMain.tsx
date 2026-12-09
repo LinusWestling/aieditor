@@ -4,7 +4,7 @@ import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { type TabId, useApp } from '../../state/app.tsx';
 import { Chat, NewSession, SessionList } from './AgentViews.tsx';
-import { usePermissions, useSessions } from './data.ts';
+import { usePermissions, useSessions, useSpawns } from './data.ts';
 import { DevPage, PreviewHome, ViewPage } from './PreviewViews.tsx';
 import { ProfilePage } from './ProfilePage.tsx';
 import { branchLine, ChangesPage, CommitPage, FileDiffPage } from './ReviewViews.tsx';
@@ -43,7 +43,7 @@ function initialRoute(): { tab: TabId; route: Route } | null {
 
 /** The paired phone: header + one of three tabs + bottom tab bar (D6). */
 export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
-  const { api, repo, setRepo, tab, setTab } = useApp();
+  const { api, repo, setRepo, tab, setTab, labelOf } = useApp();
   const [stacks, setStacks] = useState<Record<TabId, Route[]>>(() => {
     const init = initialRoute();
     if (init) setTimeout(() => setTab(init.tab));
@@ -56,7 +56,8 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   const [result, setResult] = useState<GitOpResult | null>(null);
   const sessions = useSessions();
   const perms = usePermissions();
-  const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
+  const spawns = useSpawns();
+  const statusRpc = useRpc('git.status', repo && repo.kind === 'repo' ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
   useEvent('git.changed', (s) => s.repoId === repo?.id && setStatus(s));
@@ -133,7 +134,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   };
 
   const route = stacks[tab][stacks[tab].length - 1] as Route;
-  const needs = perms.length;
+  const needs = perms.length + spawns.filter((r) => r.state !== 'queued').length;
   const changed = status?.entries.length ?? 0;
   const tabs: Array<[TabId, string, string, number]> = useMemo(
     () => [
@@ -166,7 +167,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
           <div className="phd">
             <div className="grow" style={{ minWidth: 0 }}>
               <label className="ttl row" style={{ gap: 4, position: 'relative' }}>
-                {repo?.name ?? 'No repository'}
+                {repo ? labelOf(repo) : 'No repository'}
                 <Icon name="cd" size="s" />
                 <select
                   aria-label="Repository"
@@ -176,7 +177,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
                 >
                   {(recent.data ?? []).map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.name}
+                      {labelOf(r)}
                     </option>
                   ))}
                 </select>
@@ -198,7 +199,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
             {me}
           </div>
           <div className="pbody">
-            <SessionList sessions={sessions.list} perms={perms} nav={nav} />
+            <SessionList sessions={sessions.list} perms={perms} spawns={spawns} nav={nav} />
           </div>
         </>
       );

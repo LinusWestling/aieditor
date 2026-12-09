@@ -16,7 +16,7 @@ import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { XtermView } from '../../../features/terminal/XtermView.tsx';
 import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
-import { Composer, type ComposerHandle } from '../Composer.tsx';
+import { Composer, type ComposerHandle, type ComposerImage } from '../Composer.tsx';
 import { YoloConfirm } from '../Modes.tsx';
 import { NativeAsk, useAttention } from './NativeAttention.tsx';
 import './native.css';
@@ -56,9 +56,9 @@ export function NativeSessionView({
   const termHost = useRef<HTMLDivElement>(null);
   const focusTerminal = () =>
     termHost.current?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')?.focus();
-  const send = async (text: string) => {
+  const send = async (text: string, images?: ComposerImage[]) => {
     try {
-      await api.call('session.prompt', { sessionId: s.id, text });
+      await api.call('session.prompt', { sessionId: s.id, text, ...(images ? { images } : {}) });
       return true;
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -174,7 +174,7 @@ export function NativeSessionView({
           )}
         </div>
         <div className="native-usage">
-          <UsageStrip sessionId={s.id} provider="claude" />
+          <UsageStrip sessionId={s.id} provider="claude" items={items} onSelect={onSelect} />
         </div>
         <Composer
           ref={composer}
@@ -184,6 +184,7 @@ export function NativeSessionView({
           provider="claude"
           model={s.model}
           working={s.state === 'running' || s.state === 'waiting'}
+          attach
           onSend={send}
           onStop={stop}
           onMode={(m) => void setMode(m)}

@@ -11,6 +11,7 @@ import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
 import { AgentTab } from '../tabs/agent/AgentTab.tsx';
 import { PreviewTab } from '../tabs/preview/PreviewTab.tsx';
+import { FolderReview } from '../tabs/review/FolderReview.tsx';
 import { ReviewTab } from '../tabs/review/ReviewTab.tsx';
 import { overlays, useOverlays } from './overlays.ts';
 import { QuitModal, UpdatePrompt } from './Prompts.tsx';
@@ -49,7 +50,7 @@ function useFirstRun(): { show: boolean; done: () => void } {
 export function Shell() {
   const { api, conn, repo, restoring, tab, toastMsg } = useApp();
   const { settings: settingsPage, onboarding } = useOverlays();
-  const statusRpc = useRpc('git.status', repo ? { repoId: repo.id } : null);
+  const statusRpc = useRpc('git.status', repo && repo.kind === 'repo' ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   const firstRun = useFirstRun();
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
@@ -92,7 +93,8 @@ export function Shell() {
         {settingsPage && <SettingsPage />}
         {!settingsPage && restoring && <div data-testid="restoring" />}
         {!settingsPage && !restoring && tab === 'agent' && <AgentTab status={status} />}
-        {!settingsPage && !restoring && tab === 'review' && (
+        {!settingsPage && !restoring && tab === 'review' && repo?.kind === 'folder' && <FolderReview />}
+        {!settingsPage && !restoring && tab === 'review' && repo?.kind !== 'folder' && (
           <ReviewTab status={status} error={statusRpc.error} reload={statusRpc.reload} />
         )}
         {!settingsPage && !restoring && tab === 'preview' && <PreviewTab />}

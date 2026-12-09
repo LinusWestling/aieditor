@@ -4,6 +4,7 @@ import { registerDevServer } from './devserver/index.ts';
 import { registerFs } from './fs/index.ts';
 import { registerGit } from './git/index.ts';
 import { registerHub } from './hub/index.ts';
+import { registerKnowledge } from './knowledge/index.ts';
 import { registerPreview } from './preview/index.ts';
 import { registerRemote } from './remote/index.ts';
 import { registerRepos } from './repos/index.ts';
@@ -31,5 +32,6 @@ export function registerModules(router: Router, ctx: DaemonContext): void {
   registerTerminal(router, ctx);
   registerRemote(router, ctx);
   registerSkills(router, ctx);
+  registerKnowledge(router, ctx);
   registerSettings(router, ctx);
 }

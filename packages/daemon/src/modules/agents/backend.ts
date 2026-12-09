@@ -5,6 +5,7 @@ import type {
   ChatItem,
   ExternalSession,
   ModelOption,
+  PendingRelaunch,
   PermissionRequest,
   SessionState,
   ToolCall,
@@ -16,7 +17,7 @@ import type {
  * The registry owns ids, persistence, events and the approval queue; a backend only
  * translates between one CLI and these callbacks. No backend runs an agent loop of its own.
  *
- * Contract owner: W2. Changes are announced to W3 and W4 in docs/handover/W2.md.
+ * Contract owner: W2. Changes are announced to W3 and W4 in docs/archive/handover/W2.md.
  */
 export interface AgentBackend {
   readonly id: BackendId;
@@ -32,6 +33,22 @@ export interface AgentBackend {
   models?(): Promise<ModelOption[] | null>;
   /** Its sessions can switch model mid-session (BackendSession.setModel). */
   readonly modelSwitch?: boolean;
+  /**
+   * Reasoning-effort levels this CLI takes, when known: a static table (Claude native `--effort`) or what a
+   * probe / session saw the agent advertise (ACP `thought_level`). Undefined: no effort choice known.
+   */
+  effortInfo?(): EffortInfo | undefined;
+  /** Its sessions can switch effort mid-session (BackendSession.setEffort). */
+  readonly effortSwitch?: boolean;
+}
+
+export interface EffortInfo {
+  /** Lowest first. */
+  efforts: string[];
+  /** The CLI's own default level, when it says so. */
+  default?: string;
+  /** From a table we wrote, not from the CLI. */
+  unverified?: boolean;
 }
 
 /**
@@ -60,6 +77,8 @@ export interface BackendStartOptions {
   cwd: string;
   mode: ApprovalMode;
   model?: string;
+  /** Reasoning effort at launch (BackendInfo.efforts); absent: the CLI's own default. */
+  effort?: string;
   /** Resume this CLI-side session instead of starting a new one. */
   resumeExternalId?: string;
   /** With resumeExternalId: replay the CLI's history into the transcript (resuming a past CLI session). */
@@ -73,17 +92,38 @@ export interface BackendStartOptions {
   env: Record<string, string>;
 }
 
+/** An image attached to a prompt: base64 for ACP, the saved file's absolute path for the Claude TUI. */
+export interface PromptImage {
+  mimeType: string;
+  data: string;
+  path: string;
+}
+
+/** How a switch that restarts the CLI was asked for (a backend that restarts waits for its sub-agents unless `force`). */
+export interface RelaunchOpts {
+  /** Restart now even if that stops running sub-agents. */
+  force?: boolean;
+  /** The RPC that asked, for the relaunch log. */
+  source?: { method: string; role: string };
+}
+
 export interface BackendSession {
   readonly externalId?: string;
   /**
    * Send a prompt. A backend that queues prompts behind a running turn calls `hooks.onStart` when this
    * one actually goes to the CLI (the chat then drops its "Queued" label); otherwise settling counts.
    */
-  prompt(text: string, from: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void>;
+  prompt(
+    text: string,
+    from: 'desktop' | 'device',
+    hooks?: { onStart?: () => void; images?: PromptImage[] },
+  ): Promise<void>;
   cancel(): Promise<void>;
-  setMode(mode: ApprovalMode): Promise<void>;
+  setMode(mode: ApprovalMode, opts?: RelaunchOpts): Promise<void>;
   /** Switch model mid-session (session.setModel). Absent: the model is fixed for the session. */
-  setModel?(model: string): Promise<void>;
+  setModel?(model: string, opts?: RelaunchOpts): Promise<void>;
+  /** Switch reasoning effort mid-session (session.setEffort). Absent: fixed for the session. */
+  setEffort?(effort: string, opts?: RelaunchOpts): Promise<void>;
   /** Answer a permission request this backend raised. */
   respond(requestId: string, optionId: string): Promise<void>;
   /** Cancel one of the CLI's own sub-agents, if the CLI allows it (ACP subagent `cancel`). */
@@ -105,7 +145,11 @@ export interface BackendSink {
    * Returns the registry id of the child. The child's own updates arrive through
    * `childSink(childId)` so they land in the child's transcript.
    */
-  subSession(childExternalId: string, title: string): string;
+  subSession(
+    childExternalId: string,
+    title: string,
+    extra?: { agentType?: string; model?: string; effort?: string },
+  ): string;
   /** Sink for a child created by `subSession`. */
   childSink(childSessionId: string): BackendSink;
   externalId(id: string): void;
@@ -113,7 +157,17 @@ export interface BackendSink {
    * The CLI renamed the session (ACP session_info_update) or switched its own mode (current_mode_update,
    * e.g. after plan approval). The registry keeps a title the user typed.
    */
-  info(patch: { title?: string; mode?: ApprovalMode; model?: string; models?: ModelOption[] }): void;
+  info(patch: {
+    title?: string;
+    mode?: ApprovalMode;
+    model?: string;
+    models?: ModelOption[];
+    /** Effort the CLI runs on, and the levels it offers (ACP config option). */
+    effort?: string;
+    efforts?: string[];
+    /** A queued restart (null: none any more). */
+    pendingRelaunch?: PendingRelaunch | null;
+  }): void;
   usage(raw: unknown): void;
   exited(code: number | null, error?: string): void;
 }

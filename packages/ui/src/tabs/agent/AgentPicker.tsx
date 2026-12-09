@@ -6,10 +6,12 @@ import {
   type ProviderId,
 } from '@aieditor/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Icon } from '../../design/Icon.tsx';
+import { Icon } from '../../design/Icon.tsx';
 import { INSTALL } from '../../features/agents/AgentConnect.tsx';
 import { useApp } from '../../state/app.tsx';
-import { providerStatus } from './NewSession.tsx';
+import { ProviderDot } from './ProviderDot.tsx';
+import { providerStatus } from './providerStatus.ts';
+import { agentLabel } from './sidebar.ts';
 import { useModels } from './useSessions.ts';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
@@ -24,12 +26,15 @@ export function AgentPicker({
   agents,
   provider,
   model,
+  effort,
   onPick,
 }: {
   agents: AgentBackendInfo[] | null;
   provider: ProviderId;
   model: string | undefined;
-  onPick: (provider: ProviderId, model: string | undefined) => void;
+  /** Reasoning effort shown next to the model; the menu offers the levels the backend takes. */
+  effort?: string | undefined;
+  onPick: (provider: ProviderId, model: string | undefined, effort?: string | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [row, setRow] = useState<ProviderId | null>(null);
@@ -77,18 +82,15 @@ export function AgentPicker({
         style={{ height: 26 }}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Agent: ${label}${model ? `, model ${modelLabel(model, models ?? undefined)}` : ''}`}
+        aria-label={`Agent: ${label}${model ? `, model ${modelLabel(model, models ?? undefined)}` : ''}${effort ? `, effort ${effort}` : ''}`}
         onClick={() => {
           setOpen((o) => !o);
           setRow(provider);
         }}
         data-testid="agent-picker"
       >
-        <Avatar provider={provider} size="s" />
-        <span>
-          {label}
-          {model ? ` · ${modelLabel(model, models ?? undefined)}` : ''}
-        </span>
+        <ProviderDot provider={provider} />
+        <span>{agentLabel({ provider, model, effort }, models ?? undefined)}</span>
         <Icon name="cd" size="s" />
       </button>
       {open && (
@@ -116,7 +118,7 @@ export function AgentPicker({
                   onClick={() => setRow(p)}
                   data-testid={`agent-row-${p}`}
                 >
-                  <Avatar provider={p} size="s" />
+                  <ProviderDot provider={p} />
                   <span className="stack" style={{ gap: 1 }}>
                     <b className="sm">{PROVIDERS[p].label}</b>
                     <span className="t3 xs">{off ? 'Not installed' : st.line}</span>
@@ -137,8 +139,14 @@ export function AgentPicker({
               side={side}
               info={agents?.find((a) => a.backend === providerStatus(row, agents).backend)}
               cur={row === provider ? model : undefined}
+              effort={row === provider ? effort : undefined}
               onPick={(m) => {
-                onPick(row, m);
+                // A model pick keeps the effort when the harness stays; another harness starts on its default.
+                onPick(row, m, row === provider ? effort : undefined);
+                setOpen(false);
+              }}
+              onEffort={(e) => {
+                onPick(row, row === provider ? model : undefined, e);
                 setOpen(false);
               }}
             />
@@ -153,18 +161,74 @@ export function AgentPicker({
 function ModelMenu({
   info,
   cur,
+  effort,
   side,
   onPick,
+  onEffort,
 }: {
   info: AgentBackendInfo | undefined;
   side: 'right' | 'left' | 'inline';
   cur: string | undefined;
+  effort: string | undefined;
   onPick: (model: string | undefined) => void;
+  onEffort: (effort: string | undefined) => void;
 }) {
   const models = useModels(info);
   return (
     <div className={`pop ag-model-pop ${side}`} role="menu" data-testid="model-menu">
       <ModelRows models={models} cur={cur} onPick={onPick} />
+      <EffortRows info={info} cur={effort} onPick={onEffort} />
+    </div>
+  );
+}
+
+/**
+ * Reasoning-effort rows: only the levels the backend offers (nothing renders when it offers none).
+ * Levels the CLI reported but we could not verify are marked quietly.
+ */
+export function EffortRows({
+  info,
+  cur,
+  onPick,
+  withDefault = true,
+}: {
+  info: AgentBackendInfo | undefined;
+  cur: string | undefined;
+  onPick: (effort: string | undefined) => void;
+  withDefault?: boolean;
+}) {
+  const levels = info?.efforts ?? [];
+  if (levels.length === 0) return null;
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a group inside a menu, not a form fieldset
+    <div role="group" aria-label="Effort" data-testid="effort-rows">
+      <div className="cap" style={{ padding: 'var(--s2) var(--s2) var(--s1)' }}>
+        Effort{info?.effortsUnverified ? <span className="t3"> · unverified</span> : null}
+      </div>
+      {withDefault && (
+        <button type="button" className={`mi${!cur ? ' on' : ''}`} onClick={() => onPick(undefined)}>
+          {!cur ? <Icon name="check" size="s" /> : <span />}
+          <span className="stack" style={{ gap: 1 }}>
+            <span className="sm">CLI default{info?.defaultEffort ? ` · ${info.defaultEffort}` : ''}</span>
+          </span>
+          <span className="m" />
+        </button>
+      )}
+      {levels.map((l) => (
+        <button
+          key={l}
+          type="button"
+          className={`mi${cur === l ? ' on' : ''}`}
+          onClick={() => onPick(l)}
+          data-testid={`effort-${l}`}
+        >
+          {cur === l ? <Icon name="check" size="s" /> : <span />}
+          <span className="stack" style={{ gap: 1 }}>
+            <span className="sm">{l}</span>
+          </span>
+          <span className="m" />
+        </button>
+      ))}
     </div>
   );
 }

@@ -10,6 +10,9 @@ export interface UsageReport {
   windows?: UsageWindow[];
   context?: { usedTokens: number; limitTokens?: number };
   cache?: 'warm' | 'cold';
+  /** Cache expiry (ISO) and TTL in seconds, when the CLI reports them. */
+  cacheExpiresAt?: string;
+  cacheTtlSec?: number;
   spend?: { session?: number; today?: number; month?: number; budget?: number; currency: string };
   limitHit?: { windowId: string; resetsAt?: string; message?: string };
 }

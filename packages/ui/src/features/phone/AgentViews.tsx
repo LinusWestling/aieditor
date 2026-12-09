@@ -1,11 +1,13 @@
 import {
   type AgentBackendInfo,
   type ApprovalMode,
+  type BackendId,
   type ChatItem,
   type PermissionRequest,
   PROVIDERS,
   type ProviderId,
   type ProviderUsage,
+  resolveDefaultMode,
   type SessionSummary,
   type SpawnRequest,
   type ToolCall,
@@ -14,45 +16,65 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import { groupArchived } from '../../tabs/agent/archive.ts';
+import { draftProvider } from '../../tabs/agent/DraftChat.tsx';
+import { SpawnCards } from '../../tabs/agent/hub/SpawnCard.tsx';
+import { NativeAsk, useAttention } from '../../tabs/agent/native/NativeAttention.tsx';
+import { childKind } from '../../tabs/agent/sidebar.ts';
+import { ChatImages } from '../../tabs/agent/timeline/ChatImages.tsx';
+import { orderItems, type UserItem } from '../../tabs/agent/timeline/group.ts';
 import { Markdown } from '../../tabs/agent/timeline/Markdown.tsx';
-import { MODES, stateDot, useSession, useSpawns, useUsage } from './data.ts';
+import { useAgents, useModels } from '../../tabs/agent/useSessions.ts';
+import { MODES, stateDot, useSession, useSettings, useSpawns, useUsage } from './data.ts';
+import { backendsFor, initialEffort, modelChoices, orderWindows, pickBackend, resetLabel } from './launch.ts';
 import type { PhoneNav } from './PhoneMain.tsx';
 
 /* ---------------- ph-sessions ---------------- */
 
-export function SessionList({
-  sessions,
-  perms,
-  nav,
-}: {
-  sessions: SessionSummary[];
-  perms: PermissionRequest[];
-  nav: PhoneNav;
-}) {
-  const waiting = new Set(perms.map((p) => p.sessionId));
-  const byParent = useMemo(() => {
-    const m = new Map<string | undefined, SessionSummary[]>();
-    const ids = new Set(sessions.map((s) => s.id));
-    for (const s of sessions) {
-      const k = s.parentId && ids.has(s.parentId) ? s.parentId : undefined;
-      m.set(k, [...(m.get(k) ?? []), s]);
-    }
-    return m;
-  }, [sessions]);
+/** Depth-first rows of a session forest; a session whose parent is not in the list is a root. */
+function treeRows(list: SessionSummary[]): Array<[SessionSummary, number]> {
+  const m = new Map<string | undefined, SessionSummary[]>();
+  const ids = new Set(list.map((s) => s.id));
+  for (const s of list) {
+    const k = s.parentId && ids.has(s.parentId) ? s.parentId : undefined;
+    m.set(k, [...(m.get(k) ?? []), s]);
+  }
   const rows: Array<[SessionSummary, number]> = [];
   const walk = (parent: string | undefined, depth: number) => {
-    for (const s of byParent.get(parent) ?? []) {
+    for (const s of m.get(parent) ?? []) {
       rows.push([s, depth]);
       walk(s.id, depth + 1);
     }
   };
   walk(undefined, 0);
+  return rows;
+}
+
+export function SessionList({
+  sessions,
+  perms,
+  spawns,
+  nav,
+}: {
+  sessions: SessionSummary[];
+  perms: PermissionRequest[];
+  spawns: SpawnRequest[];
+  nav: PhoneNav;
+}) {
+  const asking = spawns.filter((r) => r.state !== 'queued');
+  const waiting = new Set([...perms.map((p) => p.sessionId), ...asking.map((r) => r.parentSessionId)]);
+  // Archived sessions (the hub puts finished children and sub-agents away) stay out of the tree.
+  const { rows, archRows } = useMemo(() => {
+    const { active, archived } = groupArchived(sessions);
+    return { rows: treeRows(active), archRows: treeRows(archived) };
+  }, [sessions]);
+  const [showArch, setShowArch] = useState(false);
   const title = (id: string) => sessions.find((s) => s.id === id)?.title ?? 'Session';
   const prov = (id: string): ProviderId => sessions.find((s) => s.id === id)?.provider ?? 'claude';
 
   return (
     <div className="pscroll" data-testid="ph-sessions">
-      {perms.length > 0 && (
+      {perms.length + asking.length > 0 && (
         <>
           <div className="cap" style={{ padding: 'var(--s2) var(--s4)' }}>
             Needs you
@@ -78,13 +100,32 @@ export function SessionList({
                 )}
               </button>
             ))}
+            {asking.map((r) => (
+              <button
+                type="button"
+                key={r.id}
+                className="tc ask"
+                style={{ textAlign: 'left', width: '100%' }}
+                onClick={() => nav.chat(r.parentSessionId)}
+              >
+                <div className="h">
+                  <span className="dot wait" />
+                  <Avatar provider={prov(r.parentSessionId)} size="s" />
+                  <span className="ttl">{title(r.parentSessionId)}</span>
+                </div>
+                <div className="bd sm t2">
+                  Wants to start a {PROVIDERS[r.provider].label} session: {r.title}
+                </div>
+              </button>
+            ))}
           </div>
         </>
       )}
+      <UsageRow />
       <div className="cap" style={{ padding: 'var(--s3) var(--s4) var(--s1)' }}>
         Sessions
       </div>
-      {rows.map(([s, depth]) => {
+      {[...rows, ...(showArch ? archRows : [])].map(([s, depth]) => {
         const w = waiting.has(s.id);
         return (
           <button
@@ -100,6 +141,11 @@ export function SessionList({
             <div style={{ minWidth: 0 }}>
               <div className="tt ell">{s.title}</div>
               <div className="st ell" style={w ? { color: 'var(--ac-text)' } : undefined}>
+                {s.parentId && (
+                  <span className={`sx-kind ${childKind(s)}`} style={{ marginRight: 6 }}>
+                    {childKind(s)}
+                  </span>
+                )}
                 {w ? 'needs you' : (s.statusLine ?? s.state)}
                 {s.backend === 'claude-native' ? ' · native' : ''}
               </div>
@@ -108,7 +154,19 @@ export function SessionList({
           </button>
         );
       })}
-      {!rows.length && (
+      {archRows.length > 0 && (
+        <button
+          type="button"
+          className="btn ghost sm"
+          style={{ margin: 'var(--s2) var(--s4)' }}
+          onClick={() => setShowArch(!showArch)}
+          data-testid="ph-archived"
+        >
+          <Icon name={showArch ? 'cu' : 'cd'} size="s" />
+          {showArch ? 'Hide archived' : `Archived (${archRows.length})`}
+        </button>
+      )}
+      {!rows.length && !archRows.length && (
         <div className="empty t3 sm" style={{ padding: 'var(--s6)' }}>
           No sessions yet. Start one with +.
         </div>
@@ -140,17 +198,19 @@ function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
   const del = t.changes?.reduce((a, c) => a + c.deletions, 0) ?? 0;
   const live = t.status === 'running';
   const failed = t.status === 'failed';
-  const meta = t.changes?.length ? (
-    <>
-      <span className="acc">+{add}</span> <span className="bad-t">−{del}</span>
-    </>
-  ) : t.status === 'awaiting-permission' ? (
-    <span className="acc">needs you</span>
-  ) : t.status === 'failed' ? (
-    <span className="bad-t">failed</span>
-  ) : (
-    ''
-  );
+  // An edit waiting for approval is not applied yet: say so instead of showing it as a change.
+  const meta =
+    t.status === 'awaiting-permission' ? (
+      <span className="acc">needs you</span>
+    ) : t.changes?.length ? (
+      <>
+        <span className="acc">+{add}</span> <span className="bad-t">−{del}</span>
+      </>
+    ) : t.status === 'failed' ? (
+      <span className="bad-t">failed</span>
+    ) : (
+      ''
+    );
   const canOpen = !!(t.output || t.changes?.length);
   return (
     <div className={`tc${live ? ' live' : ''}${failed ? ' bad' : ''}`}>
@@ -201,18 +261,59 @@ function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
   );
 }
 
+/** A user message; queued or not-sent ones (sent while the agent was busy) say so, as on the desktop. */
+function UserMsg({ it, sessionId }: { it: UserItem; sessionId: string }) {
+  const { api, toast } = useApp();
+  const unsent = (action: 'send' | 'discard') =>
+    api
+      .call('session.unsent', { sessionId, itemId: it.id, action })
+      .catch((e: Error) => toast(e.message, 'error'));
+  const d = it.delivery;
+  return (
+    <>
+      {it.images?.length ? (
+        <div style={{ alignSelf: 'flex-end' }}>
+          <ChatImages sessionId={sessionId} images={it.images} />
+        </div>
+      ) : null}
+      <div className="msg me" style={d === 'queued' || d === 'not-sent' ? { opacity: 0.7 } : undefined}>
+        {it.text}
+      </div>
+      {d === 'queued' && (
+        <div className="t3 xs row" style={{ alignSelf: 'flex-end', gap: 4 }} data-testid="ph-queued">
+          <Icon name="clock" size="s" />
+          Queued · sent when the step ends
+        </div>
+      )}
+      {d === 'not-sent' && (
+        <div className="xs row" style={{ alignSelf: 'flex-end', gap: 6 }} data-testid="ph-not-sent">
+          <span className="warn-t">Not sent · you stopped the turn</span>
+          <button type="button" className="btn sm" onClick={() => unsent('send')}>
+            Send now
+          </button>
+          <button type="button" className="btn sm ghost" onClick={() => unsent('discard')}>
+            Discard
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function Item({
   it,
   nav,
   providerOf,
+  sessionId,
 }: {
   it: ChatItem;
   nav: PhoneNav;
   providerOf: (id: string) => ProviderId;
+  sessionId: string;
 }) {
   switch (it.kind) {
     case 'user':
-      return <div className="msg me">{it.text}</div>;
+      return <UserMsg it={it} sessionId={sessionId} />;
     case 'agent':
       return (
         <div className="msg">
@@ -446,9 +547,11 @@ export function Chat({
   const usage = useUsage();
   const spawns = useSpawns().filter((x) => x.parentSessionId === sessionId);
   const agents = useRpc('agents.list', {});
+  const attention = useAttention(sessionId);
   const [text, setText] = useState('');
   const [sheet, setSheet] = useState<'mode' | 'yolo' | 'usage' | null>(null);
-  const [spawnOpen, setSpawnOpen] = useState(true);
+  // Same order as the desktop: queued / not-sent messages after the live turn, discarded hidden.
+  const { main, pending } = useMemo(() => orderItems(items), [items]);
   const streamRef = useRef<HTMLDivElement>(null);
   const mine = perms.filter((p) => p.sessionId === sessionId);
   const stale = !!staleReq && !perms.some((p) => p.id === staleReq);
@@ -464,13 +567,15 @@ export function Chat({
   useEffect(() => {
     const el = streamRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [items.length, mine.length]);
+  }, [items.length, mine.length, spawns.length, !!attention?.dialog]);
 
   if (error) return <div className="pcenter t2 sm">{error.message}</div>;
   if (!s) return <div className="pcenter t3 sm">Loading…</div>;
   const providerOf = (id: string) => sessions.find((x) => x.id === id)?.provider ?? s.provider;
   const parent = s.parentId ? sessions.find((x) => x.id === s.parentId) : undefined;
   const yolo = s.mode === 'yolo';
+  const busy = s.state === 'running' || s.state === 'waiting' || s.state === 'starting';
+  const stop = () => api.call('session.cancel', { sessionId }).catch((e: Error) => toast(e.message, 'error'));
 
   const send = async () => {
     const t = text.trim();
@@ -533,24 +638,20 @@ export function Chat({
       </div>
       <div className="pbody">
         <div className="pstream scroll fade-top" ref={streamRef} data-testid="ph-chat">
-          {items.map((it) => (
-            <Item key={it.id} it={it} nav={nav} providerOf={providerOf} />
+          {[...main, ...pending].map((it) => (
+            <Item key={it.id} it={it} nav={nav} providerOf={providerOf} sessionId={sessionId} />
           ))}
           {stale && <StaleCard />}
           {mine.map((p) => (
             <AskCard key={p.id} p={p} />
           ))}
+          {spawns.length > 0 && <SpawnCards requests={spawns} phone />}
+          {native && <NativeAsk attention={attention} onTerminal={() => {}} onCancelQueued={stop} />}
           {limited && u && <LimitCard s={s} usage={u} onHandoff={handoff} />}
           {native && (
             <div className="t3 xs" style={{ textAlign: 'center' }}>
               Native session: prompts and approvals you send here are typed into the desktop terminal for you.
             </div>
-          )}
-          {spawns.length > 0 && !spawnOpen && (
-            <button type="button" className="btn lg block" onClick={() => setSpawnOpen(true)}>
-              <span className="dot wait" />
-              Review spawn request
-            </button>
           )}
         </div>
       </div>
@@ -573,15 +674,29 @@ export function Chat({
           placeholder={`Message ${PROVIDERS[s.provider].label}…`}
           onChange={(e) => setText(e.target.value)}
         />
-        <button
-          type="button"
-          className={`send${text.trim() && !limited ? '' : ' off'}`}
-          style={{ border: 0 }}
-          onClick={send}
-          aria-label="Send"
-        >
-          <Icon name="send" size="s" />
-        </button>
+        {busy && !text.trim() ? (
+          // Nothing typed while it works: the button stops the turn (one Esc for a native session).
+          <button
+            type="button"
+            className="send"
+            style={{ border: 0 }}
+            onClick={stop}
+            aria-label="Stop"
+            data-testid="ph-stop"
+          >
+            <Icon name="stop" size="s" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`send${text.trim() && !limited ? '' : ' off'}`}
+            style={{ border: 0 }}
+            onClick={send}
+            aria-label="Send"
+          >
+            <Icon name="send" size="s" />
+          </button>
+        )}
       </div>
       {sheet === 'mode' && (
         <ModeSheet
@@ -595,7 +710,6 @@ export function Chat({
         <YoloSheet s={s} onConfirm={() => setMode('yolo', true)} onCancel={() => setSheet('mode')} />
       )}
       {sheet === 'usage' && <UsageSheet usage={usage} current={u} onClose={() => setSheet(null)} />}
-      {spawnOpen && spawns[0] && <SpawnSheet r={spawns[0]} onClose={() => setSpawnOpen(false)} />}
     </>
   );
 }
@@ -649,7 +763,7 @@ function UsageStrip({
   );
 }
 
-function ProvUsage({ u, compact }: { u: ProviderUsage; compact?: boolean }) {
+function ProvUsage({ u }: { u: ProviderUsage }) {
   if (u.spend)
     return (
       <div className="mline">
@@ -661,7 +775,7 @@ function ProvUsage({ u, compact }: { u: ProviderUsage; compact?: boolean }) {
         </span>
       </div>
     );
-  const ws = u.available ? u.windows.slice(0, compact ? 1 : 2) : [];
+  const ws = u.available ? orderWindows(u.windows) : [];
   if (!ws.length)
     return (
       <div className="mline">
@@ -683,18 +797,55 @@ function ProvUsage({ u, compact }: { u: ProviderUsage; compact?: boolean }) {
           <b className={w.usedPct === null ? 't3' : ''}>
             {w.usedPct === null ? 'n/a' : `${Math.round(w.usedPct)}%`}
           </b>
-          <span className="rs">
-            {w.resetsAt
-              ? `↻ ${new Date(w.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-              : ''}
-          </span>
+          <span className="rs">{resetLabel(w.resetsAt)}</span>
         </div>
       ))}
     </>
   );
 }
 
-export function ProviderRows({ usage, compact }: { usage: ProviderUsage[]; compact?: boolean }) {
+/** Collapsible 5-hour and weekly limits on the sessions home, so they are one tap away without a chat. */
+function UsageRow() {
+  const usage = useUsage();
+  const [open, setOpen] = useState(false);
+  const shown = usage.filter((u) => u.available && u.windows.length);
+  const top = (u: ProviderUsage) => orderWindows(u.windows).find((w) => w.usedPct !== null);
+  return (
+    <div className="stack" style={{ padding: '0 var(--s3)' }} data-testid="ph-usage-row">
+      <button
+        type="button"
+        className="row sm"
+        style={{
+          all: 'unset',
+          display: 'flex',
+          gap: 8,
+          alignItems: 'center',
+          cursor: 'pointer',
+          padding: 'var(--s2) var(--s1)',
+        }}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="bolt" size="s" />
+        <span className="t2">Usage</span>
+        <span className="sp" />
+        {!open &&
+          shown.map((u) => {
+            const w = top(u);
+            return w ? (
+              <span key={`${u.provider}:${u.backend}`} className="t3 xs">
+                {PROVIDERS[u.provider].label.split(' ')[0]} {Math.round(w.usedPct ?? 0)}%
+              </span>
+            ) : null;
+          })}
+        <Icon name={open ? 'cu' : 'cd'} size="s" />
+      </button>
+      {open && <ProviderRows usage={usage} />}
+    </div>
+  );
+}
+
+export function ProviderRows({ usage }: { usage: ProviderUsage[] }) {
   return (
     <>
       {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => {
@@ -708,7 +859,7 @@ export function ProviderRows({ usage, compact }: { usage: ProviderUsage[]; compa
                 <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
               </div>
               {u ? (
-                <ProvUsage u={u} compact={compact} />
+                <ProvUsage u={u} />
               ) : (
                 <div className="mline">
                   <span>limits</span>
@@ -876,7 +1027,7 @@ function YoloSheet({
         </div>
         <div className="row">
           <Icon name="hub" size="s" />
-          Children don’t inherit it
+          Sub-sessions it starts run in Yolo too
         </div>
       </div>
       <button
@@ -895,78 +1046,51 @@ function YoloSheet({
   );
 }
 
-/* ---------------- ph-spawn ---------------- */
-
-function SpawnSheet({ r, onClose }: { r: SpawnRequest; onClose: () => void }) {
-  const { api, toast } = useApp();
-  const [task, setTask] = useState(r.task);
-  const answer = async (approve: boolean) => {
-    try {
-      await api.call('hub.spawn.respond', {
-        requestId: r.id,
-        approve,
-        ...(approve && task !== r.task ? { task } : {}),
-      });
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
-  return (
-    <Sheet onClose={onClose} testid="ph-spawn">
-      <div className="row">
-        <span className="dot wait" />
-        <b className="lg">{r.title || 'Start a session?'}</b>
-      </div>
-      <div className="row">
-        <span className="pill" style={{ height: 30 }}>
-          <Avatar provider={r.provider} size="s" />
-          {PROVIDERS[r.provider].label}
-        </span>
-        {r.model && (
-          <span className="pill" style={{ height: 30 }}>
-            <span className="mono xs">{r.model}</span>
-          </span>
-        )}
-      </div>
-      <label className="in ta sm" style={{ minHeight: 90 }}>
-        <textarea
-          value={task}
-          onChange={(e) => setTask(e.target.value)}
-          style={{ all: 'unset', width: '100%', minHeight: 80, whiteSpace: 'pre-wrap' }}
-        />
-      </label>
-      <div className="row sm">
-        <span className={`chk${r.worktree === 'new' ? ' on' : ''}`} />
-        Own worktree
-      </div>
-      {r.reason && <div className="t3 xs">{r.reason}</div>}
-      <button type="button" className="btn pri lg block" onClick={() => answer(true)}>
-        Start session
-      </button>
-      <button type="button" className="btn lg block" onClick={() => answer(false)}>
-        Deny
-      </button>
-    </Sheet>
-  );
-}
-
 /* ---------------- ph-new ---------------- */
 
 export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPrompt?: string }) {
   const { api, repo, toast } = useApp();
-  const agents = useRpc('agents.list', {});
+  const { agents, byBackend } = useAgents();
   const usage = useUsage();
+  const settings = useSettings();
   // Every provider stays pickable: the daemon says why a start fails (not installed, signed out).
   const providers = Object.keys(PROVIDERS) as ProviderId[];
   const [prov, setProv] = useState<ProviderId | null>(null);
+  const [be, setBe] = useState<BackendId | null>(null);
+  const [mdl, setMdl] = useState<string | null>(null);
+  const [eff, setEff] = useState<string | null>(null);
+  const [md, setMd] = useState<ApprovalMode | null>(null);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const [wt, setWt] = useState(true);
   const [busy, setBusy] = useState(false);
-  const pick = prov ?? providers[0] ?? 'claude';
+  // Settings → Agents on the computer: default harness, its default model and effort.
+  const pick =
+    prov ??
+    (agents ? draftProvider(agents, settings?.defaultProvider) : (settings?.defaultProvider ?? 'claude'));
+  const backends = backendsFor(pick, agents);
+  const backend = pickBackend(pick, agents, be);
+  const info = backend ? byBackend.get(backend) : undefined;
+  const models = useModels(info);
+  const model = mdl ?? settings?.defaultModels[pick] ?? '';
+  const efforts = info?.efforts?.length ? info.efforts : undefined;
+  const effort = efforts
+    ? eff !== null && efforts.includes(eff)
+      ? eff
+      : initialEffort(efforts, settings?.defaultEfforts[pick])
+    : '';
+  // Permission mode: the user's pick, else the computer's default for this backend (Settings → Approvals).
+  // A mode the harness does not have (its `native` is null) can't be picked.
+  const modeOff = (m: ApprovalMode) => info?.modes.find((x) => x.mode === m)?.native === null;
+  const defMode: ApprovalMode = settings && backend ? resolveDefaultMode(settings, backend) : 'ask';
+  const mode: ApprovalMode = md && !modeOff(md) ? md : modeOff(defMode) ? 'ask' : defMode;
+  const choose = (p: ProviderId) => {
+    setProv(p);
+    setBe(null);
+    setMdl(null);
+    setEff(null);
+  };
   const sub = (p: ProviderId) => {
-    const a =
-      agents.data?.find((x) => x.provider === p && x.installed) ?? agents.data?.find((x) => x.provider === p);
+    const a = agents?.find((x) => x.provider === p && x.installed) ?? agents?.find((x) => x.provider === p);
     const u = usage.find((x) => x.provider === p);
     const w = u?.windows[0];
     if (a?.backend === 'claude-native') return 'native';
@@ -975,6 +1099,13 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
     if (a && !a.installed) return 'not found on this computer';
     return a?.login.method === 'api-key' ? 'API key' : (a?.login.plan ?? (a ? 'signed in' : ''));
   };
+  const backendLine = (b: BackendId) => {
+    const a = byBackend.get(b);
+    if (!a) return 'checking…';
+    if (!a.installed) return 'not installed';
+    if (a.login.status === 'signed-out' || a.login.status === 'expired') return 'not signed in';
+    return a.mock ? 'mock' : (a.login.plan ?? (a.login.method === 'api-key' ? 'API key' : 'signed in'));
+  };
   const start = async () => {
     if (!repo) return;
     setBusy(true);
@@ -982,7 +1113,11 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
       const s = await api.call('session.create', {
         repoId: repo.id,
         provider: pick,
+        ...(backend ? { backend } : {}),
         worktree: wt ? 'new' : 'main',
+        mode,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
         ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
       });
       nav.chat(s.id, true);
@@ -1014,7 +1149,7 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
                 key={p}
                 className={`opt${pick === p ? ' on' : ''}`}
                 style={{ alignItems: 'center', padding: 'var(--s3)' }}
-                onClick={() => setProv(p)}
+                onClick={() => choose(p)}
               >
                 <Avatar provider={p} size="l" />
                 <div style={{ minWidth: 0 }}>
@@ -1024,6 +1159,74 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
               </button>
             ))}
           </div>
+          {backends.length > 1 && (
+            <div className="stack" style={{ gap: 'var(--s2)' }} data-testid="ph-new-backend">
+              <div className="cap">Harness</div>
+              {backends.map((b) => (
+                <button
+                  type="button"
+                  key={b}
+                  className={`opt${backend === b ? ' on' : ''}`}
+                  style={{ alignItems: 'center', padding: 'var(--s2) var(--s3)' }}
+                  onClick={() => {
+                    setBe(b);
+                    setMdl(null);
+                    setEff(null);
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <b className="sm">
+                      {b === 'claude-native' ? 'Native' : b === 'claude-acp' ? 'ACP' : b.replace(/-acp$/, '')}
+                    </b>
+                    <div className="t3 xs ell">{backendLine(b)}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="stack" style={{ gap: 'var(--s2)' }}>
+            <div className="cap">Model</div>
+            <label className="in">
+              <select
+                aria-label="Model"
+                data-testid="ph-new-model"
+                value={model}
+                onChange={(e) => setMdl(e.target.value)}
+                style={{ all: 'unset', width: '100%' }}
+              >
+                {modelChoices(models, model).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="cd" size="s" />
+            </label>
+          </div>
+          {efforts && (
+            <div className="stack" style={{ gap: 'var(--s2)' }}>
+              <div className="cap">Effort{info?.effortsUnverified ? ' (unverified list)' : ''}</div>
+              <label className="in">
+                <select
+                  aria-label="Effort"
+                  data-testid="ph-new-effort"
+                  value={effort}
+                  onChange={(e) => setEff(e.target.value)}
+                  style={{ all: 'unset', width: '100%' }}
+                >
+                  <option value="">
+                    {info?.defaultEffort ? `Default (${info.defaultEffort})` : 'CLI default'}
+                  </option>
+                  {efforts.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="cd" size="s" />
+              </label>
+            </div>
+          )}
           <label className="in ta" style={{ minHeight: 110, alignItems: 'flex-start' }}>
             <textarea
               value={prompt}
@@ -1032,6 +1235,32 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
               style={{ all: 'unset', width: '100%', minHeight: 100, whiteSpace: 'pre-wrap' }}
             />
           </label>
+          <div className="stack" style={{ gap: 'var(--s2)' }} data-testid="ph-new-mode">
+            <div className="cap">Permissions</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s2)' }}>
+              {(Object.keys(MODES) as ApprovalMode[]).map((k) => (
+                <button
+                  type="button"
+                  key={k}
+                  disabled={modeOff(k)}
+                  aria-pressed={mode === k}
+                  className={`opt${mode === k ? ' on' : ''}`}
+                  style={{ alignItems: 'center', padding: 'var(--s2) var(--s3)' }}
+                  onClick={() => setMd(k)}
+                >
+                  <span className={k === 'yolo' ? 'bad-t' : undefined}>
+                    <Icon name={MODES[k][0]} size="s" />
+                  </span>
+                  <b className="sm">{MODES[k][1]}</b>
+                </button>
+              ))}
+            </div>
+            <div className={`xs ${mode === 'yolo' ? 'bad-t' : 't3'}`}>
+              {MODES[mode][2]}
+              {mode === 'yolo' ? '. Commands can’t be undone; sub-sessions it starts run in Yolo too.' : ''}
+              {mode === defMode && mode !== 'yolo' ? ' · your default' : ''}
+            </div>
+          </div>
           <button
             type="button"
             className="row sm"
@@ -1042,8 +1271,14 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
             Own worktree
           </button>
           <span className="sp" />
-          <button type="button" className="btn pri lg block" disabled={busy || !repo} onClick={start}>
-            Start session
+          <button
+            type="button"
+            className={`btn lg block${mode === 'yolo' ? ' danger fillb' : ' pri'}`}
+            disabled={busy || !repo}
+            onClick={start}
+          >
+            {mode === 'yolo' && <Icon name="bolt" size="s" />}
+            {mode === 'yolo' ? 'Start in Yolo' : 'Start session'}
           </button>
         </div>
       </div>

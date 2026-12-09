@@ -94,7 +94,7 @@ export function SkillsSettings() {
               </tr>
             )}
             {skills?.map((s) => (
-              <tr key={`${s.scope}:${s.name}`} data-skill={s.name}>
+              <tr key={`${s.scope}:${s.source ?? ''}:${s.plugin ?? ''}:${s.name}`} data-skill={s.name}>
                 <td className="mono" title={s.description}>
                   {s.name}
                 </td>
@@ -102,6 +102,8 @@ export function SkillsSettings() {
                 <td className="t2">
                   {s.name.endsWith('.md') ? (
                     <span className="t3">–</span>
+                  ) : s.source ? (
+                    <span className="t3">{s.source === 'plugin' ? `plugin ${s.plugin}` : 'Claude only'}</span>
                   ) : s.claude === 'linked' ? (
                     <span className="row" style={{ gap: 6 }}>
                       linked

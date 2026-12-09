@@ -9,6 +9,9 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   defaultMode: DEFAULT_APPROVAL_MODE,
   perProviderMode: {},
+  defaultProvider: null,
+  defaultModels: {},
+  defaultEfforts: {},
   backends: {},
   usageWarnPct: 90,
   hub: {

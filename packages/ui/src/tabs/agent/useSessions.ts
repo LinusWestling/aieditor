@@ -14,15 +14,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
 import { useApp } from '../../state/app.tsx';
 
-/** Live session list for a repo (session.* events keep it current). */
-export function useSessionList(repoId: string | undefined) {
+/**
+ * Every session of every repository, kept current by the session.* events. The sidebar filters it to the
+ * active repository or shows all of it (scope), so switching scope or repository needs no new request.
+ */
+export function useSessionList() {
   const { api, conn } = useApp();
   const [list, setList] = useState<SessionSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    if (!repoId || conn !== 'open') return;
+    if (conn !== 'open') return;
     let live = true;
-    api.call('session.list', { repoId }).then(
+    api.call('session.list', {}).then(
       (l) => {
         if (!live) return;
         setList(l);
@@ -33,15 +36,9 @@ export function useSessionList(repoId: string | undefined) {
     return () => {
       live = false;
     };
-  }, [api, conn, repoId]);
-  useEvent(
-    'session.created',
-    (s) => s.repoId === repoId && setList((l) => [...l.filter((x) => x.id !== s.id), s]),
-  );
-  useEvent(
-    'session.updated',
-    (s) => s.repoId === repoId && setList((l) => l.map((x) => (x.id === s.id ? s : x))),
-  );
+  }, [api, conn]);
+  useEvent('session.created', (s) => setList((l) => [...l.filter((x) => x.id !== s.id), s]));
+  useEvent('session.updated', (s) => setList((l) => l.map((x) => (x.id === s.id ? s : x))));
   useEvent('session.removed', ({ sessionId }) => setList((l) => l.filter((x) => x.id !== sessionId)));
   return { list, loaded };
 }

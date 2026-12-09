@@ -25,6 +25,7 @@ export type ErrorCode =
   | 'conflict'
   | 'unsupported'
   | 'git_failed'
+  | 'not_a_repo'
   | 'agent_failed'
   | 'rate_limited'
   | 'internal';
@@ -102,6 +103,8 @@ export const HTTP = {
   health: '/api/health',
   /** Signed, path-scoped file URLs for the preview tab. */
   files: '/api/files/',
+  /** Signed URLs for images attached to a chat message. */
+  sessionImages: '/api/session-images/',
   /** Claude native hooks (loopback only + per-session token). */
   claudeHooks: '/hooks/claude/',
   /** PWA install page reached from the pairing QR. */

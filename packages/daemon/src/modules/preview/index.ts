@@ -101,7 +101,7 @@ export function registerPreview(router: Router, ctx: DaemonContext): void {
         seen.add(it.path);
       }
     }
-    for (const rel of await listFiles(repo.path)) {
+    for (const rel of await listFiles(repo.path, repo.kind === 'folder')) {
       if (seen.has(rel) || !isPreviewable(kindOf(rel))) continue;
       const st = await stat(path.join(repo.path, rel)).catch(() => null);
       if (!st?.isFile()) continue;
@@ -118,6 +118,24 @@ export function registerPreview(router: Router, ctx: DaemonContext): void {
     return result;
   });
 
+  router.register('preview.locate', async ({ repoId, path: asked }) => {
+    const repo = await ctx.repos.require(repoId);
+    const known = ctx.repos.recent().filter((r) => r.id !== repoId);
+    const isFile = async (p: string) => (await stat(p).catch(() => null))?.isFile() ?? false;
+    // The repository a file belongs to is its git toplevel, which may be nested inside `repo`.
+    const found = async (abs: string) => {
+      const top = (await git(path.dirname(abs), ['rev-parse', '--show-toplevel']).catch(() => '')).trim();
+      return { abs, repoId: [repo, ...known].find((r) => top && r.path === top)?.id ?? null };
+    };
+    if (path.isAbsolute(asked)) return (await isFile(asked)) ? await found(path.normalize(asked)) : null;
+    const roots = [repo.path, ...(await nestedRepos(repo.path)), ...known.map((r) => r.path)];
+    for (const root of roots) {
+      const abs = await resolveInside(root, asked).catch(() => null);
+      if (abs && (await isFile(abs))) return await found(abs);
+    }
+    return null;
+  });
+
   router.register('preview.url', async ({ repoId, path: rel }) => {
     const repo = await ctx.repos.require(repoId);
     const abs = await resolveInside(repo.path, rel);
@@ -127,8 +145,22 @@ export function registerPreview(router: Router, ctx: DaemonContext): void {
   });
 }
 
-/** Tracked + untracked-but-not-ignored files; falls back to a shallow walk outside git. */
-async function listFiles(root: string): Promise<string[]> {
+/** Git repositories nested inside `root` (git lists an untracked one as a single `dir/` entry). */
+async function nestedRepos(root: string): Promise<string[]> {
+  const out = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']).catch(() => '');
+  return out
+    .split('\0')
+    .filter((f) => f.endsWith('/') && !f.startsWith(`${REPO_CONFIG_DIR}/`))
+    .map((f) => path.join(root, f))
+    .slice(0, 50);
+}
+
+/**
+ * Tracked + untracked-but-not-ignored files; a folder workspace (not a repository) is walked instead:
+ * the whole tree minus node_modules and hidden folders, capped like a repository.
+ */
+async function listFiles(root: string, folder = false): Promise<string[]> {
+  if (folder) return walkFiles(root);
   try {
     const out = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']);
     return out
@@ -139,4 +171,22 @@ async function listFiles(root: string): Promise<string[]> {
     const names = await readdir(root).catch(() => [] as string[]);
     return names.filter((n) => !n.startsWith('.'));
   }
+}
+
+/** Every file below `root` (relative paths), skipping node_modules and hidden entries; at most MAX_FILES. */
+export async function walkFiles(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (rel: string): Promise<void> => {
+    if (out.length >= MAX_FILES) return;
+    const entries = await readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
+    for (const d of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= MAX_FILES) return;
+      if (d.name.startsWith('.') || d.name === 'node_modules') continue;
+      const p = rel ? path.posix.join(rel, d.name) : d.name;
+      if (d.isDirectory()) await walk(p);
+      else if (d.isFile()) out.push(p);
+    }
+  };
+  await walk('');
+  return out;
 }

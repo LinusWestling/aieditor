@@ -76,6 +76,18 @@ export interface AgentBackendInfo {
   models?: ModelOption[];
   /** A running session can switch model (`session.setModel`); otherwise the model is shown read-only. */
   modelSwitch?: boolean;
+  /**
+   * Reasoning-effort levels this backend takes, lowest first (`SessionSummary.effort`). Claude native: the
+   * `--effort` levels. ACP: learned from the agent's own `thought_level` config option (session/new), so
+   * absent until a probe or session has seen it. Absent: no effort choice.
+   */
+  efforts?: string[];
+  /** Effort the CLI uses when none is set, when it says so. */
+  defaultEffort?: string;
+  /** A running session can switch effort (`session.setEffort`). */
+  effortSwitch?: boolean;
+  /** The list comes from a static table, not from the CLI itself (shown as unverified). */
+  effortsUnverified?: boolean;
 }
 
 export interface ModelOption {
@@ -93,6 +105,12 @@ export const CLAUDE_MODEL_ALIASES: ModelOption[] = [
   { id: 'haiku', label: 'Haiku', description: 'Latest Haiku model' },
   { id: 'opusplan', label: 'Opus plan', description: 'Opus in plan mode, Sonnet otherwise' },
 ];
+
+/** `claude --effort` levels accepted by Claude Code 2.1.x (`claude --help`), lowest first. */
+export const CLAUDE_EFFORTS: string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** What an effort id may look like (a CLI flag value / ACP config value): never shell-relevant characters. */
+export const EFFORT_ID_RE = /^[A-Za-z0-9._-]{1,32}$/;
 
 /** Short label for a model id ("claude-opus-5-5" → as offered, else the id). */
 export function modelLabel(id: string | undefined, models: ModelOption[] | undefined): string {
@@ -115,6 +133,14 @@ export type SessionState = 'starting' | 'running' | 'waiting' | 'idle' | 'done' 
 
 export type SessionOrigin = 'user' | 'hub' | 'subagent';
 
+/** A switch queued behind running sub-agents: `session.set*` again with `force: true` applies it now. */
+export interface PendingRelaunch {
+  reason: 'model' | 'effort' | 'mode';
+  value: string;
+  /** Live sub-agents it waits for (0: only the parent's own turn). */
+  waitingOn: number;
+}
+
 export interface SessionSummary {
   id: string;
   repoId: string;
@@ -126,19 +152,173 @@ export interface SessionSummary {
   state: SessionState;
   mode: ApprovalMode;
   model?: string;
+  /** Reasoning effort (low, medium, high, …); absent: the CLI's own default. Levels per backend: `AgentBackendInfo.efforts`. */
+  effort?: string;
   /** Hub parent (D23) or owning agent for its own sub-agents (D5a). */
   parentId?: string;
   origin: SessionOrigin;
+  /** Sub-agents: the agent type the CLI ran ("general-purpose", "Explore", …); the title is the task. */
+  agentType?: string;
   depth: number;
   /** The CLI's own session id, for resume. */
   externalId?: string;
   /** One-line live status: "running typecheck", "needs you", … */
   statusLine?: string;
+  /** The last few tool calls (newest last, at most RECENT_MAX): the sidebar's one-line "what it runs". */
+  recent?: RecentCommand[];
+  /** How many tool calls the transcript holds (the sidebar's "N more"). */
+  toolCount?: number;
   autoDelegate: boolean;
   /** Put away: its CLI is stopped, the chat is kept and the tree lists it under Archived. */
   archived?: boolean;
+  /** A model / effort / mode switch that restarts the CLI and waits for its sub-agents (or the turn) to finish. */
+  pendingRelaunch?: PendingRelaunch;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One tool call as the sidebar shows it: a command or tool title with its outcome. */
+export interface RecentCommand {
+  /** Id of the transcript item (`ChatItem.id`). */
+  id: string;
+  /** Readable one-liner (`Edit Chat.tsx`, `rm -rf dist`), see `formatTool`. */
+  title: string;
+  /** True for shell commands only: those are shown in the mono font. */
+  mono?: boolean;
+  status: ToolStatus;
+  /** When it started (ISO). */
+  at: string;
+}
+
+export const RECENT_MAX = 5;
+
+/** Tool calls worth listing: not thinking, not the spawn of another session. */
+const LISTED_KINDS: ReadonlySet<ToolKind> = new Set([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'fetch',
+  'other',
+]);
+
+/**
+ * The last RECENT_MAX listed tool calls of a transcript (oldest first) and how many there are in all.
+ * `execute` calls show their command; Claude's `Bash(npm test)` style titles lose the wrapper.
+ */
+export function summarizeTools(items: readonly ChatItem[]): { recent: RecentCommand[]; total: number } {
+  const calls = items.filter(
+    (it): it is Extract<ChatItem, { kind: 'tool' }> =>
+      it.kind === 'tool' && LISTED_KINDS.has(it.toolCall.kind) && !isTodoTool(it.toolCall),
+  );
+  return {
+    total: calls.length,
+    recent: calls.slice(-RECENT_MAX).map((it) => {
+      const f = formatTool(it.toolCall.kind, it.toolCall.title);
+      return {
+        id: it.id,
+        title: f.text,
+        ...(f.mono ? { mono: true } : {}),
+        status: it.toolCall.status,
+        at: it.toolCall.startedAt,
+      };
+    }),
+  };
+}
+
+/** Claude's TodoWrite: its plan is shown as the plan card, so the tool row itself is hidden everywhere. */
+export function isTodoTool(c: { kind: string; title: string }): boolean {
+  return c.kind === 'other' && /^TodoWrite\b/.test(c.title.trim());
+}
+
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+/** A leading `cd <dir> &&` (the agent re-enters the project folder every call) says nothing; drop it. */
+export const stripCd = (cmd: string): string => {
+  const rest = cmd.replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/, '');
+  return rest || cmd;
+};
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).host || u;
+  } catch {
+    return /^[a-z][a-z0-9+.-]*:\/\/([^/\s]+)/i.exec(u)?.[1] ?? u;
+  }
+};
+
+/**
+ * A tool call as a person reads it. `title` is either Claude's `Name(arg)` form or a bare argument (then `kind`
+ * says what it is). Shell → the command itself (the only `mono` case); Edit/Write/Read → verb + file name
+ * (`Edit Chat.tsx`); Grep/Glob → `Search "pattern"`; WebFetch → host; Agent/Task → `Sub-agent: …`; MCP → the
+ * short tool name.
+ */
+export function formatTool(kind: string, title: string): { text: string; mono: boolean } {
+  const m = /^([A-Za-z_][\w-]*)\(([\s\S]*)\)$/.exec(title.trim());
+  const name = m?.[1];
+  const arg = oneLine(m ? (m[2] ?? '') : title);
+  const out = (text: string, mono = false) => ({ text: text.slice(0, 200), mono });
+  const file = (verb: string) => out(arg ? `${verb} ${baseName(arg)}` : verb);
+  if (name) {
+    if (name.startsWith('mcp__')) return out(name.split('__').slice(2).join('__') || name);
+    switch (name) {
+      case 'Bash':
+      case 'BashOutput':
+      case 'KillShell':
+        return out(stripCd(arg), true);
+      case 'Edit':
+      case 'MultiEdit':
+      case 'NotebookEdit':
+        return file('Edit');
+      case 'Write':
+        return file('Write');
+      case 'Read':
+      case 'NotebookRead':
+        return file('Read');
+      case 'LS':
+        return file('List');
+      case 'Grep':
+      case 'Glob':
+        return out(`Search "${arg}"`);
+      case 'WebSearch':
+        return out(`Search web "${arg}"`);
+      case 'WebFetch':
+        return out(hostOf(arg));
+      case 'Agent':
+      case 'Task':
+        return out(arg ? `Sub-agent: ${arg}` : 'Sub-agent');
+      default:
+        // Other named tools (TodoWrite, a hub or MCP tool): the name, not its argument.
+        return out(name);
+    }
+  }
+  switch (kind) {
+    case 'execute':
+      return out(stripCd(arg), true);
+    case 'edit':
+      return file('Edit');
+    case 'read':
+      return file('Read');
+    case 'delete':
+      return file('Delete');
+    case 'move':
+      return file('Move');
+    case 'search':
+      return out(`Search "${arg}"`);
+    case 'fetch':
+      return out(/^[a-z][a-z0-9+.-]*:\/\//i.test(arg) ? hostOf(arg) : `Search web "${arg}"`);
+    case 'agent':
+      return out(arg ? `Sub-agent: ${arg}` : 'Sub-agent');
+    default:
+      return out(arg);
+  }
+}
+
+/** `Bash(npm test)` → `npm test`; other titles are kept, on one line. */
+export function commandText(title: string): string {
+  const m = /^[A-Za-z_]+\(([\s\S]*)\)$/.exec(title.trim());
+  return (m?.[1] ?? title).replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 export interface ExternalSession {
@@ -195,6 +375,17 @@ export interface ToolCall {
 export interface PlanEntry {
   content: string;
   status: 'pending' | 'in_progress' | 'completed';
+  /** Present-tense form of `content` ("Running the tests"), from Claude Code's TodoWrite. */
+  activeForm?: string;
+}
+
+/** An image attached to a user message; the bytes live in the daemon's data dir (session.imageUrl). */
+export interface ChatImage {
+  /** `<uuid>.<ext>`: also the file name on disk. */
+  id: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  /** Suggested file name for Save. */
+  name: string;
 }
 
 /** One row in the chat transcript of a session. */
@@ -205,6 +396,7 @@ export type ChatItem =
       at: string;
       text: string;
       source: 'desktop' | 'device';
+      images?: ChatImage[];
       /**
        * Sent while the agent was busy: `queued` until the agent picks it up (then `sent` with `sentAt`);
        * `not-sent` when the user stopped the turn first (Send / Discard); `discarded` is hidden.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { reverseApply } from '../src/modules/agents/acp/diff.ts';
 import { parseAuthStatus } from '../src/modules/agents/claude-native/backend.ts';
-import { changesFromResponse } from '../src/modules/agents/claude-native/tools.ts';
+import { changesFromResponse, planFromTodos } from '../src/modules/agents/claude-native/tools.ts';
 
 const cwd = '/repo';
 
@@ -77,5 +77,29 @@ describe('claude auth status --json (2.1.318) → login', () => {
     });
     expect(parseAuthStatus('error: unknown command')).toEqual({ status: 'unknown', method: 'native' });
     expect(parseAuthStatus(null)).toEqual({ status: 'unknown', method: 'native' });
+  });
+});
+
+describe('TodoWrite → plan entries', () => {
+  it('maps todos with status and activeForm', () => {
+    expect(
+      planFromTodos('TodoWrite', {
+        todos: [
+          { content: 'Read', status: 'completed', activeForm: 'Reading' },
+          { content: 'Test', status: 'in_progress', activeForm: 'Running tests' },
+          { content: 'Ship', status: 'weird' },
+          { content: '  ', status: 'pending' },
+          null,
+        ],
+      }),
+    ).toEqual([
+      { content: 'Read', status: 'completed', activeForm: 'Reading' },
+      { content: 'Test', status: 'in_progress', activeForm: 'Running tests' },
+      { content: 'Ship', status: 'pending' },
+    ]);
+  });
+  it('ignores other tools and bad input', () => {
+    expect(planFromTodos('Bash', { todos: [] })).toBeUndefined();
+    expect(planFromTodos('TodoWrite', {})).toBeUndefined();
   });
 });

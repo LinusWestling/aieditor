@@ -8,6 +8,7 @@ import {
 import { useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { overlays } from '../../shell/overlays.ts';
+import { useModels } from '../../tabs/agent/useSessions.ts';
 import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
 import { useUsage } from '../usage/useUsage.ts';
 import { useAgents } from './useAgents.ts';
@@ -137,6 +138,101 @@ function BackendRow({
   );
 }
 
+/** Where a new session starts: harness and its model. Empty means "last used" / "the CLI's own default". */
+function NewSessionDefaults({ agents }: { agents: AgentBackendInfo[] | undefined }) {
+  const { settings, patch } = useSettings();
+  const provider = settings?.defaultProvider ?? null;
+  const info = provider
+    ? agents?.find((a) => a.provider === provider && a.installed && a.login.status !== 'signed-out')
+    : undefined;
+  const models = useModels(info);
+  if (!settings) return null;
+  const model = provider ? (settings.defaultModels[provider] ?? '') : '';
+  const effort = provider ? (settings.defaultEfforts?.[provider] ?? '') : '';
+  const levels = info?.efforts ?? [];
+  return (
+    <div
+      className="card pad row"
+      data-testid="new-session-defaults"
+      style={{ flexWrap: 'wrap', gap: 'var(--s3)' }}
+    >
+      <div className="grow">
+        <div className="sm b">New session starts with</div>
+        <div className="t3 xs">
+          The agent, model and effort a new session preselects. You can change them per session.
+        </div>
+      </div>
+      <label className="row xs t2" style={{ gap: 6 }}>
+        Agent
+        <select
+          className="in"
+          value={provider ?? ''}
+          aria-label="Default agent"
+          onChange={(e) => void patch({ defaultProvider: e.target.value || null })}
+        >
+          <option value="">Last used</option>
+          {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
+            <option key={p} value={p}>
+              {PROVIDERS[p].label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="row xs t2" style={{ gap: 6 }}>
+        Model
+        <select
+          className="in"
+          value={model}
+          disabled={!provider}
+          aria-label="Default model"
+          onChange={(e) => {
+            if (!provider) return;
+            const next = { ...settings.defaultModels };
+            if (e.target.value) next[provider] = e.target.value;
+            else delete next[provider];
+            void patch({ defaultModels: next });
+          }}
+        >
+          <option value="">CLI default</option>
+          {model && !models?.some((m) => m.id === model) && <option value={model}>{model}</option>}
+          {models?.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {levels.length > 0 && (
+        <label className="row xs t2" style={{ gap: 6 }}>
+          Effort
+          <select
+            className="in"
+            value={effort}
+            disabled={!provider}
+            aria-label="Default effort"
+            onChange={(e) => {
+              if (!provider) return;
+              const next = { ...settings.defaultEfforts };
+              if (e.target.value) next[provider] = e.target.value;
+              else delete next[provider];
+              void patch({ defaultEfforts: next });
+            }}
+          >
+            <option value="">CLI default</option>
+            {effort && !levels.includes(effort) && <option value={effort}>{effort}</option>}
+            {levels.map((l) => (
+              <option key={l} value={l}>
+                {l}
+                {info?.effortsUnverified ? ' (unverified)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 /** st-agents: per-agent connection, plan and usage source, plus delegation limits (D22, D24, D31–D33). */
 export function AgentsSettings() {
   const { agents, pending, recheck } = useAgents();
@@ -165,6 +261,7 @@ export function AgentsSettings() {
           Re-check all
         </button>
       </div>
+      <NewSessionDefaults agents={agents} />
       {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => {
         const u = usage.find((x) => x.provider === p);
         return (

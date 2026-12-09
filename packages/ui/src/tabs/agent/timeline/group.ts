@@ -1,4 +1,4 @@
-import type { ChatItem, ToolCall, ToolKind } from '@aieditor/shared';
+import { type ChatItem, isTodoTool, type ToolCall, type ToolKind } from '@aieditor/shared';
 
 /**
  * The timeline's plain event model is the shared `ChatItem[]` (any backend can feed it: ACP, Claude
@@ -15,7 +15,8 @@ export type UserItem = Extract<ChatItem, { kind: 'user' }>;
  * live turn. Once sent, it sits where the agent actually received it (`sentAt`), so it never splits
  * the turn that was running. Discarded messages are hidden.
  */
-export function orderItems(items: ChatItem[]): { main: ChatItem[]; pending: UserItem[] } {
+export function orderItems(rawItems: ChatItem[]): { main: ChatItem[]; pending: UserItem[] } {
+  const items = repairItems(rawItems);
   const main: ChatItem[] = [];
   const pending: UserItem[] = [];
   const moved: UserItem[] = [];
@@ -32,6 +33,36 @@ export function orderItems(items: ChatItem[]): { main: ChatItem[]; pending: User
   }
   return { main, pending };
 }
+
+/**
+ * Puts the chat in true chronological order and drops echoed replies. Items arrive in the order the
+ * daemon saw them, which is not always the order things happened: a transcript re-read (after a
+ * resume) or a late transcript line re-emits an old reply after the newest prompt. Older saved chats
+ * contain such copies, so this repairs them on display.
+ * - stable sort by `at` (ISO timestamps; equal or unparsable ones keep their arrival order);
+ * - an agent/thought item with the same text as an earlier one within a few seconds is a copy.
+ */
+export function repairItems(items: ChatItem[]): ChatItem[] {
+  const sorted = items
+    .map((it, i) => ({ it, i }))
+    .sort((a, b) => (a.it.at < b.it.at ? -1 : a.it.at > b.it.at ? 1 : a.i - b.i))
+    .map((x) => x.it);
+  const out: ChatItem[] = [];
+  const recent = new Map<string, number>();
+  for (const it of sorted) {
+    if (it.kind === 'agent' || it.kind === 'thought') {
+      const key = `${it.kind}\n${it.text.trim()}`;
+      const t = Date.parse(it.at);
+      const prev = recent.get(key);
+      if (prev !== undefined && Math.abs(t - prev) <= ECHO_MS) continue;
+      recent.set(key, t);
+    }
+    out.push(it);
+  }
+  return out;
+}
+
+const ECHO_MS = 5000;
 
 export type Part =
   | { t: 'item'; item: ChatItem }
@@ -69,10 +100,17 @@ export function groupTimeline(items: ChatItem[], active = false): Block[] {
     turn = [];
   };
   for (const it of items) {
+    // The plan card shows the todo list; its TodoWrite call is not a row of its own.
+    if (it.kind === 'tool' && isTodoTool(it.toolCall)) continue;
     if (it.kind === 'user') {
       flush(false);
       out.push({ t: 'user', item: it });
-    } else turn.push(it);
+    } else {
+      // Claude Code injected a turn (background task finished): it starts a new turn, so the reply
+      // before it stays the answer of its own turn instead of an in-between note that folds away.
+      if (it.kind === 'system' && it.code === 'task-notification') flush(false);
+      turn.push(it);
+    }
   }
   flush(true);
   return out;

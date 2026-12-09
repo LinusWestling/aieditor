@@ -1,9 +1,12 @@
-import { APP_NAME, type RepoInfo, type ThemePref } from '@aieditor/shared';
+import { APP_NAME, type RecentRepo, type RepoInfo, type ThemePref } from '@aieditor/shared';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ApiClient, type ConnState, readToken } from '../api/client.ts';
+import { type Labelled, repoLabel } from './repoLabel.ts';
 import { getThemePref, setThemePref } from './theme.ts';
 
 export type TabId = 'agent' | 'review' | 'preview';
+/** What the session list shows: the active repository's sessions, or every repository's. */
+export type Scope = 'repo' | 'all';
 
 interface AppState {
   api: ApiClient;
@@ -12,6 +15,12 @@ interface AppState {
   /** True until the last repository has been looked up, so screens do not flash "No repository open". */
   restoring: boolean;
   setRepo: (r: RepoInfo | null) => void;
+  /** Every workspace the daemon knows (most recent first), kept current. */
+  repos: RecentRepo[];
+  /** The one display name of a workspace (see repoLabel), disambiguated against the known workspaces. */
+  labelOf: (r: Labelled) => string;
+  scope: Scope;
+  setScope: (s: Scope) => void;
   tab: TabId;
   setTab: (t: TabId) => void;
   theme: ThemePref;
@@ -23,6 +32,7 @@ interface AppState {
 const Ctx = createContext<AppState | null>(null);
 const LAST_REPO = `${APP_NAME}.lastRepo`;
 const LAST_TAB = `${APP_NAME}.tab`;
+const SCOPE_KEY = `${APP_NAME}.sidebar.scope`;
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => new ApiClient(readToken()), []);
@@ -30,6 +40,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [repo, setRepoState] = useState<RepoInfo | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [tab, setTabState] = useState<TabId>(() => (localStorage.getItem(LAST_TAB) as TabId) || 'agent');
+  const [repos, setRepos] = useState<RecentRepo[]>([]);
+  const [scope, setScopeState] = useState<Scope>(() =>
+    localStorage.getItem(SCOPE_KEY) === 'all' ? 'all' : 'repo',
+  );
   const [theme, setThemeState] = useState<ThemePref>(getThemePref);
   const [toastMsg, setToast] = useState<AppState['toastMsg']>(null);
 
@@ -41,6 +55,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       api.close();
     };
   }, [api]);
+
+  // The known workspaces, for the switcher and for naming repositories in the session list.
+  useEffect(() => {
+    if (conn !== 'open') return;
+    let live = true;
+    const load = () =>
+      api.call('repo.recent', {}).then(
+        (r) => live && setRepos(r),
+        () => {},
+      );
+    void load();
+    const off = api.on('repo.updated', () => void load());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [api, conn]);
 
   // Restore the last repo once connected.
   useEffect(() => {
@@ -62,6 +93,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setRepoState(r);
     if (r) localStorage.setItem(LAST_REPO, r.id);
   }, []);
+  const setScope = useCallback((s: Scope) => {
+    setScopeState(s);
+    localStorage.setItem(SCOPE_KEY, s);
+  }, []);
   const setTab = useCallback((t: TabId) => {
     setTabState(t);
     localStorage.setItem(LAST_TAB, t);
@@ -77,12 +112,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), ms);
   }, []);
 
+  const labelOf = useCallback((r: Labelled) => repoLabel(r, repos), [repos]);
   const value: AppState = {
     api,
     conn,
     repo,
     restoring: restoring && !repo,
     setRepo,
+    repos,
+    labelOf,
+    scope,
+    setScope,
     tab,
     setTab,
     theme,
@@ -91,6 +131,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toastMsg,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/**
+ * Show a subtree as if another repository were the active one (the folder workspace's Code review looks at one
+ * repository inside the folder) without changing the app's active workspace.
+ */
+export function RepoOverride({ repo, children }: { repo: RepoInfo; children: ReactNode }) {
+  const v = useApp();
+  return <Ctx.Provider value={{ ...v, repo }}>{children}</Ctx.Provider>;
+}
+
+/** Like useApp, but null outside the provider (shared components rendered in isolation). */
+export function useAppOptional(): AppState | null {
+  return useContext(Ctx);
 }
 
 export function useApp(): AppState {

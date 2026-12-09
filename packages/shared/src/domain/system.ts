@@ -49,7 +49,15 @@ export interface DevServerState {
   /** Proxied URL on the isolated preview origin (desktop + phone). */
   previewUrl?: string;
   exitCode?: number;
+  /**
+   * Set for a server nobody configured: something an agent or a terminal started inside the repo
+   * (its `configId` is `detected:<port>`). It can be previewed and stopped, not started.
+   */
+  detected?: { port: number; pid: number; command: string; cwd: string };
 }
+
+/** `configId` of a detected server. */
+export const DETECTED_PREFIX = 'detected:';
 
 /* ---------------- terminal drawer (D15, desktop only) ---------------- */
 
@@ -177,6 +185,13 @@ export interface SkillInfo {
   problems?: string[];
   /** Other skill (by scope) that shares this name: collisions resolve differently per CLI (research/skills.md). */
   duplicateOf?: 'user' | 'repo';
+  /**
+   * Where it lives. Absent: the shared `.agents/skills` folder. `claude`: Claude Code's own
+   * `.claude/skills` (only Claude reads it). `plugin`: comes with a Claude Code plugin.
+   */
+  source?: 'claude' | 'plugin';
+  /** For `source: 'plugin'`: the plugin's name (Claude calls the skill `/<plugin>:<name>`). */
+  plugin?: string;
 }
 
 /** AGENTS.md is canonical; CLAUDE.md and GEMINI.md should import it (D26). */
@@ -215,6 +230,12 @@ export interface Settings {
   /** App default approval mode (D34). */
   defaultMode: ApprovalMode;
   perProviderMode: Partial<Record<ProviderId, ApprovalMode>>;
+  /** Harness a new session starts on (null: the last one used, else the first installed). */
+  defaultProvider: ProviderId | null;
+  /** Model a new session starts on per harness (missing: the CLI's own default). */
+  defaultModels: Partial<Record<ProviderId, string>>;
+  /** Reasoning effort a new session starts on per harness (missing: the CLI's own default). */
+  defaultEfforts: Partial<Record<ProviderId, string>>;
   backends: Partial<Record<BackendId, AgentBackendSettings>>;
   /** Usage warn threshold in percent (NOTES §5 q8). */
   usageWarnPct: number;
