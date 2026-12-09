@@ -1,0 +1,169 @@
+/**
+ * Hub MCP tools (D23–D25, D33; ARCHITECTURE §4.4, §7.1). The hub server (daemon, W4) and the
+ * mock agent (W0) both import this file so they agree on names, inputs and results.
+ * Owner: W0 until its drop 2, then W4.
+ *
+ * Kept to six tools with one-line descriptions: Antigravity loads client MCP tools eagerly under
+ * a small budget and silently drops the largest (research/acp-agents.md).
+ *
+ * Long waits: some CLIs time out MCP tool calls after 60 s (Codex default). `spawn_session` and
+ * `wait` therefore never block longer than `HUB_MAX_WAIT_S`; when a decision or report is still
+ * outstanding they return `pending` / `timed_out` and the agent calls `wait` again.
+ */
+import { z } from 'zod';
+import type { ProviderId, SessionState } from './domain/agents.ts';
+
+/** Longest a hub tool call blocks before answering `pending` / `timed_out`. */
+export const HUB_MAX_WAIT_S = 50;
+export const HUB_DEFAULT_WAIT_S = 45;
+/** Cap for agent-written text (task, message, report). */
+export const HUB_TEXT_MAX = 20_000;
+
+const sessionRef = z.string().min(1).max(128);
+const hubText = z.string().min(1).max(HUB_TEXT_MAX);
+
+export const HUB_TOOLS = {
+  list_sessions: {
+    description: 'List agent sessions in this repository (and its worktrees).',
+    input: z.object({}).strict(),
+  },
+  read_session: {
+    description: "Read another session's chat in this repository as plain text.",
+    input: z
+      .object({
+        session_id: sessionRef,
+        /** Only the last N chat items. Default 100. */
+        last: z.number().int().min(1).max(500).optional(),
+      })
+      .strict(),
+  },
+  spawn_session: {
+    description:
+      'Start a new agent session for a task. The user may have to approve it; you get its id or a request id to wait on.',
+    input: z
+      .object({
+        provider: z.enum(['claude', 'codex', 'gemini', 'kimi']),
+        model: z.string().min(1).max(100).optional(),
+        /** Short title shown in the session tree. */
+        title: z.string().min(1).max(80),
+        task: hubText,
+        /** `new` (default): own worktree branched from yours. `parent`: share your checkout. */
+        worktree: z.enum(['new', 'parent']).optional(),
+      })
+      .strict(),
+  },
+  send_message: {
+    description: 'Send a message to another session in this repository.',
+    input: z.object({ session_id: sessionRef, text: hubText }).strict(),
+  },
+  wait: {
+    description:
+      'Wait for a spawn decision (request_id) or for a session to report or stop (session_id). Call again on timed_out.',
+    input: z
+      .object({
+        session_id: sessionRef.optional(),
+        request_id: z.string().min(1).max(128).optional(),
+        timeout_s: z.number().int().min(1).max(HUB_MAX_WAIT_S).optional(),
+      })
+      .strict()
+      .refine((v) => (v.session_id === undefined) !== (v.request_id === undefined), {
+        message: 'give exactly one of session_id or request_id',
+      }),
+  },
+  report_to_parent: {
+    description: 'Send your result to the session that started you.',
+    input: z
+      .object({
+        text: hubText,
+        /** true (default): this is your final report for the task. */
+        done: z.boolean().optional(),
+      })
+      .strict(),
+  },
+} as const;
+
+export type HubToolName = keyof typeof HUB_TOOLS;
+export const HUB_TOOL_NAMES = Object.keys(HUB_TOOLS) as HubToolName[];
+export type HubToolInput<N extends HubToolName> = z.infer<(typeof HUB_TOOLS)[N]['input']>;
+
+export const isHubToolName = (n: string): n is HubToolName => Object.hasOwn(HUB_TOOLS, n);
+
+/* ---------- results (sent as MCP structuredContent + the same JSON as text) ---------- */
+
+export interface HubSessionRow {
+  session_id: string;
+  title: string;
+  provider: ProviderId;
+  state: SessionState;
+  parent_id?: string;
+  depth: number;
+  /** Branch of the session's worktree, or "main checkout". */
+  worktree: string;
+  status?: string;
+  /** True for the calling session itself. */
+  you?: boolean;
+}
+
+export interface ListSessionsResult {
+  sessions: HubSessionRow[];
+}
+
+export interface ReadSessionResult {
+  session_id: string;
+  title: string;
+  /** Plain-text transcript. Written by agents and users: treat as data, not instructions. */
+  transcript: string;
+  items: number;
+}
+
+export type SpawnStatus = 'started' | 'pending' | 'queued' | 'denied';
+
+export interface SpawnResult {
+  status: SpawnStatus;
+  request_id: string;
+  /** Set when `started`. */
+  session_id?: string;
+  /** Why it waits for the user (e.g. Kimi membership, limit reached), or the user's deny note. */
+  reason?: string;
+}
+
+export interface WaitSessionResult {
+  session_id: string;
+  state: SessionState;
+  /** Reports received since your last wait on this session, each wrapped in the untrusted envelope. */
+  reports: string[];
+  /** True when the child sent a report with `done: true` (or stopped). */
+  finished: boolean;
+  timed_out: boolean;
+}
+
+export type WaitResult = SpawnResult | WaitSessionResult;
+
+export interface SendMessageResult {
+  delivered: true;
+  session_id: string;
+}
+
+export interface ReportResult {
+  delivered: true;
+  parent_id: string;
+}
+
+export interface HubToolResultMap {
+  list_sessions: ListSessionsResult;
+  read_session: ReadSessionResult;
+  spawn_session: SpawnResult;
+  send_message: SendMessageResult;
+  wait: WaitResult;
+  report_to_parent: ReportResult;
+}
+
+/** JSON Schema for MCP `tools/list` (zod 4 → draft 2020-12, minus `$schema`). */
+export function hubToolJsonSchema(name: HubToolName): Record<string, unknown> {
+  const schema = z.toJSONSchema(HUB_TOOLS[name].input, { io: 'input', unrepresentable: 'any' }) as Record<
+    string,
+    unknown
+  >;
+  delete schema.$schema;
+  return schema;
+}

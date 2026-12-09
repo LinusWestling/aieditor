@@ -5,5 +5,6 @@ export * from './domain/git.ts';
 export * from './domain/system.ts';
 export * from './domain/usage.ts';
 export * from './events.ts';
+export * from './hubTools.ts';
 export * from './methods.ts';
 export * from './protocol.ts';
