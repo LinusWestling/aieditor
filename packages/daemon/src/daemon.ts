@@ -9,6 +9,7 @@ import { createLogger } from './core/log.ts';
 import { Router } from './core/router.ts';
 import { registerModules } from './modules/index.ts';
 import { RepoRegistry } from './modules/repos/registry.ts';
+import { FakeSessionRegistry } from './modules/sessions/registry.ts';
 import { SettingsStore } from './modules/settings/store.ts';
 import { noDevices, OriginPolicy } from './server/auth.ts';
 import { createHttpHandler } from './server/http.ts';
@@ -28,7 +29,9 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
   const settings = new SettingsStore(config.dataDir);
   const repos = new RepoRegistry(config.dataDir);
   await Promise.all([settings.load(), repos.load()]);
-  const ctx: DaemonContext = { config, bus, log, repos, settings };
+  // W2 swaps in the live registry once the ACP backends land.
+  const sessions = new FakeSessionRegistry();
+  const ctx: DaemonContext = { config, bus, log, repos, settings, sessions };
 
   const router = new Router(log.child('rpc'));
   router.register('app.info', (_p, caller) => appInfo(caller.role));
@@ -71,11 +74,13 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     port,
     url,
     ctx,
-    stop: () =>
-      new Promise<void>((resolve) => {
+    stop: async () => {
+      await sessions.stopAll().catch((e) => log.error('stopping sessions failed', { error: String(e) }));
+      await new Promise<void>((resolve) => {
         ws.close();
         server.close(() => resolve());
         server.closeAllConnections();
-      }),
+      });
+    },
   };
 }

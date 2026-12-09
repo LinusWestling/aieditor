@@ -14,6 +14,8 @@ import type {
  * ACP (agents/acp, W2) and Claude native PTY + hooks (agents/claude-native, W3).
  * The registry owns ids, persistence, events and the approval queue; a backend only
  * translates between one CLI and these callbacks. No backend runs an agent loop of its own.
+ *
+ * Contract owner: W2. Changes are announced to W3 and W4 in docs/handover/W2.md.
  */
 export interface AgentBackend {
   readonly id: BackendId;
@@ -24,15 +26,39 @@ export interface AgentBackend {
   listExternal?(cwd: string): Promise<ExternalSession[]>;
 }
 
+/**
+ * How to launch a CLI. Produced only by `resolveLaunch(backendId)` in `agents/launch.ts` (W0):
+ * the real CLI (settings override, else PATH) or, with mock agents on, `node <mock-agent> …`.
+ * Backends never build a command line for the CLI themselves, so mock and real share all other code.
+ */
+export interface LaunchSpec {
+  command: string;
+  args: string[];
+  /** Extra env for the child, merged over BackendStartOptions.env. */
+  env?: Record<string, string>;
+  /** True when this is the mock agent (dev/QA only). agents.list then shows plan 'Mock'. */
+  mock: boolean;
+}
+
+export interface HubLaunch {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 export interface BackendStartOptions {
+  /** Our session id (registry-owned, stable across restarts). */
   sessionId: string;
   cwd: string;
   mode: ApprovalMode;
   model?: string;
   /** Resume this CLI-side session instead of starting a new one. */
   resumeExternalId?: string;
-  /** Hub MCP server launch spec (stdio shim for ACP, --mcp-config for native). */
-  hub: { command: string; args: string[]; env: Record<string, string> };
+  /**
+   * Hub MCP server launch spec (stdio shim for ACP, --mcp-config for native), from W4's hub
+   * launcher. Null until W4 lands or when the hub is unavailable for this session.
+   */
+  hub: HubLaunch | null;
   /** Environment for the child; CLAUDE* vars are already stripped (native-mode research). */
   env: Record<string, string>;
 }
@@ -56,8 +82,14 @@ export interface BackendSink {
   toolCall(call: ToolCall): void;
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   permissionGone(requestId: string, outcome: 'answered-elsewhere' | 'cancelled'): void;
-  /** A nested sub-agent session the CLI started itself (D5a; Claude + Codex only). */
+  /**
+   * A nested sub-agent session the CLI started itself (D5a; Claude + Codex only).
+   * Returns the registry id of the child. The child's own updates arrive through
+   * `childSink(childId)` so they land in the child's transcript.
+   */
   subSession(childExternalId: string, title: string): string;
+  /** Sink for a child created by `subSession`. */
+  childSink(childSessionId: string): BackendSink;
   externalId(id: string): void;
   usage(raw: unknown): void;
   exited(code: number | null, error?: string): void;

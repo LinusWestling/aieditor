@@ -1,4 +1,5 @@
 import type { RepoRegistry } from '../modules/repos/registry.ts';
+import type { SessionRegistry } from '../modules/sessions/registry.ts';
 import type { SettingsStore } from '../modules/settings/store.ts';
 import type { DaemonConfig } from './config.ts';
 import type { EventBus } from './events.ts';
@@ -14,4 +15,6 @@ export interface DaemonContext {
   log: Logger;
   repos: RepoRegistry;
   settings: SettingsStore;
+  /** Agent sessions, chat items, approvals (W2). See modules/sessions/registry.ts. */
+  sessions: SessionRegistry;
 }
