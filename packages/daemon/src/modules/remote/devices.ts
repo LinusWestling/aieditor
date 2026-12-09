@@ -73,6 +73,7 @@ export class Devices implements DeviceAuthority {
   #code: ActiveCode | null = null;
   #pending = new Map<string, Pending>();
   #write: Promise<void> = Promise.resolve();
+  #closed = false;
 
   constructor(deps: DeviceAuthorityDeps) {
     this.#deps = deps;
@@ -269,8 +270,9 @@ export class Devices implements DeviceAuthority {
     return this.#devices.flatMap((d) => (d.push ? [{ deviceId: d.id, sub: d.push }] : []));
   }
 
-  /** Wait for pending writes (daemon stop). */
-  flush(): Promise<void> {
+  /** Daemon stop: finish pending writes, then write nothing more (sockets close after this). */
+  close(): Promise<void> {
+    this.#closed = true;
     return this.#write;
   }
 
@@ -294,6 +296,7 @@ export class Devices implements DeviceAuthority {
   }
 
   #save(): Promise<void> {
+    if (this.#closed) return this.#write;
     const snapshot: DevicesFile = { version: 1, devices: this.#devices.map((d) => ({ ...d })) };
     this.#write = this.#write
       .then(() => writeJson(this.#file, snapshot))

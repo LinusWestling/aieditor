@@ -107,19 +107,19 @@ export function registerRemote(router: Router, ctx: DaemonContext, opts: RemoteM
     if (topic === 'devices.changed') service.devicesChanged();
   });
 
-  ctx.lifecycle.onStart(async ({ port, url }) => {
+  ctx.onStart.push(async ({ port, url }) => {
     loopbackUrl = url;
     await loaded;
     await service.started(port);
   });
-  ctx.lifecycle.onStop(async () => {
+  ctx.onStop.push(async () => {
     notifier.dispose();
     devices.cancel();
     await service.stop();
-    await devices.flush();
+    await devices.close();
   });
 
-  ctx.http.addRoute((req, res) => {
+  ctx.httpRoutes.push((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     if (url.pathname !== HTTP.manifest) return false;
     res.writeHead(200, {
