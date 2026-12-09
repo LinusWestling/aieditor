@@ -68,6 +68,8 @@ interface PendingSpawn {
   resolve: (r: SpawnResult) => void;
   /** Wakes in-flight waits without deciding (the user queued it). */
   bump: EventEmitter;
+  /** Decided and starting (worktree, session): no longer a card, can't be answered again. */
+  starting?: boolean;
 }
 
 const DONE_STATES: SessionState[] = ['done', 'error', 'stopped'];
@@ -310,6 +312,7 @@ export class HubService {
 
   /** Create the child session, its worktree and deliver the TASK. */
   async #start(p: PendingSpawn, by: SpawnResolution['by']): Promise<SpawnResult> {
+    p.starting = true;
     const parent = this.#d.sessions.get(p.req.parentSessionId);
     if (!parent) {
       const r: SpawnResult = { status: 'denied', request_id: p.req.id, reason: 'parent session is gone' };
@@ -517,7 +520,7 @@ export class HubService {
   /* =================== user side (RPC methods) =================== */
 
   listRequests(): SpawnRequest[] {
-    return [...this.#pending.values()].map((p) => p.req);
+    return [...this.#pending.values()].filter((p) => !p.starting).map((p) => p.req);
   }
 
   async respond(
@@ -534,7 +537,7 @@ export class HubService {
     by: 'desktop' | 'device',
   ): Promise<void> {
     const p = this.#pending.get(requestId);
-    if (!p) return fail('not_found', 'this spawn request was already decided or withdrawn');
+    if (!p || p.starting) return fail('not_found', 'this spawn request was already decided or withdrawn');
     if (!answer.approve) {
       const note = answer.note?.trim();
       p.resolve({
@@ -613,7 +616,7 @@ export class HubService {
   /** Start queued (human-approved) spawns of a parent while it has free child slots. */
   #startQueued(parentId: string) {
     const queued = [...this.#pending.values()].filter(
-      (p) => p.req.parentSessionId === parentId && p.req.state === 'queued',
+      (p) => p.req.parentSessionId === parentId && p.req.state === 'queued' && !p.starting,
     );
     for (const p of queued) {
       if (this.#running(parentId) >= this.#d.limits().maxRunningChildren) return;
