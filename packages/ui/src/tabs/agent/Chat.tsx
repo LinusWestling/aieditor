@@ -28,7 +28,9 @@ import {
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { YoloTag } from './SessionTree.tsx';
-import { DiffLines, patchRows, ToolCard } from './ToolCard.tsx';
+import { DiffLines, patchRows } from './ToolCard.tsx';
+import { makeRel } from './timeline/group.ts';
+import { Timeline } from './timeline/Timeline.tsx';
 import { isBusy, useEscape, useModels, useTranscript } from './useSessions.ts';
 
 const wtLabel = (s: SessionSummary, repoPath: string | undefined) =>
@@ -114,7 +116,6 @@ export function Chat({
   const spawnReqs = useSpawnRequests(s.id);
   const reported = useMemo(() => reportedChildren(items, s.id), [items, s.id]);
   const inWt = wtLabel(s, repoPath) !== 'main checkout';
-  const lastIdx = items.length - 1;
 
   // Stick to the bottom while new items stream in, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
@@ -197,123 +198,56 @@ export function Chat({
   const activeRate =
     s.state === 'waiting' && s.statusLine?.startsWith('retrying') ? lastOf('rate-limited') : null;
 
-  const render = (it: ChatItem, i: number): ReactNode => {
-    switch (it.kind) {
-      case 'user':
-        return (
-          <div key={it.id} className="msg me">
-            {it.text}
-          </div>
-        );
-      case 'agent':
-        return (
-          <div key={it.id} className="msg ag-text">
-            {it.text}
-            {it.streaming && i === lastIdx && <span className="caret" />}
-          </div>
-        );
-      case 'thought':
-        return (
-          <div key={it.id} className="t3 sm ag-thought" title={it.text}>
-            <Icon name="spark" size="s" /> {it.text.length > 140 ? `${it.text.slice(0, 140)}…` : it.text}
-          </div>
-        );
-      case 'plan':
-        return (
-          <div key={it.id} className="tc" data-testid="plan-card">
-            <div className="h">
-              <span className="kind">
-                <Icon name="layers" />
-                plan
-              </span>
-              <span className="sp" />
-              <span className="meta">
-                {it.entries.filter((e) => e.status === 'completed').length}/{it.entries.length}
-              </span>
-            </div>
-            <div className="bd stack" style={{ gap: 4 }}>
-              {it.entries.map((e, j) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: plan entries have no ids
-                <div key={j} className="row sm">
-                  <span
-                    className={`chk${e.status === 'completed' ? ' on' : e.status === 'in_progress' ? ' part' : ''}`}
-                  />
-                  <span className={e.status === 'completed' ? 't3' : ''}>{e.content}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      case 'tool':
-        return (
-          <ToolCard
-            key={it.id}
-            call={it.toolCall}
-            ranUnasked={yolo.has(it.toolCall.id)}
-            inWorktree={inWt}
-            onRevert={(call, change) => setRevert({ call, change })}
-            onOpenReview={() => review((it.toolCall.changes ?? []).map((c) => c.path))}
-            onOpenChild={onSelect}
-          />
-        );
-      case 'hub':
-        // W4: TASK / REPORT / MESSAGE as untrusted quoted text, with the report's review/merge actions.
-        return <HubItemCard key={it.id} item={it} viewer={s} sessions={sessions} onOpenSession={onSelect} />;
-      case 'system': {
-        if (it.code === 'crashed') {
-          return (
-            <CrashCard
-              key={it.id}
-              s={s}
-              text={it.text}
-              at={it.at}
-              changedFiles={files.n}
-              active={it.id === activeCrash}
-            />
-          );
-        }
-        if (it.code === 'auth-expired') {
-          return (
-            <LoginCard
-              key={`${it.id}:${it.at}`}
-              s={s}
-              text={it.text}
-              info={info}
-              reloadAgents={reloadAgents}
-              active={it.id === activeLogin}
-            />
-          );
-        }
-        if (it.code === 'rate-limited')
-          return <RateCard key={it.id} s={s} text={it.text} active={it.id === activeRate} />;
-        if (it.code === 'yolo-on') {
-          return (
-            <div key={it.id} className="row xs ag-center" style={{ color: 'var(--bad)' }}>
-              <Icon name="bolt" size="s" />
-              {it.text} · {new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            </div>
-          );
-        }
-        return (
-          <div
-            key={it.id}
-            className={`row xs ag-center ${it.level === 'error' ? 'bad-t' : it.level === 'warn' ? 'warn-t' : 't3'}`}
-          >
-            {it.level !== 'info' && <Icon name="warn" size="s" />}
-            <span className="ag-wrap">{it.text}</span>
-          </div>
-        );
-      }
-    }
+  // Items the shared timeline does not draw itself: failure cards and hub (W4) cards.
+  const renderItem = (it: ChatItem): ReactNode | undefined => {
+    if (it.kind === 'hub')
+      return <HubItemCard key={it.id} item={it} viewer={s} sessions={sessions} onOpenSession={onSelect} />;
+    if (it.kind !== 'system') return undefined;
+    if (it.code === 'crashed')
+      return (
+        <CrashCard
+          key={it.id}
+          s={s}
+          text={it.text}
+          at={it.at}
+          changedFiles={files.n}
+          active={it.id === activeCrash}
+        />
+      );
+    if (it.code === 'auth-expired')
+      return (
+        <LoginCard
+          key={`${it.id}:${it.at}`}
+          s={s}
+          text={it.text}
+          info={info}
+          reloadAgents={reloadAgents}
+          active={it.id === activeLogin}
+        />
+      );
+    if (it.code === 'rate-limited')
+      return <RateCard key={it.id} s={s} text={it.text} active={it.id === activeRate} />;
+    if (it.code === 'yolo-on')
+      return (
+        <div key={it.id} className="row xs ag-center" style={{ color: 'var(--bad)' }}>
+          <Icon name="bolt" size="s" />
+          {it.text} · {new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        </div>
+      );
+    return undefined;
   };
+  const rel = useMemo(() => makeRel([s.worktreePath, repoPath]), [s.worktreePath, repoPath]);
+  const models = useModels(info);
 
   const meta = [label, s.backend.replace(/-acp$/, '').replace('claude', 'ACP'), wtLabel(s, repoPath)];
   return (
     <section className="panel grow ag-main" style={{ position: 'relative' }} data-testid="chat">
-      <div className="ph">
+      <div className="ph ag-ph">
         <Avatar provider={s.provider} />
-        <span className="ttl">{s.title}</span>
-        <span className="t3 sm ell">
+        <span className="ttl" title={s.title}>
+          {s.title}
+        </span>
+        <span className="t3 sm ell ag-ph-meta" title={meta.join(' · ')}>
           {parent && (
             <button type="button" className="ag-link acc" onClick={() => onSelect(parent.id)}>
               ↑ {parent.title}
@@ -328,117 +262,118 @@ export function Chat({
             MOCK
           </span>
         )}
-        <span className="sp" />
-        {s.mode === 'yolo' && (
-          <button
-            type="button"
-            className="chip bad ag-chipbtn"
-            style={{ fontWeight: 650 }}
-            onClick={() => setMode('accept-edits')}
-            title="Switch back to Accept edits"
-          >
-            <Icon name="bolt" size="s" />
-            Yolo · no prompts
-          </button>
-        )}
-        {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
-        {files.n > 0 && (
-          <button
-            type="button"
-            className="chip ag-chipbtn"
-            onClick={() => review(files.paths)}
-            data-testid="files-pill"
-          >
-            <Icon name="file" size="s" />
-            {narrow ? files.n : `${files.n} file${files.n === 1 ? '' : 's'}`}{' '}
-            <span className="acc">+{files.a}</span>
-            {files.d > 0 && <span className="bad-t">−{files.d}</span>}
-          </button>
-        )}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="Session menu"
-            onClick={() => setMenu((m) => !m)}
-          >
-            <Icon name="more" />
-          </button>
-          {menu && (
-            <div
-              className="pop"
-              style={{ right: 0, top: 32, width: 220 }}
-              onMouseLeave={() => setMenu(false)}
+        <div className="ag-ph-act">
+          {s.mode === 'yolo' && (
+            <button
+              type="button"
+              className="chip bad ag-chipbtn"
+              style={{ fontWeight: 650 }}
+              onClick={() => setMode('accept-edits')}
+              title="Switch back to Accept edits"
             >
-              {working && !isChild && (
-                <button
-                  type="button"
-                  className="it"
-                  onClick={() => {
-                    setMenu(false);
-                    stop();
-                  }}
-                >
-                  <Icon name="stop" size="s" />
-                  Stop current step
-                </button>
-              )}
-              {!working && !isChild && s.state !== 'idle' && (
-                <button
-                  type="button"
-                  className="it"
-                  onClick={() => {
-                    setMenu(false);
-                    api.call('session.retry', { sessionId: s.id }).catch(() => {});
-                  }}
-                >
-                  <Icon name="refresh" size="s" />
-                  Resume session
-                </button>
-              )}
-              {!isChild && (
-                <button
-                  type="button"
-                  className="it"
-                  data-testid="menu-autodelegate"
-                  onClick={() => {
-                    setMenu(false);
-                    api
-                      .call('hub.autoDelegate.set', { sessionId: s.id, enabled: !s.autoDelegate })
-                      .catch((e: Error) => toast(e.message, 'error'));
-                  }}
-                >
-                  <Icon name="hub" size="s" />
-                  {s.autoDelegate ? 'Turn off auto-delegate' : 'Auto-delegate sub-sessions'}
-                </button>
-              )}
-              {!isChild && (
-                <button
-                  type="button"
-                  className="it"
-                  data-testid="menu-handoff"
-                  onClick={() => {
-                    setMenu(false);
-                    requestHandoff({ sessionId: s.id });
-                  }}
-                >
-                  <Icon name="hub" size="s" />
-                  Hand off to another agent…
-                </button>
-              )}
-              <button
-                type="button"
-                className="it"
-                onClick={() => {
-                  setMenu(false);
-                  onClose(s.id);
-                }}
-              >
-                <Icon name="x" size="s" />
-                Close session
-              </button>
-            </div>
+              <Icon name="bolt" size="s" />
+              Yolo · no prompts
+            </button>
           )}
+          {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
+          {files.n > 0 && (
+            <button
+              type="button"
+              className="chip ag-chipbtn"
+              onClick={() => review(files.paths)}
+              data-testid="files-pill"
+            >
+              <Icon name="file" size="s" />
+              {narrow ? files.n : `${files.n} file${files.n === 1 ? '' : 's'}`}{' '}
+              <span className="acc">+{files.a}</span>
+              {files.d > 0 && <span className="bad-t">−{files.d}</span>}
+            </button>
+          )}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn icon sm ghost"
+              title="Session menu"
+              onClick={() => setMenu((m) => !m)}
+            >
+              <Icon name="more" />
+            </button>
+            {menu && (
+              <div
+                className="pop"
+                style={{ right: 0, top: 32, width: 220 }}
+                onMouseLeave={() => setMenu(false)}
+              >
+                {working && !isChild && (
+                  <button
+                    type="button"
+                    className="it"
+                    onClick={() => {
+                      setMenu(false);
+                      stop();
+                    }}
+                  >
+                    <Icon name="stop" size="s" />
+                    Stop current step
+                  </button>
+                )}
+                {!working && !isChild && s.state !== 'idle' && (
+                  <button
+                    type="button"
+                    className="it"
+                    onClick={() => {
+                      setMenu(false);
+                      api.call('session.retry', { sessionId: s.id }).catch(() => {});
+                    }}
+                  >
+                    <Icon name="refresh" size="s" />
+                    Resume session
+                  </button>
+                )}
+                {!isChild && (
+                  <button
+                    type="button"
+                    className="it"
+                    data-testid="menu-autodelegate"
+                    onClick={() => {
+                      setMenu(false);
+                      api
+                        .call('hub.autoDelegate.set', { sessionId: s.id, enabled: !s.autoDelegate })
+                        .catch((e: Error) => toast(e.message, 'error'));
+                    }}
+                  >
+                    <Icon name="hub" size="s" />
+                    {s.autoDelegate ? 'Turn off auto-delegate' : 'Auto-delegate sub-sessions'}
+                  </button>
+                )}
+                {!isChild && (
+                  <button
+                    type="button"
+                    className="it"
+                    data-testid="menu-handoff"
+                    onClick={() => {
+                      setMenu(false);
+                      requestHandoff({ sessionId: s.id });
+                    }}
+                  >
+                    <Icon name="hub" size="s" />
+                    Hand off to another agent…
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="it"
+                  onClick={() => {
+                    setMenu(false);
+                    onClose(s.id);
+                  }}
+                >
+                  <Icon name="x" size="s" />
+                  Close session
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <div className="fill">
@@ -458,27 +393,37 @@ export function Chat({
             {items.length === 0 && s.state === 'starting' && (
               <div className="t3 sm ag-center">Starting {label}…</div>
             )}
-            {items.map(render)}
-            {myPerms.map((p, i) => (
-              <PermissionCard
-                key={p.id}
-                req={p}
-                provider={s.provider}
-                cwdLabel={wtLabel(s, repoPath)}
-                keys={i === 0}
-                onDenyWithNote={() => composer.current?.focus(`Tell ${label} why…`)}
-              />
-            ))}
-            <SpawnCards requests={spawnReqs} />
-            {working &&
-              myPerms.length === 0 &&
-              spawnReqs.length === 0 &&
-              !items.some((x, j) => j === lastIdx && x.kind !== 'user') && (
-                <div className="t3 sm row ag-working">
-                  <span className="dot run" />
-                  {s.statusLine ?? 'working'}
-                </div>
-              )}
+            <Timeline
+              items={items}
+              agent={{
+                provider: s.provider,
+                label,
+                model: s.model ? modelLabel(s.model, models ?? undefined) : undefined,
+              }}
+              rel={rel}
+              working={working && myPerms.length === 0 && spawnReqs.length === 0}
+              statusLine={s.statusLine}
+              renderItem={renderItem}
+              tools={{
+                ranUnasked: (id) => yolo.has(id),
+                inWorktree: inWt,
+                onRevert: (call, change) => setRevert({ call, change }),
+                onOpenReview: (call) => review((call.changes ?? []).map((c) => c.path)),
+                onOpenChild: onSelect,
+              }}
+            >
+              {myPerms.map((p, i) => (
+                <PermissionCard
+                  key={p.id}
+                  req={p}
+                  provider={s.provider}
+                  cwdLabel={wtLabel(s, repoPath)}
+                  keys={i === 0}
+                  onDenyWithNote={() => composer.current?.focus(`Tell ${label} why…`)}
+                />
+              ))}
+              <SpawnCards requests={spawnReqs} />
+            </Timeline>
           </div>
         </div>
       </div>
@@ -489,7 +434,7 @@ export function Chat({
         mode={s.mode}
         info={info}
         provider={s.provider}
-        model={s.model}
+        model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
         working={working && !isChild}
         disabled={isChild || signedOut || crashed}
         onSend={send}

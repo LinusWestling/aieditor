@@ -1,5 +1,5 @@
 import type { AgentBackendInfo, ApprovalMode, ProviderId } from '@aieditor/shared';
-import { forwardRef, type ReactNode, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, type ReactNode, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
 
@@ -37,6 +37,14 @@ export const Composer = forwardRef<
       ta.current?.focus();
     },
   }));
+  // Grow with the text (up to ~40% of the window), back to one line after sending.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the text changes
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, Math.max(120, window.innerHeight * 0.4))}px`;
+  }, [text]);
   const send = async () => {
     const t = text.trim();
     if (!t || p.disabled) return;
@@ -90,9 +98,11 @@ export const Composer = forwardRef<
         <ModePill mode={p.mode} onClick={() => setMenu((m) => !m)} />
         <span className="sp" />
         {p.picker ?? (
-          <span className="pill ghost sm" style={{ height: 26 }}>
+          <span className="pill ghost sm ag-cmp-agent" style={{ height: 26 }}>
             <Avatar provider={p.provider} size="s" />
-            <span className="xs t2">{p.model || p.info?.backend.replace(/-acp$/, '') || 'default'}</span>
+            <span className="xs t2 ell" title={p.model || 'CLI default model'}>
+              {p.model || p.info?.backend.replace(/-acp$/, '') || 'default'}
+            </span>
           </span>
         )}
         {p.working && p.onStop && (

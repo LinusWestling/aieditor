@@ -111,13 +111,16 @@ export function ToolCard({
   onRevert,
   onOpenReview,
   onOpenChild,
+  rel = (s) => s,
 }: {
   call: ToolCall;
+  /** Display rewrite for paths (repo-relative). */
+  rel?: (s: string) => string;
   /** Yolo: shell/network that ran without a prompt (ag-yolo). */
   ranUnasked: boolean;
   inWorktree: boolean;
-  onRevert: (call: ToolCall, change: FileChange) => void;
-  onOpenReview: () => void;
+  onRevert?: (call: ToolCall, change: FileChange) => void;
+  onOpenReview?: () => void;
   onOpenChild?: (id: string) => void;
 }) {
   const live = call.status === 'running' || call.status === 'pending';
@@ -142,18 +145,20 @@ export function ToolCard({
     );
     const first = changes[0] as FileChange;
     const revertable = changes.find((c) => c.revertible && c.patch);
-    body = first.patch ? <DiffLines rows={patchRows(first.patch)} /> : null;
+    body = first.patch ? <DiffLines rows={patchRows(first.patch, 10)} /> : null;
     hov = (
       <>
-        {revertable && (
+        {revertable && onRevert && (
           <button type="button" className="btn sm ghost" onClick={() => onRevert(call, revertable)}>
             <Icon name="undo" size="s" />
             Revert
           </button>
         )}
-        <button type="button" className="btn sm ghost" onClick={onOpenReview}>
-          Open in review
-        </button>
+        {onOpenReview && (
+          <button type="button" className="btn sm ghost" onClick={onOpenReview}>
+            Open in review
+          </button>
+        )}
       </>
     );
   } else if (call.kind === 'execute' || (call.output && live)) {
@@ -172,7 +177,7 @@ export function ToolCard({
     if (out && (live || expanded)) {
       body = (
         <div className={`out${expanded ? ' ag-out-x' : ''}`}>
-          {tail}
+          {rel(tail)}
           {live && <b> █</b>}
         </div>
       );
@@ -203,17 +208,20 @@ export function ToolCard({
     }
   }
 
-  const title =
+  const title = rel(
     call.kind === 'read' || call.kind === 'edit'
       ? (changes[0]?.path ?? call.locations?.[0]?.path ?? call.title)
-      : call.title;
+      : call.title,
+  );
   return (
     <div className={`tc${live ? ' live' : ''}`} data-testid="tool-card" data-kind={call.kind}>
       <div className="h">
         {live && <span className="dot run" />}
         {call.status === 'awaiting-permission' && <span className="dot wait" />}
         <KindLabel kind={call.kind} />
-        <span className="ttl">{title}</span>
+        <span className="ttl" title={title}>
+          {title}
+        </span>
         <span className="sp" />
         {hov && <span className="row hov">{hov}</span>}
         <span className="meta">{meta}</span>

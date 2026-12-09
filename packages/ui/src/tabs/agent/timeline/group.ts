@@ -1,0 +1,137 @@
+import type { ChatItem, ToolCall, ToolKind } from '@aieditor/shared';
+
+/**
+ * The timeline's plain event model is the shared `ChatItem[]` (any backend can feed it: ACP, Claude
+ * native, the hub). This file turns it into what the chat shows: user bubbles and agent turns, where
+ * finished work (tool calls, thoughts, the agent's in-between notes) folds into one summary row.
+ */
+
+export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+
+export type Part =
+  | { t: 'item'; item: ChatItem }
+  /** Finished work, collapsed into "Finished · 6 tool calls (3 read, 2 shell, 1 edit)". */
+  | { t: 'fold'; id: string; items: ChatItem[]; calls: ToolCall[] };
+
+export type Block =
+  | { t: 'user'; item: Extract<ChatItem, { kind: 'user' }> }
+  | { t: 'turn'; id: string; at: string; parts: Part[]; last: boolean };
+
+const DONE = new Set(['completed', 'failed', 'cancelled']);
+export const isFinished = (c: ToolCall) => DONE.has(c.status);
+
+/**
+ * @param active the newest turn is still running: its agent text stays visible (no jumpy folds while
+ * the user reads it); finished tool calls still fold.
+ */
+export function groupTimeline(items: ChatItem[], active = false): Block[] {
+  const out: Block[] = [];
+  let turn: ChatItem[] = [];
+  const flush = (last: boolean) => {
+    if (!turn.length) return;
+    const first = turn[0] as ChatItem;
+    out.push({ t: 'turn', id: first.id, at: first.at, parts: foldTurn(turn, last && active), last });
+    turn = [];
+  };
+  for (const it of items) {
+    if (it.kind === 'user') {
+      flush(false);
+      out.push({ t: 'user', item: it });
+    } else turn.push(it);
+  }
+  flush(true);
+  return out;
+}
+
+export function foldTurn(items: ChatItem[], active: boolean): Part[] {
+  // Agent text is an in-between note when a tool call follows it in the same turn.
+  let lastTool = -1;
+  items.forEach((it, i) => {
+    if (it.kind === 'tool') lastTool = i;
+  });
+  const foldable = (it: ChatItem, i: number) =>
+    (it.kind === 'tool' && isFinished(it.toolCall)) ||
+    it.kind === 'thought' ||
+    (!active && it.kind === 'agent' && !it.streaming && i < lastTool);
+  const parts: Part[] = [];
+  let run: ChatItem[] = [];
+  const end = () => {
+    const calls = run.filter((x): x is ToolItem => x.kind === 'tool').map((x) => x.toolCall);
+    if (calls.length >= 2 || (calls.length === 1 && run.length >= 2)) {
+      parts.push({ t: 'fold', id: `fold:${(run[0] as ChatItem).id}`, items: run, calls });
+    } else for (const item of run) parts.push({ t: 'item', item });
+    run = [];
+  };
+  items.forEach((it, i) => {
+    if (foldable(it, i)) run.push(it);
+    else {
+      end();
+      parts.push({ t: 'item', item: it });
+    }
+  });
+  end();
+  return parts;
+}
+
+const LABEL: Record<ToolKind, string> = {
+  read: 'read',
+  edit: 'edit',
+  delete: 'edit',
+  move: 'edit',
+  search: 'search',
+  execute: 'shell',
+  think: 'think',
+  fetch: 'fetch',
+  hub: 'hub',
+  agent: 'agent',
+  other: 'other',
+};
+
+/** "6 tool calls (3 read, 2 shell, 1 edit)", plus how many failed. */
+export function foldSummary(calls: ToolCall[]): { text: string; failed: number } {
+  const counts = new Map<string, number>();
+  for (const c of calls)
+    counts.set(LABEL[c.kind] ?? 'other', (counts.get(LABEL[c.kind] ?? 'other') ?? 0) + 1);
+  const kinds = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${n} ${k}`)
+    .join(', ');
+  const n = calls.length;
+  return {
+    text: `${n} tool call${n === 1 ? '' : 's'}${kinds ? ` (${kinds})` : ''}`,
+    failed: calls.filter((c) => c.status === 'failed').length,
+  };
+}
+
+/**
+ * Display paths relative to the repo: strips the session's checkout and the repo root, then shortens
+ * any remaining home directory to `~`. Applied to text only, never to what is sent back to the agent.
+ */
+export function makeRel(roots: Array<string | undefined>): (s: string) => string {
+  const rs = [
+    ...new Set(roots.filter((r): r is string => Boolean(r)).map((r) => r.replace(/[\\/]+$/, ''))),
+  ].sort((a, b) => b.length - a.length);
+  return (s: string) => {
+    if (!s) return s;
+    let out = s;
+    for (const r of rs) {
+      if (!out.includes(r)) continue;
+      out = out.split(`${r}/`).join('').split(`${r}\\`).join('');
+      // A bare root ("cd /Users/me/repo") becomes "."
+      out = out.replace(new RegExp(`${escapeRe(r)}(?=$|[\\s"'\`),:;])`, 'g'), '.');
+    }
+    return out.replace(/(^|[\s"'`(=:])\/(?:Users|home)\/[^/\s"'`]+(?=\/|$|[\s"'`)])/g, '$1~');
+  };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** "14:05", and the full date for a hover title. */
+export function timeLabel(at: string): { short: string; full: string } {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return { short: '', full: '' };
+  return {
+    short: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    full: d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }),
+  };
+}

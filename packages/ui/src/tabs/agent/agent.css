@@ -246,3 +246,492 @@ button.ag-picker {
   min-width: 0;
   cursor: pointer;
 }
+
+/* ── Chat timeline (timeline/Timeline.tsx): reads like a chat, not a log ───────────────────────── */
+.ag-scroll {
+  container-type: inline-size;
+  container-name: agchat;
+}
+.ag-tl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  min-width: 0;
+}
+.ag-tl > * {
+  min-width: 0;
+}
+.ag-bubble {
+  line-height: 1.6;
+  font-size: var(--t-md);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ag-user {
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  max-width: min(72ch, 86%);
+  min-width: 0;
+}
+.ag-bubble.me {
+  background: var(--me);
+  color: var(--me-tx);
+  padding: 9px 14px;
+  border-radius: 16px 16px 5px 16px;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+.ag-ts {
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 0.12s;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ag-user:hover .ag-ts,
+.ag-turn:hover > .ag-turn-h .ag-ts {
+  opacity: 1;
+}
+.ag-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.ag-turn-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 22px;
+}
+.ag-turn-h > .ag-ts {
+  margin-left: auto;
+}
+.ag-turn-bd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-left: 30px;
+  min-width: 0;
+}
+.ag-bubble.ag-agent {
+  align-self: flex-start;
+  max-width: min(72ch, 100%);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 5px 16px 16px 16px;
+  padding: 10px 15px;
+  color: var(--text);
+}
+.ag-sys {
+  align-self: center;
+  max-width: 72ch;
+}
+.ag-hubq {
+  margin: 0;
+  border-left: 2px solid var(--line-2);
+  padding: 6px 12px;
+}
+
+/* Finished work, folded per turn. */
+.ag-fold {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r2);
+  min-width: 0;
+}
+.ag-fold.open {
+  border-style: solid;
+}
+button.ag-fold-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+button.ag-fold-h:hover {
+  color: var(--text);
+}
+.ag-fold-t {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.ag-fold-bd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: 0 var(--s2) var(--s2);
+  min-width: 0;
+}
+
+/* Thoughts: one line, expand for the rest. */
+details.ag-thought {
+  min-width: 0;
+}
+details.ag-thought > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  font-style: italic;
+  min-width: 0;
+}
+details.ag-thought > summary::-webkit-details-marker {
+  display: none;
+}
+.ag-thought-bd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-style: italic;
+  padding: 4px 0 0 20px;
+}
+
+/* Streaming / working indicator. */
+.ag-typing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ag-dots {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.ag-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ac);
+  animation: ag-bounce 1.2s infinite ease-in-out;
+}
+.ag-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.ag-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes ag-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-dots i {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* Markdown (timeline/Markdown.tsx). */
+.ag-md {
+  min-width: 0;
+}
+.ag-md > :first-child {
+  margin-top: 0;
+}
+.ag-md > :last-child {
+  margin-bottom: 0;
+}
+.ag-md p,
+.ag-md ul,
+.ag-md ol,
+.ag-md blockquote,
+.ag-md .ag-md-code,
+.ag-md .ag-md-table {
+  margin: 0 0 0.7em;
+}
+.ag-md h1,
+.ag-md h2,
+.ag-md h3,
+.ag-md h4,
+.ag-md h5,
+.ag-md h6 {
+  margin: 1em 0 0.4em;
+  line-height: 1.3;
+  font-weight: 650;
+}
+.ag-md h1 {
+  font-size: var(--t-xl);
+}
+.ag-md h2 {
+  font-size: var(--t-lg);
+}
+.ag-md h3,
+.ag-md h4,
+.ag-md h5,
+.ag-md h6 {
+  font-size: var(--t-md);
+}
+.ag-md ul,
+.ag-md ol {
+  padding-left: 1.4em;
+}
+.ag-md li {
+  margin: 0.2em 0;
+}
+.ag-md li.task {
+  list-style: none;
+  margin-left: -1.2em;
+}
+.ag-md-chk {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 3px;
+}
+.ag-md-chk.on {
+  background: var(--ac);
+  border-color: var(--ac);
+}
+.ag-md code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0.05em 0.35em;
+  overflow-wrap: anywhere;
+}
+.ag-md a {
+  color: var(--ac-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.ag-md blockquote {
+  border-left: 3px solid var(--line-2);
+  padding: 0 0 0 12px;
+  color: var(--text-2);
+}
+.ag-md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1em 0;
+}
+.ag-md .ag-md-raw {
+  font-family: var(--mono);
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.ag-md-code {
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--code-bg);
+  overflow: hidden;
+  min-width: 0;
+}
+.ag-md-code-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ag-md-code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font: var(--t-sm) / 1.55 var(--mono);
+}
+.ag-md-code pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.ag-md-table {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.ag-md table {
+  border-collapse: collapse;
+  font-size: var(--t-sm);
+}
+.ag-md th,
+.ag-md td {
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.ag-md th {
+  background: var(--hover);
+  font-weight: 600;
+}
+
+/* Narrow chat column: drop the turn indent and side padding, let bubbles use the width. */
+@container agchat (max-width: 620px) {
+  .stream.ag-stream {
+    padding-left: var(--s3);
+    padding-right: var(--s3);
+  }
+  .ag-turn-bd {
+    padding-left: 0;
+  }
+  .ag-user {
+    max-width: 92%;
+  }
+}
+
+/* ── Layout that holds at any width down to ~700px ─────────────────────────────────────────────── */
+.ag-main {
+  min-width: 0;
+  container-type: inline-size;
+  container-name: agmain;
+}
+.ph.ag-ph {
+  height: auto;
+  min-height: 48px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.ph.ag-ph > * {
+  min-width: 0;
+}
+.ph.ag-ph .ttl {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.ph.ag-ph .ag-ph-meta {
+  flex: 0 1 auto;
+}
+.ph.ag-ph .chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container agmain (max-width: 640px) {
+  .ph.ag-ph .ag-ph-meta {
+    display: none;
+  }
+}
+.cmp.ag-cmp {
+  min-width: 0;
+}
+.cmp.ag-cmp textarea {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.cmp.ag-cmp .ft {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.cmp.ag-cmp .ft > * {
+  min-width: 0;
+}
+.ag-cmp-agent {
+  max-width: 220px;
+  min-width: 0;
+}
+.ag-agentpick {
+  min-width: 0;
+  max-width: 100%;
+}
+button.ag-picker {
+  min-width: 0;
+  max-width: 100%;
+}
+button.ag-picker > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.ag-agent-pop {
+  max-width: calc(100vw - 24px);
+  max-height: min(560px, 70vh);
+}
+.ag-agentrow .mi .stack {
+  min-width: 0;
+}
+/* Not enough room beside the menu: the model list opens inside it, under the harnesses. */
+@media (max-width: 960px) {
+  .ag-agent-pop {
+    overflow: auto;
+  }
+  .ag-agent-pop > .ag-model-pop {
+    position: static;
+    width: auto;
+    max-height: none;
+    box-shadow: none;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    margin-top: 4px;
+  }
+}
+.ag-prov {
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+.ag-prov .opt {
+  min-width: 0;
+}
+.modal .field > * {
+  min-width: 0;
+}
+.modal .field .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .modal .field {
+    grid-template-columns: 1fr;
+    gap: var(--s1);
+  }
+  .modal > .bd,
+  .modal > .hd,
+  .modal > .ft {
+    padding-left: var(--s4);
+    padding-right: var(--s4);
+  }
+}
+
+/* Header actions stay together on the right, also when the header wraps (their menus open leftwards). */
+.ph.ag-ph > .ag-ph-act {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+  max-width: 100%;
+}

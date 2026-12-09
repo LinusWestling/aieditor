@@ -1,0 +1,38 @@
+{
+  "name": "markdown",
+  "title": "Markdown answer after a run of tools",
+  "summary": "Reads, searches, a shell run and an edit with notes in between, then a GFM answer (headings, list, task list, table, code, link). Folds into one Finished row.",
+  "screens": ["ag-chat"],
+  "steps": [
+    { "type": "text", "text": "Let me look at how the chart is wired before changing anything." },
+    { "type": "read", "path": "package.json" },
+    { "type": "read", "path": "README.md" },
+    {
+      "type": "search",
+      "query": "TideChart",
+      "title": "grep -rn TideChart src",
+      "result": "src/chart/TideChart.tsx:3"
+    },
+    {
+      "type": "thought",
+      "text": "The chart reads stations once; the tests cover interpolation only.\nI should run them before editing."
+    },
+    { "type": "text", "text": "Now running the tests." },
+    {
+      "type": "execute",
+      "command": "npm test",
+      "output": ["", "> tide-table@0.3.0 test", " ✓ interpolate.test.ts (6)", " Test Files  1 passed (1)"],
+      "durationMs": 900
+    },
+    {
+      "type": "edit",
+      "path": "README.md",
+      "find": "## Run\n",
+      "replace": "## Run\n\nRun `npm test` before a release.\n"
+    },
+    {
+      "type": "text",
+      "text": "## Summary\n\n**Markdown files:** `README.md` now says to run the tests first.\n\n### What I checked\n\n- `package.json` scripts: `dev`, `test`\n- the chart entry point in `src/chart/TideChart.tsx`\n- [x] tests pass\n- [ ] screenshots not refreshed\n\n| File | Change |\n|:-----|-------:|\n| README.md | +2 |\n| src/chart/TideChart.tsx | none |\n\n```ts\n// interpolation used by the chart\nexport const cosine = (a: number, b: number, t: number) => a + ((b - a) * (1 - Math.cos(Math.PI * t))) / 2;\n```\n\n> Raw HTML stays text: <b>not bold</b>.\n\nDocs: [NOAA tides](https://tidesandcurrents.noaa.gov/)."
+    }
+  ]
+}
