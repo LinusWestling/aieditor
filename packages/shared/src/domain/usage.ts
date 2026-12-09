@@ -24,6 +24,12 @@ export interface ProviderUsage {
   /** false → render "n/a" (ag-usage-na). */
   available: boolean;
   login: { status: LoginStatus; method: LoginMethod | null; plan?: string };
+  /**
+   * Every installed backend of this provider with its own login, set only when there are two or more
+   * (Claude: native subscription and ACP API key; Gemini: Antigravity and Gemini CLI). `login` above is the
+   * one in use; the profile shows all of them so a signed-in subscription never reads as "API key".
+   */
+  logins?: { backend: BackendId; status: LoginStatus; method: LoginMethod | null; plan?: string }[];
   windows: UsageWindow[];
   context?: { usedTokens: number; limitTokens?: number };
   cache?: 'warm' | 'cold';

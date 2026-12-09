@@ -173,6 +173,11 @@ export class UsageStore {
       windows,
       updatedAt: new Date(last?.at ?? this.#since).toISOString(),
     };
+    const logins = PROVIDERS[provider].backends.flatMap((b) => {
+      const i = this.#login.get(b);
+      return i?.installed && i.login.status !== 'unknown' ? [{ backend: b, ...i.login }] : [];
+    });
+    if (logins.length > 1) out.logins = logins;
     const context = latest('context')?.v;
     if (context) out.context = context;
     const cache = latest('cache')?.v;

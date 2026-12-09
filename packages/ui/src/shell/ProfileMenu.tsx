@@ -1,4 +1,11 @@
-import { APP_NAME, PROVIDERS, type ProviderId, type ProviderUsage, type ThemePref } from '@aieditor/shared';
+import {
+  APP_NAME,
+  type BackendId,
+  PROVIDERS,
+  type ProviderId,
+  type ProviderUsage,
+  type ThemePref,
+} from '@aieditor/shared';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
 import { useAgents } from '../features/settings/useAgents.ts';
@@ -6,7 +13,7 @@ import { fmtMoney, roundPct } from '../features/usage/format.ts';
 import { Meter } from '../features/usage/UsagePanel.tsx';
 import { useUsage } from '../features/usage/useUsage.ts';
 import { useApp } from '../state/app.tsx';
-import { desktop } from '../state/desktop.ts';
+import { desktop, hint } from '../state/desktop.ts';
 import { overlays } from './overlays.ts';
 import { useUpdate } from './useUpdate.ts';
 
@@ -16,9 +23,46 @@ function loginChip(u: ProviderUsage | undefined): { text: string; icon: string; 
   if (!u || u.login.status === 'unknown') return { text: 'not detected', icon: 'help', ac: false };
   if (u.login.status === 'signed-out') return { text: 'not signed in', icon: 'lock', ac: false };
   if (u.login.status === 'expired') return { text: 'login expired', icon: 'warn', ac: false };
-  if (u.login.method === 'api-key') return { text: 'API key', icon: 'key', ac: false };
+  // An API key has no rate windows: when the CLI reports some, the method is not an API key, so claim nothing.
+  if (u.login.method === 'api-key' && !u.windows.some((w) => w.usedPct !== null))
+    return { text: 'API key', icon: 'key', ac: false };
+  if (u.login.method === 'api-key') return { text: 'signed in', icon: 'check', ac: false };
   if (u.login.method === 'native') return { text: 'native login', icon: 'lock', ac: true };
   return { text: 'signed in', icon: 'check', ac: false };
+}
+
+const BACKEND_SHORT: Partial<Record<BackendId, string>> = {
+  'claude-native': 'Native',
+  'claude-acp': 'ACP',
+  'antigravity-acp': 'Antigravity',
+  'gemini-cli-acp': 'Gemini CLI',
+};
+const METHOD_TEXT: Record<string, string> = {
+  'api-key': 'API key',
+  subscription: 'subscription',
+  native: 'subscription',
+  enterprise: 'enterprise',
+};
+
+/** One chip per signed-in backend when a provider has two (the one in use is highlighted), else one chip. */
+function loginChips(
+  u: ProviderUsage | undefined,
+): { key: string; text: string; icon: string; ac: boolean }[] {
+  const many = u?.logins;
+  if (!u || !many) return [{ key: 'one', ...loginChip(u) }];
+  return many.map((l) => {
+    const short = BACKEND_SHORT[l.backend] ?? l.backend;
+    const inUse = l.backend === u.backend;
+    if (l.status !== 'signed-in')
+      return { key: l.backend, text: `${short} · not signed in`, icon: 'lock', ac: false };
+    const method = l.method ? (METHOD_TEXT[l.method] ?? l.method) : 'signed in';
+    return {
+      key: l.backend,
+      text: `${short} · ${method}`,
+      icon: l.method === 'api-key' ? 'key' : 'check',
+      ac: inUse,
+    };
+  });
 }
 
 /** sh-profile (D31): providers with plan/login/usage, paired devices, theme, settings, updates, quit. */
@@ -69,7 +113,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
       </div>
       {ORDER.map((p) => {
         const u = usage.find((x) => x.provider === p);
-        const chip = loginChip(u);
+        const chips = loginChips(u);
         const w = u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? [];
         // Gemini is one provider with two backends (D32): show the one not in use.
         const alt =
@@ -86,9 +130,18 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
                 <b className="sm">{PROVIDERS[p].label}</b>
                 <span className="t3 xs ell">{u?.login.plan ?? ''}</span>
                 <span className="sp" />
-                <span className={`chip${chip.ac ? ' ac' : ''}`} style={{ height: 20 }}>
-                  <Icon name={chip.icon} size="s" />
-                  {chip.text}
+                <span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  {chips.map((chip) => (
+                    <span
+                      key={chip.key}
+                      className={`chip${chip.ac ? ' ac' : ''}`}
+                      style={{ height: 20 }}
+                      title={chips.length > 1 && chip.ac ? 'In use' : undefined}
+                    >
+                      <Icon name={chip.icon} size="s" />
+                      {chip.text}
+                    </span>
+                  ))}
                 </span>
               </div>
               {w.length > 0 ? (
@@ -186,7 +239,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           >
             <Icon name="gear" size="s" />
             <span className="sm">Settings</span>
-            <span className="kbd k">⌘,</span>
+            <span className="kbd k">{hint(',')}</span>
           </button>
           <button
             type="button"
@@ -212,7 +265,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           >
             <Icon name="power" size="s" />
             <span className="sm">Quit {APP_NAME}</span>
-            <span className="kbd k">{desktop?.platform === 'darwin' ? '⌘Q' : 'Ctrl Q'}</span>
+            <span className="kbd k">{hint('Q')}</span>
           </button>
         </>
       )}

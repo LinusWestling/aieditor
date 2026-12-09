@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { overlays, runCommand, useOverlays } from '../../shell/overlays.ts';
 import { useApp } from '../../state/app.tsx';
-import { desktop } from '../../state/desktop.ts';
+import { desktop, hint } from '../../state/desktop.ts';
 import { fuzzy } from './fuzzy.ts';
 
 export interface Command {
@@ -18,7 +18,6 @@ export interface Command {
 
 /** The ⌘K button in the top bar. */
 export function PaletteButton() {
-  const isMac = desktop?.platform === 'darwin' || /Mac/.test(navigator.platform);
   return (
     <button
       type="button"
@@ -28,7 +27,7 @@ export function PaletteButton() {
       onClick={() => overlays.setPalette(true)}
     >
       <Icon name="search" size="s" />
-      <span className="kbd">{isMac ? '⌘K' : 'Ctrl K'}</span>
+      <span className="kbd">{hint('K')}</span>
     </button>
   );
 }
@@ -174,7 +173,7 @@ function useCommands(status: GitStatus | undefined): Command[] {
         id: 'session.new',
         icon: 'plus',
         title: 'Session: New session…',
-        hint: '⌘N',
+        hint: hint('N'),
         run: () => {
           overlays.closeSettings();
           setTab('agent');
@@ -247,7 +246,7 @@ function useCommands(status: GitStatus | undefined): Command[] {
           id: 'settings',
           icon: 'gear',
           title: 'Settings',
-          hint: '⌘,',
+          hint: hint(','),
           run: () => overlays.openSettings('agents'),
         },
         {
@@ -286,7 +285,7 @@ function useCommands(status: GitStatus | undefined): Command[] {
           id: 'quit',
           icon: 'power',
           title: `Quit ${APP_NAME}`,
-          hint: '⌘Q',
+          hint: hint('Q'),
           run: () => overlays.setQuit(true),
         },
       );

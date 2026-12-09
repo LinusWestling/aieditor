@@ -23,3 +23,11 @@ export interface DesktopBridge {
 
 export const desktop: DesktopBridge | undefined = (window as unknown as { desktopBridge?: DesktopBridge })
   .desktopBridge;
+
+/** macOS (the desktop app's own platform, or a Mac browser): shortcuts show ⌘ there and Ctrl elsewhere. */
+export const isMac: boolean = desktop?.platform
+  ? desktop.platform === 'darwin'
+  : /Mac/.test(navigator.platform);
+
+/** A shortcut hint for the platform: `hint(',')` → "⌘," on macOS, "Ctrl ," elsewhere. */
+export const hint = (key: string): string => (isMac ? `⌘${key}` : `Ctrl ${key}`);
