@@ -1,4 +1,11 @@
-import type { ChatItem, SessionSummary, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared';
+import {
+  type ChatItem,
+  modelLabel,
+  type SessionSummary,
+  type ToolCall,
+  type ToolKind,
+  type ToolStatus,
+} from '@aieditor/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -225,5 +232,16 @@ describe('per-turn model', () => {
     ]);
     const turns = blocks.filter((b) => b.t === 'turn');
     expect(turns.map((b) => (b.t === 'turn' ? b.model : 'x'))).toEqual(['haiku', undefined]);
+  });
+});
+
+describe('modelLabel', () => {
+  it('names ids the backend did not list', () => {
+    expect(modelLabel('claude-opus-5-5', [])).toBe('Opus 5.5');
+    expect(modelLabel('claude-haiku-5-5-20261101', undefined)).toBe('Haiku 5.5');
+    expect(modelLabel('claude-fable-5', undefined)).toBe('Fable 5');
+    expect(modelLabel('haiku', undefined)).toBe('Haiku');
+    expect(modelLabel('gpt-codex-mini', undefined)).toBe('gpt-codex-mini');
+    expect(modelLabel('opus', [{ id: 'opus', label: 'Opus (latest)' }])).toBe('Opus (latest)');
   });
 });

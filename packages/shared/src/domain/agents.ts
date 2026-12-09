@@ -97,7 +97,18 @@ export const CLAUDE_MODEL_ALIASES: ModelOption[] = [
 /** Short label for a model id ("claude-opus-5-5" → as offered, else the id). */
 export function modelLabel(id: string | undefined, models: ModelOption[] | undefined): string {
   if (!id) return 'CLI default';
-  return models?.find((m) => m.id === id)?.label ?? id;
+  return models?.find((m) => m.id === id)?.label ?? prettyModel(id);
+}
+
+/**
+ * A model id the backend did not list (an older turn, another backend): "claude-opus-5-5" and
+ * "claude-opus-5-5-20261101" read "Opus 5.5", an alias "haiku" reads "Haiku"; anything else stays as is.
+ */
+function prettyModel(id: string): string {
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+  const c = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (c?.[1] && c[2]) return `${cap(c[1])} ${c[2]}${c[3] ? `.${c[3]}` : ''}`;
+  return /^[a-z]+$/.test(id) ? cap(id) : id;
 }
 
 export type SessionState = 'starting' | 'running' | 'waiting' | 'idle' | 'done' | 'error' | 'stopped';
