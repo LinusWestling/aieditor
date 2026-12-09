@@ -99,7 +99,9 @@ describe('hub spawn policy (ARCHITECTURE §4.4)', () => {
     expect(autoQueueable({ parent: root, provider: 'codex', ...at })).toBe(true);
     expect(autoQueueable({ parent: root, provider: 'codex', runningChildren: 3, limits })).toBe(false);
     expect(autoQueueable({ parent: root, provider: 'kimi', ...at })).toBe(false);
-    expect(autoQueueable({ parent: { depth: 0, autoDelegate: false }, provider: 'codex', ...at })).toBe(false);
+    expect(autoQueueable({ parent: { depth: 0, autoDelegate: false }, provider: 'codex', ...at })).toBe(
+      false,
+    );
     expect(autoQueueable({ parent: { depth: 2, autoDelegate: true }, provider: 'codex', ...at })).toBe(false);
   });
 

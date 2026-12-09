@@ -83,9 +83,7 @@ function limitReason(i: SpawnCheckInput): string | null {
 
 /** True when a new child of this parent would have to wait for a free slot. */
 export function atLimit(i: Pick<SpawnCheckInput, 'runningChildren' | 'treeRunning' | 'limits'>): boolean {
-  return (
-    i.runningChildren >= i.limits.maxRunningChildren || (i.treeRunning ?? 0) >= i.limits.maxRunningTotal
-  );
+  return i.runningChildren >= i.limits.maxRunningChildren || (i.treeRunning ?? 0) >= i.limits.maxRunningTotal;
 }
 
 export function checkSpawn(i: SpawnCheckInput): SpawnDecision {

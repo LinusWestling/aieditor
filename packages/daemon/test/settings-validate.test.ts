@@ -221,6 +221,8 @@ describe('settings.json recovery', () => {
     };
     expect(await load({ maxDepth: 2, maxRunningChildren: 4 })).toEqual(DEFAULT_SETTINGS.hub);
     expect((await load({ maxDepth: 2, maxRunningChildren: 3 })).maxRunningChildren).toBe(3);
-    expect((await load({ maxDepth: 2, maxRunningChildren: 4, maxRunningTotal: 8 })).maxRunningChildren).toBe(4);
+    expect((await load({ maxDepth: 2, maxRunningChildren: 4, maxRunningTotal: 8 })).maxRunningChildren).toBe(
+      4,
+    );
   });
 });
