@@ -136,6 +136,7 @@ function Group({
 
 /** The changed-files list: Staged / Changes groups with per-file stage checkboxes (cr-diff). */
 export function ChangesList({
+  filter = '',
   status,
   staged,
   unstaged,
@@ -146,6 +147,7 @@ export function ChangesList({
   onStageAll,
   onUnstageAll,
 }: {
+  filter?: string;
   status: GitStatus;
   staged: GitDiffFile[] | undefined;
   unstaged: GitDiffFile[] | undefined;
@@ -156,8 +158,13 @@ export function ChangesList({
   onStageAll: () => void;
   onUnstageAll: () => void;
 }) {
-  const stg = stagedEntries(status).sort((a, b) => a.path.localeCompare(b.path));
-  const uns = unstagedEntries(status).sort((a, b) => a.path.localeCompare(b.path));
+  const hit = (e: GitStatusEntry) => !filter || e.path.toLowerCase().includes(filter);
+  const stg = stagedEntries(status)
+    .filter(hit)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const uns = unstagedEntries(status)
+    .filter(hit)
+    .sort((a, b) => a.path.localeCompare(b.path));
   const sd = new Map(staged?.map((f) => [f.path, f]));
   const ud = new Map(unstaged?.map((f) => [f.path, f]));
   const paths = (e: GitStatusEntry) => (e.origPath ? [e.path, e.origPath] : [e.path]);

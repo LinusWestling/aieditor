@@ -13,6 +13,7 @@ const ROWS: Array<[string, string]> = [
   ['E', 'Edit the file / back to the diff'],
   [hint('S'), 'Save (in the editor)'],
   [hint('K'), 'Command palette'],
+  ['/', 'Filter the file list'],
   ['?', 'This list'],
 ];
 

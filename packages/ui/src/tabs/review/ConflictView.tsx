@@ -108,7 +108,8 @@ export function ConflictView({
     setResult(file.merged);
     setRev((r) => r + 1);
     setCur(0);
-    setJump(null);
+    const first = parseConflicts(file.merged)[0];
+    setJump(first ? first.start + 1 : null);
   }, [loadedPath]);
 
   const blocks = useMemo(() => parseConflicts(result), [result]);
@@ -131,7 +132,11 @@ export function ConflictView({
   };
   const take = (t: 'ours' | 'theirs' | 'both') => {
     if (!block) return;
-    apply(takeBlock(result, idx, t));
+    const next = takeBlock(result, idx, t);
+    const rest = parseConflicts(next);
+    const at = rest[Math.min(idx, rest.length - 1)];
+    setJump(at ? at.start + 1 : null);
+    apply(next);
   };
   const go = (d: number) => {
     if (blocks.length === 0) return;

@@ -145,7 +145,13 @@ export function EditorPane({
   const lang = useMemo(() => languageFor(path).name, [path]);
   if (error) return <div className="empty t3 sm">{error}</div>;
   if (!file) return <div className="empty t3 sm">Loading…</div>;
-  if (file.binary) return <div className="empty t3 sm">Binary or very large file: not editable here.</div>;
+  if (file.binary)
+    return (
+      <div className="empty t3 sm" style={{ flexDirection: 'column', gap: 'var(--s2)' }}>
+        <span>This is a binary or very large file, so it can't be edited here.</span>
+        <span className="xs">Use the Preview tab to look at it.</span>
+      </div>
+    );
   const eol = text.includes('\r\n') ? 'CRLF' : 'LF';
   return (
     <>

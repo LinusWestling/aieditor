@@ -44,3 +44,6 @@ button.frow:hover:not(:disabled) {
 .brow>.it{flex:1;min-width:0}
 .brow:is(:hover,:focus-within) .hov{opacity:1}
 .pop .it.kb{background:var(--hover);box-shadow:inset 0 0 0 1px var(--ac-line)}
+
+.ffilter{width:100%;height:var(--ctl-sm);margin:0 0 var(--s2);padding:0 var(--s2);border-radius:var(--r1);border:1px solid var(--line);background:transparent;color:var(--text);font-size:var(--t-xs);box-sizing:border-box}
+.ffilter:focus{outline:none;border-color:var(--ac)}

@@ -52,7 +52,10 @@ html[data-theme=light] .btn{border-radius:999px}
 .btn.icon{width:var(--ctl);padding:0}.btn.icon.sm{width:var(--ctl-sm)}
 .btn.block{width:100%}
 .btn .k{font:10.5px var(--mono);opacity:.65;margin-left:2px}
-.btn.dis{opacity:.42;cursor:default}
+.btn.dis,.btn:disabled{opacity:.42;cursor:default;filter:saturate(.6)}
+.btn:disabled:hover{background:var(--btn)}
+.btn.ghost:disabled:hover{background:transparent;color:var(--text-2)}
+.btn.pri:disabled:hover{background:var(--ac)}
 .chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 var(--s2);border-radius:999px;font-size:var(--t-xs);background:var(--btn);border:var(--btn-bd);white-space:nowrap;color:var(--text-2);flex:none}
 html[data-theme=light] .chip{background:#fff;box-shadow:0 1px 2px #1a1f4d14,0 3px 8px -4px #1a1f4d26}
 .chip.ac{background:var(--ac-soft);border:1px solid var(--ac-line);color:var(--ac-text)}

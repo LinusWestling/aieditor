@@ -17,6 +17,7 @@ import { BaseList, ChangesList, type Selection, stagedEntries, unstagedEntries }
 import { pushToast } from './gitToast.tsx';
 import { LogView } from './LogView.tsx';
 import { MergeModal } from './MergeModal.tsx';
+import { PromptModal } from './PromptModal.tsx';
 import { ReviewBar, type View } from './ReviewBar.tsx';
 import { ShortcutsModal } from './ShortcutsModal.tsx';
 import { StashModal } from './StashModal.tsx';
@@ -38,7 +39,7 @@ import { WorktreeBanner } from '../../features/worktrees/WorktreeBanner.tsx';
 
 type Screen = 'review' | 'log';
 type Sidebar = 'changes' | 'base' | 'files';
-type Modal = null | 'stash' | 'merge' | 'keys' | { discard: DiscardTarget };
+type Modal = null | 'stash' | 'merge' | 'keys' | 'newbranch' | { discard: DiscardTarget };
 
 const VIEW_KEY = `${APP_NAME}.reviewView`;
 const readView = (): View => {
@@ -136,6 +137,7 @@ export function ReviewTab({
   const [sidebar, setSidebar] = useState<Sidebar>('changes');
   const [view, setViewState] = useState<View>(readView);
   const [wrap, setWrapState] = useState<boolean>(readWrap);
+  const [filter, setFilter] = useState('');
   const [sel, setSel] = useState<Selection | null>(null);
   // A request from another tab to open files on a side (see openInReview).
   const [want, setWant] = useState<ReviewOpen | null>(takeReviewOpen);
@@ -214,9 +216,11 @@ export function ReviewTab({
 
   const stagedList = useMemo(() => (status ? stagedEntries(status) : []), [status]);
   const unstagedList = useMemo(() => (status ? unstagedEntries(status) : []), [status]);
+  const fq = filter.trim().toLowerCase();
   const items = useMemo(() => {
+    const keep = (x: { path: string }) => !fq || x.path.toLowerCase().includes(fq);
     if (sidebar === 'base') {
-      return (baseDiff.files ?? []).map((f) => ({
+      return (baseDiff.files ?? []).filter(keep).map((f) => ({
         path: f.path,
         side: 'base' as const,
         letter: stateLetter(f.status),
@@ -224,18 +228,18 @@ export function ReviewTab({
       }));
     }
     return [
-      ...stagedList.map((e) => ({
+      ...stagedList.filter(keep).map((e) => ({
         path: e.path,
         side: 'staged' as const,
         letter: stateLetter(e.index),
         cls: stateClass(e.index),
       })),
-      ...unstagedList.map((e) => {
+      ...unstagedList.filter(keep).map((e) => {
         const st = e.index === 'untracked' ? 'untracked' : e.worktree;
         return { path: e.path, side: 'unstaged' as const, letter: stateLetter(st), cls: stateClass(st) };
       }),
     ];
-  }, [sidebar, baseDiff.files, stagedList, unstagedList]);
+  }, [sidebar, baseDiff.files, stagedList, unstagedList, fq]);
 
   // Keep a valid selection: same file on the other side after staging, else the first file.
   useEffect(() => {
@@ -405,6 +409,10 @@ export function ReviewTab({
       const t = e.target as HTMLElement | null;
       if (document.querySelector('.veil')) return;
       if (t?.closest('input,textarea,select,[contenteditable="true"],.cm-editor,.pop,.xterm,[role=dialog]')) {
+        if (e.key === 'Escape' && t.matches('[data-testid=file-filter]')) {
+          if ((t as HTMLInputElement).value) setFilter('');
+          else t.blur();
+        }
         if (e.key === 'Escape' && t.matches('[data-testid=commit-message]')) {
           t.blur();
           (
@@ -475,6 +483,11 @@ export function ReviewTab({
           n.focus();
           n.scrollIntoView({ block: 'nearest' });
           return e.preventDefault();
+        }
+        case '/': {
+          const f = document.querySelector<HTMLInputElement>('[data-testid=file-filter]');
+          if (!f) return;
+          return handled(() => f.focus());
         }
         case '?':
           return handled(() => setModal('keys'));
@@ -565,6 +578,19 @@ export function ReviewTab({
         <StashModal changedCount={status.entries.length} run={run} onClose={() => setModal(null)} />
       )}
       {modal === 'keys' && <ShortcutsModal onClose={() => setModal(null)} />}
+      {modal === 'newbranch' && (
+        <PromptModal
+          title="New branch from here"
+          label="Name"
+          placeholder="feat/my-branch"
+          confirm="Create & switch"
+          onClose={() => setModal(null)}
+          onSubmit={async (name) => {
+            setModal(null);
+            await run('git.branch.create', { name, checkout: true });
+          }}
+        />
+      )}
       {modal === 'merge' && <MergeModal current={branchName} run={run} onClose={() => setModal(null)} />}
       {modal && typeof modal === 'object' && 'discard' in modal && (
         <DiscardModal
@@ -770,7 +796,29 @@ export function ReviewTab({
                         Working tree clean
                       </div>
                     )}
+                    {(changedCount >= 5 || filter) && (
+                      <input
+                        className="ffilter"
+                        data-testid="file-filter"
+                        placeholder="Filter files  /"
+                        aria-label="Filter changed files"
+                        value={filter}
+                        onChange={(e) => setFilter(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                            e.preventDefault();
+                            (document.querySelector('[data-testid=file-row]') as HTMLElement | null)?.focus();
+                          }
+                        }}
+                      />
+                    )}
+                    {fq && items.length === 0 && (
+                      <div className="t3 sm" style={{ padding: 'var(--s2)' }}>
+                        No changed file matches “{filter.trim()}”.
+                      </div>
+                    )}
                     <ChangesList
+                      filter={fq}
                       status={status}
                       staged={staged.files}
                       unstaged={unstaged.files}
@@ -795,6 +843,19 @@ export function ReviewTab({
       )}
       <section className="panel grow" style={{ position: 'relative' }} data-testid="review-tab">
         {repo.isWorktree && <WorktreeBanner repo={repo} />}
+        {status.branch.branch === null && (
+          <div className="banner warn" data-testid="detached-banner">
+            <Icon name="warn" size="s" />
+            <span className="ell">
+              Detached HEAD{head?.oid ? ` at ${head.oid.slice(0, 7)}` : ''}: commits made here belong to no
+              branch.
+            </span>
+            <span className="sp" />
+            <button type="button" className="btn sm" onClick={() => setModal('newbranch')}>
+              Create branch…
+            </button>
+          </div>
+        )}
         {bar(titleNode, { view: sidebar === 'files' ? 'edit' : effView, extra: discardBtn })}
         {mainBody}
         {narrow && sidebar === 'changes' && !status.clean && (
