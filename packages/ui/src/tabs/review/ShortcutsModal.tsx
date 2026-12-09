@@ -14,6 +14,8 @@ const ROWS: Array<[string, string]> = [
   [hint('S'), 'Save (in the editor)'],
   [hint('K'), 'Command palette'],
   ['/', 'Filter the file list'],
+  ['→  /  ←', 'In the file tree: open / close a folder, step in / to the parent'],
+  ['S  on a folder', 'Stage or unstage everything in the folder'],
   ['?', 'This list'],
 ];
 
