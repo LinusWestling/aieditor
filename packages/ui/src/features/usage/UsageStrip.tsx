@@ -137,6 +137,12 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
   const [open, setOpen] = useState(false);
   const [hintGone, setHintGone] = useState<string | null>(() => localStorage.getItem(HINT_KEY));
   const handoff = useHandoff();
+  // The command palette's "Usage: Show every provider".
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<{ id: string }>).detail?.id === 'usage.open' && setOpen(true);
+    window.addEventListener('app:command', on);
+    return () => window.removeEventListener('app:command', on);
+  }, []);
 
   const session: SessionSummary | undefined = snap.sessions.find((s) => s.id === sessionId);
   const prov = provider ?? session?.provider ?? 'claude';

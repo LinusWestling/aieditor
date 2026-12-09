@@ -54,7 +54,8 @@ export function ApprovalsSettings() {
           </thead>
           <tbody>
             {BACKENDS.map((b) => {
-              const mapping = agents?.find((a) => a.backend === b)?.modes ?? STATIC_MODES[b];
+              const detected = agents?.find((a) => a.backend === b)?.modes;
+              const mapping = detected?.length ? detected : STATIC_MODES[b];
               const own = settings.backends[b]?.defaultMode;
               const effective = resolveDefaultMode(settings, b);
               const nativeOf = (m: ApprovalMode) => mapping.find((x) => x.mode === m);

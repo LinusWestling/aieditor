@@ -43,6 +43,7 @@ html[data-theme=light] .seg>button{border-radius:999px}
 /* Settings pages (W7) */
 .sh3{margin-top:var(--s3);font-size:var(--t-lg);font-weight:650;display:flex;align-items:center;gap:var(--s2)}
 .settings-body{padding:var(--s4) var(--s8);gap:var(--s2);max-width:880px;display:flex;flex-direction:column}
+.settings-body .tbl th,.settings-body .tbl td{padding-inline:var(--s2)}
 select.pill{appearance:none;-webkit-appearance:none;padding:0 var(--s3);color:var(--text);font:inherit;font-size:var(--t-xs);cursor:pointer}
 .snav{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:var(--s2);height:30px;padding:0 var(--s3);border-radius:var(--r1);cursor:pointer;color:var(--text)}
 .snav:hover{background:var(--hover)}.snav.on{background:var(--sel);box-shadow:var(--sel-ring)}

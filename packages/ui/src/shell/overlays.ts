@@ -43,6 +43,7 @@ export type AppCommand =
   | { id: 'session.new' }
   | { id: 'session.select'; sessionId: string }
   | { id: 'git.merge' }
+  | { id: 'usage.open' }
   | { id: 'file.open'; path: string };
 
 export const runCommand = (cmd: AppCommand): void => {

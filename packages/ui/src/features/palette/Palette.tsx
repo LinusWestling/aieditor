@@ -237,6 +237,13 @@ function useCommands(status: GitStatus | undefined): Command[] {
           run: () => overlays.openSettings('remote'),
         },
         {
+          id: 'usage',
+          icon: 'gauge',
+          title: 'Usage: Show every provider',
+          keywords: 'limits quota tokens context cache',
+          run: () => runCommand({ id: 'usage.open' }),
+        },
+        {
           id: 'settings',
           icon: 'gear',
           title: 'Settings',
