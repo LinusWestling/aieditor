@@ -51,6 +51,10 @@ export function NativeSessionView({
   }, [hidden]);
 
   const tools = useMemo(() => items.flatMap((it) => (it.kind === 'tool' ? [it.toolCall] : [])), [items]);
+  const failed = useMemo(() => failedPrompt(items), [items]);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const resend = (text: string) =>
+    api.call('session.prompt', { sessionId: s.id, text }).catch((e: Error) => toast(e.message, 'error'));
 
   const respond = (p: PermissionRequest, optionId: string) =>
     api
@@ -82,6 +86,35 @@ export function NativeSessionView({
             </button>
           )}
         </div>
+        {failed && failed.id !== dismissed && (
+          <div className="banner warn native-notice" role="alert" data-testid="native-notice">
+            <Icon name="warn" size="s" />
+            <span className="ell" style={{ flex: 1 }}>
+              {failed.text}
+            </span>
+            {failed.prompt !== undefined && (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  setDismissed(failed.id);
+                  void resend(failed.prompt as string);
+                }}
+              >
+                <Icon name="send" size="s" />
+                Send again
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn icon sm ghost"
+              title="Dismiss"
+              onClick={() => setDismissed(failed.id)}
+            >
+              <Icon name="x" size="s" />
+            </button>
+          </div>
+        )}
         <div className="fill native-term">
           {!desktop ? (
             <div className="empty t3 sm">
@@ -466,7 +499,8 @@ interface ChangedFile {
 function changedFiles(tools: ToolCall[]): ChangedFile[] {
   const by = new Map<string, ChangedFile>();
   for (const t of tools) {
-    if (t.status === 'failed' || t.status === 'cancelled') continue;
+    // Only edits that happened: a pending call's changes are a proposal awaiting approval.
+    if (t.status !== 'completed') continue;
     for (const c of t.changes ?? []) {
       const cur = by.get(c.path);
       // A change with a patch that is no longer revertible was reverted (session.revertEdit).
@@ -516,4 +550,28 @@ function stateDot(s: SessionState): string {
     error: 'err',
     stopped: 'done',
   }[s];
+}
+
+/**
+ * A prompt the gate did not deliver (ARCHITECTURE §4.3): the registry records it as a system error
+ * right after its user item. Nothing else shows it in native mode, where the terminal is the chat.
+ * Other errors since the last prompt show too, without Send again.
+ */
+function failedPrompt(items: ChatItem[]): { id: string; text: string; prompt?: string } | null {
+  let u = -1;
+  for (let i = items.length - 1; i >= 0; i--)
+    if (items[i]?.kind === 'user') {
+      u = i;
+      break;
+    }
+  const after = items[u + 1];
+  if (u >= 0 && after?.kind === 'system' && after.level === 'error') {
+    const user = items[u] as Extract<ChatItem, { kind: 'user' }>;
+    return { id: after.id, text: `Not sent: ${after.text}`, prompt: user.text };
+  }
+  for (let i = items.length - 1; i > u; i--) {
+    const it = items[i];
+    if (it?.kind === 'system' && it.level === 'error') return { id: it.id, text: it.text };
+  }
+  return null;
 }
