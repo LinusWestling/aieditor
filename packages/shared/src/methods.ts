@@ -461,11 +461,15 @@ export const METHODS = {
   'skills.list': def<SkillInfo[]>()(z.object({ repoId: repoId.optional() }).strict(), 'device'),
   /** Link one skill folder into the checkout's `.claude/skills` (a symlink; junction on Windows). Never overwrites a real folder. */
   'skills.link': def<SkillInfo[]>()(
-    z.object({ repoId: repoId.optional(), name: z.string().min(1).max(64), scope: z.enum(['user', 'repo']) }).strict(),
+    z
+      .object({ repoId: repoId.optional(), name: z.string().min(1).max(64), scope: z.enum(['user', 'repo']) })
+      .strict(),
     'desktop',
   ),
   'skills.unlink': def<SkillInfo[]>()(
-    z.object({ repoId: repoId.optional(), name: z.string().min(1).max(64), scope: z.enum(['user', 'repo']) }).strict(),
+    z
+      .object({ repoId: repoId.optional(), name: z.string().min(1).max(64), scope: z.enum(['user', 'repo']) })
+      .strict(),
     'desktop',
   ),
   'skills.instructions': def<InstructionFileInfo[]>()(repoOnly, 'device'),

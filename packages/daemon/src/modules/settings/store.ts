@@ -1,6 +1,8 @@
+import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_APPROVAL_MODE, HUB_LIMITS, type Settings } from '@aieditor/shared';
-import { readJson, writeJson } from '../../core/jsonFile.ts';
+import { writeJson } from '../../core/jsonFile.ts';
+import { applyPatch, normalizeStored } from './validate.ts';
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -17,30 +19,61 @@ export const DEFAULT_SETTINGS: Settings = {
 /** App settings in `<dataDir>/settings.json`. Never touches the CLIs' own config files (D34). */
 export class SettingsStore {
   #file: string;
-  #value: Settings = DEFAULT_SETTINGS;
+  #value: Settings = structuredClone(DEFAULT_SETTINGS);
+  #queue: Promise<unknown> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.#file = path.join(dataDir, 'settings.json');
   }
 
+  /** Read the file. A corrupt one is moved to `settings.json.bad-<timestamp>` and defaults are used. */
   async load(): Promise<Settings> {
-    const stored = await readJson<Partial<Settings>>(this.#file, {});
-    this.#value = { ...DEFAULT_SETTINGS, ...stored };
+    let raw: string | null = null;
+    try {
+      raw = await readFile(this.#file, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+    if (raw === null) {
+      this.#value = structuredClone(DEFAULT_SETTINGS);
+      return this.#value;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+        throw new SyntaxError('not an object');
+    } catch {
+      await this.#backup();
+      this.#value = structuredClone(DEFAULT_SETTINGS);
+      return this.#value;
+    }
+    this.#value = normalizeStored(parsed, DEFAULT_SETTINGS);
     return this.#value;
+  }
+
+  async #backup(): Promise<void> {
+    await mkdir(path.dirname(this.#file), { recursive: true });
+    await rename(this.#file, `${this.#file}.bad-${Date.now()}`).catch(() => undefined);
   }
 
   get(): Settings {
     return this.#value;
   }
 
-  /** Shallow merge of known top-level keys. Workstream "settings" adds per-key validation. */
-  async patch(patch: Record<string, unknown>): Promise<Settings> {
-    const next: Settings = { ...this.#value };
-    for (const [k, v] of Object.entries(patch)) {
-      if (k in DEFAULT_SETTINGS) (next as unknown as Record<string, unknown>)[k] = v;
-    }
-    this.#value = next;
-    await writeJson(this.#file, next);
-    return next;
+  /**
+   * Validate and apply a patch (see `applyPatch`), then persist atomically.
+   * Throws `bad_request` for unknown keys and invalid values; nothing changes then.
+   */
+  patch(patch: Record<string, unknown>): Promise<Settings> {
+    const run = async (): Promise<Settings> => {
+      const next = applyPatch(this.#value, patch);
+      await writeJson(this.#file, next);
+      this.#value = next;
+      return next;
+    };
+    const result = this.#queue.then(run);
+    this.#queue = result.catch(() => undefined);
+    return result;
   }
 }

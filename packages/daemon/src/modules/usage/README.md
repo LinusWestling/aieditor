@@ -1,0 +1,51 @@
+# modules/usage (W7)
+
+Usage and limits per provider (D30, D35, ARCHITECTURE §6). Only what a CLI reports is shown; a missing
+value is omitted or `null` and nothing is estimated.
+
+| File | Role |
+|---|---|
+| `claude-statusline.ts` | `parseClaudeStatusLine(json)` and `claudeStatusLineSetting({ sessionId, dataDir, cwd? })` for W3's `--settings` file |
+| `statuslineShim.ts` | `STATUSLINE_SHIM_SOURCE` (the `usage-statusline.mjs` wrapper, as a string so it survives bundling) and `ensureShim(dataDir)` |
+| `claude-watcher.ts` | watches `<dataDir>/usage/claude/<sessionId>.json` drop files |
+| `acp.ts` | `readAcpUsage(raw, backend)`: tolerant readers for `BackendSink.usage(raw)` |
+| `envelope.ts` | `usageEnvelopeSchema` / `UsageEnvelope`: the generic envelope below |
+| `store.ts` | `UsageStore`: aggregation, `limitHit`, expiry, `usage.updated` (changed only, ≤ 4/s per provider) |
+
+## Claude status line
+
+W3 merges `claudeStatusLineSetting(...)` as `statusLine` into the session's `--settings` file. It runs
+`node "<dataDir>/usage/bin/usage-statusline.mjs" --data-dir "<dataDir>" --session "<sessionId>"`, which writes
+Claude's JSON to the drop dir first and then runs the user's own `statusLine` (read-only, Claude's precedence,
+5 s timeout), relaying its stdout and exit code. See `docs/handover/W7-usage-source.md`.
+
+## Raw shapes `readAcpUsage` accepts
+
+- ACP `usage_update`: `{ sessionUpdate: 'usage_update', used, size, cost?: { amount, currency } }` (also wrapped in `{ update }`)
+- Codex rate limits: `{ rateLimits: { primary, secondary } }` or unwrapped; each `{ usedPercent, windowDurationMins, resetsAt }` (`resetsAt` Unix seconds or ISO)
+- Token counts: `{ usage: { inputTokens | promptTokenCount | totalTokens } }` → context only
+- Limit hit: `{ limitHit: { windowId?, message?, retryAfter? | resetsAt? } }`, or a rate-limit error (`code`/`status` 429, or `type`/`kind` naming a rate/usage limit or quota) with `message` and `retryAfter` (seconds) or `resetsAt`
+- The generic envelope (below)
+
+Per backend: `kimi-acp` is always dropped (n/a). `gemini-cli-acp` keeps only context and limit hits. Spend is
+shown only when the backend's login method is `api-key`.
+
+## Generic envelope (mock agent, W0)
+
+The mock agent emits exactly this through the ACP persona channel; import `UsageEnvelope` from `envelope.ts`
+or copy it. Every field but `kind` is optional; omit what the persona does not report.
+
+```ts
+{
+  kind: 'usage',
+  windows?: { id: string; label: string; usedPct: number | null; resetsAt?: string | number }[],
+  context?: { usedTokens: number; limitTokens?: number },
+  cache?: 'warm' | 'cold',
+  spend?: { session?: number; today?: number; month?: number; budget?: number; currency: string },
+  limitHit?: { windowId?: string; resetsAt?: string | number; message?: string },
+}
+```
+
+`resetsAt` is ISO or Unix seconds/ms. A window at ≥ 100 % with a future `resetsAt` also sets `limitHit`.
+Windows whose `resetsAt` has passed are dropped; `limitHit` clears when its reset passes or a later report
+without one arrives.

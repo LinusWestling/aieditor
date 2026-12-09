@@ -1,6 +1,8 @@
 import type { DaemonContext } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
+import { registerFirstRun } from './discover.ts';
 
+/** settings.get/set, plus the first-run `repo.discover` and `repo.init` (the repos module is scaffold-owned). */
 export function registerSettings(router: Router, ctx: DaemonContext): void {
   router.register('settings.get', () => ctx.settings.get());
   router.register('settings.set', async ({ patch }) => {
@@ -8,4 +10,5 @@ export function registerSettings(router: Router, ctx: DaemonContext): void {
     ctx.bus.emit('settings.changed', next);
     return next;
   });
+  registerFirstRun(router, ctx);
 }

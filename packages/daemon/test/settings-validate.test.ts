@@ -1,0 +1,212 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { HUB_LIMITS } from '@aieditor/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, SettingsStore } from '../src/modules/settings/store.ts';
+import { type Harness, makeHarness } from './skills-harness.ts';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await makeHarness();
+});
+afterEach(() => h.cleanup());
+
+const set = (patch: Record<string, unknown>) => h.call('settings.set', { patch });
+const bad = async (patch: Record<string, unknown>, mention: string) => {
+  const before = h.ctx.settings.get();
+  const r = await set(patch);
+  expect(r).toMatchObject({ ok: false, error: { code: 'bad_request' } });
+  if (!r.ok) expect(r.error.message).toContain(mention);
+  expect(h.ctx.settings.get()).toEqual(before);
+};
+
+describe('settings.set validation', () => {
+  it('starts from the defaults', async () => {
+    expect(await h.rpc('settings.get')).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('accepts valid values for every key and persists them', async () => {
+    const patch = {
+      theme: 'dark',
+      onboarded: true,
+      defaultMode: 'plan',
+      perProviderMode: { claude: 'ask', kimi: 'yolo' },
+      backends: {
+        'codex-acp': { enabled: true, command: '/usr/local/bin/codex-acp --x', defaultMode: 'plan' },
+      },
+      usageWarnPct: 75,
+      hub: { maxDepth: 1, maxRunningChildren: 2 },
+      worktreeRoot: '/Users/me/worktrees',
+      remote: { provider: 'tailscale', hostname: 'studio.tailnet.ts.net' },
+    };
+    const r = await set(patch);
+    expect(r).toMatchObject({ ok: true });
+    expect(h.ctx.settings.get()).toEqual(patch);
+    expect(JSON.parse(await readFile(path.join(h.dataDir, 'settings.json'), 'utf8'))).toEqual(patch);
+    expect(h.events.filter((e) => e.topic === 'settings.changed')).toHaveLength(1);
+  });
+
+  it('accepts sibling and Windows absolute worktree roots', async () => {
+    expect((await set({ worktreeRoot: 'C:\\work\\trees' })).ok).toBe(true);
+    expect((await set({ worktreeRoot: 'sibling' })).ok).toBe(true);
+  });
+
+  it.each([
+    ['theme', { theme: 'blue' }],
+    ['onboarded', { onboarded: 'yes' }],
+    ['defaultMode', { defaultMode: 'auto' }],
+    ['perProviderMode', { perProviderMode: { claude: 'sudo' } }],
+    ['perProviderMode', { perProviderMode: { openai: 'ask' } }],
+    ['backends', { backends: { 'made-up': { enabled: true } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: 'yes' } } }],
+    ['backends', { backends: { 'claude-acp': { command: 'x' } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: true, command: 'a\nb' } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: true, command: 'a\0b' } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: true, command: 'x'.repeat(4097) } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: true, defaultMode: 'nope' } } }],
+    ['backends', { backends: { 'claude-acp': { enabled: true, extra: 1 } } }],
+    ['usageWarnPct', { usageWarnPct: 49 }],
+    ['usageWarnPct', { usageWarnPct: 101 }],
+    ['usageWarnPct', { usageWarnPct: 80.5 }],
+    ['hub', { hub: { maxDepth: 0 } }],
+    ['hub', { hub: { maxDepth: HUB_LIMITS.maxDepth + 1 } }],
+    ['hub', { hub: { maxRunningChildren: 5 } }],
+    ['hub', { hub: { maxRunningChildren: 0 } }],
+    ['hub', { hub: { maxRunningChildren: null } }],
+    ['worktreeRoot', { worktreeRoot: 'relative/path' }],
+    ['worktreeRoot', { worktreeRoot: '' }],
+    ['remote', { remote: { provider: 'ngrok' } }],
+    ['remote', { remote: { hostname: 'x'.repeat(254) } }],
+    ['remote', { remote: { hostname: 5 } }],
+  ])('rejects an invalid %s', async (key, patch) => {
+    await bad(patch, key);
+  });
+
+  it('rejects unknown top-level keys instead of dropping them', async () => {
+    await bad({ theme: 'dark', surprise: 1 }, 'surprise');
+    await bad({ constructor: 1 }, 'constructor');
+    expect(h.ctx.settings.get().theme).toBe('system'); // nothing applied
+  });
+
+  it('is atomic: one invalid key rejects the whole patch', async () => {
+    await bad({ theme: 'dark', usageWarnPct: 1 }, 'usageWarnPct');
+    expect(h.ctx.settings.get().theme).toBe('system');
+  });
+
+  it('is desktop-only', async () => {
+    const r = await h.call('settings.set', { patch: { theme: 'dark' } }, 'device');
+    expect(r).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+});
+
+describe('settings patch semantics', () => {
+  it('top-level keys replace', async () => {
+    await set({ defaultMode: 'ask' });
+    await set({ defaultMode: 'yolo' });
+    expect(h.ctx.settings.get().defaultMode).toBe('yolo');
+  });
+
+  it('deep-merges backends one level, an entry is replaced as a whole', async () => {
+    await set({ backends: { 'claude-acp': { enabled: true, command: 'a' } } });
+    await set({ backends: { 'kimi-acp': { enabled: false } } });
+    expect(h.ctx.settings.get().backends).toEqual({
+      'claude-acp': { enabled: true, command: 'a' },
+      'kimi-acp': { enabled: false },
+    });
+    await set({ backends: { 'claude-acp': { enabled: false } } });
+    expect(h.ctx.settings.get().backends['claude-acp']).toEqual({ enabled: false });
+  });
+
+  it('null deletes a backend or provider mode entry', async () => {
+    await set({ backends: { 'claude-acp': { enabled: true }, 'kimi-acp': { enabled: true } } });
+    await set({ perProviderMode: { claude: 'ask', codex: 'plan' } });
+    await set({ backends: { 'claude-acp': null }, perProviderMode: { codex: null } });
+    expect(h.ctx.settings.get().backends).toEqual({ 'kimi-acp': { enabled: true } });
+    expect(h.ctx.settings.get().perProviderMode).toEqual({ claude: 'ask' });
+    await set({ backends: { 'claude-acp': null } }); // deleting something absent is fine
+  });
+
+  it('merges hub and remote one level', async () => {
+    await set({ hub: { maxDepth: 1 } });
+    expect(h.ctx.settings.get().hub).toEqual({
+      maxDepth: 1,
+      maxRunningChildren: HUB_LIMITS.maxRunningChildren,
+    });
+    await set({ remote: { provider: 'cloudflare' } });
+    await set({ remote: { hostname: 'h.example.com' } });
+    expect(h.ctx.settings.get().remote).toEqual({ provider: 'cloudflare', hostname: 'h.example.com' });
+    await set({ remote: { hostname: null } });
+    expect(h.ctx.settings.get().remote).toEqual({ provider: 'cloudflare' });
+    await set({ remote: { provider: null } });
+    expect(h.ctx.settings.get().remote).toEqual({ provider: null });
+  });
+
+  it('an empty patch is a harmless no-op that still answers', async () => {
+    expect(await h.rpc('settings.set', { patch: {} })).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('serialises concurrent patches and keeps them all', async () => {
+    await Promise.all([
+      set({ theme: 'dark' }),
+      set({ onboarded: true }),
+      set({ backends: { 'claude-acp': { enabled: true } } }),
+      set({ backends: { 'kimi-acp': { enabled: true } } }),
+    ]);
+    const s = h.ctx.settings.get();
+    expect(s).toMatchObject({ theme: 'dark', onboarded: true });
+    expect(Object.keys(s.backends).sort()).toEqual(['claude-acp', 'kimi-acp']);
+    const files = await readdir(h.dataDir);
+    expect(files.filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('survives a restart', async () => {
+    await set({ theme: 'light', hub: { maxDepth: 1 } });
+    const again = new SettingsStore(h.dataDir);
+    await again.load();
+    expect(again.get()).toMatchObject({ theme: 'light', hub: { maxDepth: 1 } });
+  });
+});
+
+describe('settings.json recovery', () => {
+  it('backs up a corrupt file and starts from defaults without throwing', async () => {
+    const file = path.join(h.dataDir, 'settings.json');
+    await writeFile(file, '{ "theme": "dark", ');
+    const store = new SettingsStore(h.dataDir);
+    expect(await store.load()).toEqual(DEFAULT_SETTINGS);
+    const files = await readdir(h.dataDir);
+    const backup = files.find((f) => f.startsWith('settings.json.bad-'));
+    expect(backup).toBeDefined();
+    expect(await readFile(path.join(h.dataDir, backup as string), 'utf8')).toBe('{ "theme": "dark", ');
+    expect(files).not.toContain('settings.json');
+    // the store works afterwards
+    await store.patch({ theme: 'dark' });
+    expect((await readdir(h.dataDir)).includes('settings.json')).toBe(true);
+  });
+
+  it('treats a non-object file as corrupt', async () => {
+    await writeFile(path.join(h.dataDir, 'settings.json'), '[1,2]');
+    const store = new SettingsStore(h.dataDir);
+    expect(await store.load()).toEqual(DEFAULT_SETTINGS);
+    expect((await readdir(h.dataDir)).some((f) => f.startsWith('settings.json.bad-'))).toBe(true);
+  });
+
+  it('keeps valid keys, defaults invalid ones and completes partial nested values', async () => {
+    await writeFile(
+      path.join(h.dataDir, 'settings.json'),
+      JSON.stringify({
+        theme: 'dark',
+        usageWarnPct: 5,
+        hub: { maxDepth: 1 },
+        extra: true,
+        backends: { x: {} },
+      }),
+    );
+    const store = new SettingsStore(h.dataDir);
+    const s = await store.load();
+    expect(s.theme).toBe('dark');
+    expect(s.usageWarnPct).toBe(DEFAULT_SETTINGS.usageWarnPct);
+    expect(s.hub).toEqual({ maxDepth: 1, maxRunningChildren: HUB_LIMITS.maxRunningChildren });
+    expect(s.backends).toEqual({});
+    expect('extra' in s).toBe(false);
+  });
+});
