@@ -303,6 +303,31 @@ export class HubService {
     return raceTimeout(Promise.race([p.decided, bumped]), waitS * 1000, signal, stillPending);
   }
 
+  /**
+   * A child finished: the parent's open cards show the live count, so a "limit reached" card turns
+   * into a normal approval card once a slot is free (it still waits for the user's answer).
+   */
+  #refreshCards(parentId: string) {
+    const parent = this.#d.sessions.get(parentId);
+    if (!parent) return;
+    const limits = this.#d.limits();
+    const running = this.#running(parentId);
+    for (const p of this.#pending.values()) {
+      if (p.starting || p.req.parentSessionId !== parentId || p.req.state === 'queued') continue;
+      if (p.req.runningChildren === running) continue;
+      const d = checkSpawn({ parent, provider: p.input.provider, runningChildren: running, limits });
+      const { reason: _old, ...rest } = p.req;
+      p.req = {
+        ...rest,
+        runningChildren: running,
+        maxRunningChildren: limits.maxRunningChildren,
+        limitReached: d.limitReached,
+        ...(d.reason ? { reason: d.reason } : {}),
+      };
+      this.#d.bus.emit('hub.spawnRequested', p.req);
+    }
+  }
+
   #running(parentId: string): number {
     return (
       countRunningChildren(this.#d.sessions.list({ parentId }), this.#finished) +
@@ -414,6 +439,7 @@ export class HubService {
     if (input.done ?? true) {
       this.#finished.add(caller.id);
       this.#startQueued(parent.id);
+      this.#refreshCards(parent.id);
     }
     this.#changed.emit('session', caller.id);
     return { delivered: true as const, parent_id: parent.id };
@@ -657,7 +683,7 @@ export class HubService {
       ).path;
     }
     const lines = [
-      `Continue the work of session "${from.title}" (${PROVIDERS[from.provider].label}), which is paused.`,
+      `Continue the work of session "${from.title}" (${PROVIDERS[from.provider].label})${from.state === 'waiting' ? ', which is paused' : ''}.`,
     ];
     if (opts.readChat ?? true) {
       lines.push(

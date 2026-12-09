@@ -382,6 +382,36 @@ describe('hub MCP server through the stdio shim', () => {
     expect((await fourth).data.status).toBe('started');
   });
 
+  it('a limit card turns into a normal card when a child finishes (still waits for the user)', async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { maxDepth: 2, maxRunningChildren: 1 } });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const a = await p.tool('spawn_session', {
+      provider: 'claude',
+      title: 'A',
+      task: 'x',
+      worktree: 'parent',
+    });
+    const second = p.tool('spawn_session', { provider: 'claude', title: 'B', task: 'x', worktree: 'parent' });
+    const req = await pendingFor(r, parent.id);
+    expect(req).toMatchObject({ limitReached: true, runningChildren: 1 });
+
+    await connect(r.rt.launchFor(r.sessions.get(a.data.session_id)!)).tool('report_to_parent', {
+      text: 'done',
+    });
+    const updated = r.events
+      .filter((e) => e.topic === 'hub.spawnRequested')
+      .map((e) => e.data as SpawnRequest)
+      .at(-1);
+    expect(updated).toMatchObject({ id: req.id, limitReached: false, runningChildren: 0 });
+    expect(updated?.reason ?? '').not.toContain('Limit reached');
+    // Still the user's call: nothing started on its own.
+    expect(r.sessions.list().filter((s) => s.parentId === parent.id)).toHaveLength(1);
+    await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
+    expect((await second).data.status).toBe('started');
+  });
+
   it('cross-repo reads and messages are refused (D25); same-repo reads return the transcript', async () => {
     const r = await rig();
     const parent = await r.session({});
