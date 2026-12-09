@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { HUB_MCP_NAME } from '@aieditor/shared';
 import { MockAcpAgent } from './acp/agent.ts';
 import { extensions } from './acp/extensions.ts';
 import { Peer } from './jsonrpc.ts';
@@ -151,4 +152,14 @@ export function startProcess(opts: StartOptions): MockClient {
   child.stderr.on('data', (d: string) => client.stderr.push(d));
   client.close = () => child.kill();
   return client;
+}
+
+/** session/new mcpServers entry for `mock-agent fake-hub` (named like the real hub). */
+export function fakeHubServer(env: Record<string, string> = {}) {
+  return {
+    name: HUB_MCP_NAME,
+    command: process.execPath,
+    args: ['--conditions=development', MOCK_AGENT_CLI, 'fake-hub'],
+    env: Object.entries(env).map(([name, value]) => ({ name, value })),
+  };
 }

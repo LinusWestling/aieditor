@@ -2,7 +2,8 @@
  * mock-agent: dev/QA stand-in for the agent CLIs (ARCHITECTURE §7).
  *
  *   mock-agent acp --as claude|codex|gemini|kimi [--backend <BackendId>] [--login]
- *   mock-agent claude-tui [claude flags]          (drop 2)
+ *   mock-agent claude-tui [claude flags]          fake interactive claude (PTY)
+ *   mock-agent fake-hub                           stand-in hub MCP server (stdio)
  *   mock-agent scenarios                          list scenario names
  *
  * Env: MOCK_SPEED (0 = no delays, 1 = realistic), MOCK_SCENARIO (default scenario),
@@ -21,6 +22,11 @@ function arg(argv: string[], name: string): string | undefined {
 
 async function main(argv: string[]): Promise<void> {
   const cmd = argv[0];
+  if (cmd === 'fake-hub') {
+    const { runFakeHub } = await import('./hub/fakeHub.ts');
+    runFakeHub({ input: process.stdin, output: process.stdout }).onClose = () => process.exit(0);
+    return;
+  }
   if (cmd === 'acp') {
     const persona = personaFor(arg(argv, '--as') ?? '', arg(argv, '--backend'));
     if (argv.includes('--login')) {

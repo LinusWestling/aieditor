@@ -1,0 +1,76 @@
+{
+  "name": "hub-fanout",
+  "title": "Spawn five (limit)",
+  "summary": "Five spawns in a row: with auto-delegate on, the first four start at once and the fifth hits the running-children limit (ag-auto limit card).",
+  "screens": ["ag-auto"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "Splitting the station import into five parallel jobs."
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Import region 1",
+      "follow": true,
+      "args": {
+        "provider": "codex",
+        "title": "Import region 1",
+        "worktree": "new",
+        "task": "Import the station list for region 1 and report the count. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Import region 2",
+      "follow": true,
+      "args": {
+        "provider": "codex",
+        "title": "Import region 2",
+        "worktree": "new",
+        "task": "Import the station list for region 2 and report the count. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Import region 3",
+      "follow": true,
+      "args": {
+        "provider": "codex",
+        "title": "Import region 3",
+        "worktree": "new",
+        "task": "Import the station list for region 3 and report the count. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Import region 4",
+      "follow": true,
+      "args": {
+        "provider": "codex",
+        "title": "Import region 4",
+        "worktree": "new",
+        "task": "Import the station list for region 4 and report the count. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Import region 5",
+      "follow": true,
+      "args": {
+        "provider": "codex",
+        "title": "Import region 5",
+        "worktree": "new",
+        "task": "Import the station list for region 5 and report the count. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "text",
+      "text": "All five jobs are started or queued."
+    }
+  ]
+}

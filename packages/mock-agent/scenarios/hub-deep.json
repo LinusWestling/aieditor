@@ -1,0 +1,35 @@
+{
+  "name": "hub-deep",
+  "title": "Depth limit",
+  "summary": "Parent spawns a child that spawns a grandchild; the grandchild (depth 2) is refused by the hub as a tool error.",
+  "screens": ["ag-spawn"],
+  "steps": [
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Plan import",
+      "follow": true,
+      "save": "child",
+      "args": {
+        "provider": "codex",
+        "title": "Plan import",
+        "worktree": "new",
+        "task": "Plan the import and delegate the parsing. #scenario:hub-deep-child"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "wait",
+      "title": "Wait for Plan import",
+      "follow": true,
+      "args": {
+        "session_id": "{{child.session_id}}",
+        "timeout_s": 45
+      }
+    },
+    {
+      "type": "text",
+      "text": "The nested sessions reported back."
+    }
+  ]
+}

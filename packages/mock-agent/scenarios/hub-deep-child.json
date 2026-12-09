@@ -1,0 +1,40 @@
+{
+  "name": "hub-deep-child",
+  "title": "Depth limit: child",
+  "summary": "Depth 1: spawns a grandchild, waits, reports.",
+  "screens": ["ag-child"],
+  "steps": [
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Parse CSV",
+      "follow": true,
+      "save": "child",
+      "args": {
+        "provider": "codex",
+        "title": "Parse CSV",
+        "worktree": "new",
+        "task": "Parse the station CSV. #scenario:hub-deep-grandchild"
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "wait",
+      "title": "Wait for Parse CSV",
+      "follow": true,
+      "args": {
+        "session_id": "{{child.session_id}}",
+        "timeout_s": 45
+      }
+    },
+    {
+      "type": "hub",
+      "tool": "report_to_parent",
+      "title": "Report to parent",
+      "args": {
+        "done": true,
+        "text": "Planned the import; parsing was delegated and reported back."
+      }
+    }
+  ]
+}

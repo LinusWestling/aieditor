@@ -1,0 +1,37 @@
+{
+  "name": "hub-deep-grandchild",
+  "title": "Depth limit: grandchild",
+  "summary": "Depth 2: tries to spawn (refused by the hub), does the work itself, reports.",
+  "screens": ["ag-child"],
+  "steps": [
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Validate rows",
+      "args": {
+        "provider": "codex",
+        "title": "Validate rows",
+        "task": "Validate the parsed rows."
+      }
+    },
+    {
+      "type": "text",
+      "text": "The hub won't let me delegate further, so I'll validate the rows myself."
+    },
+    {
+      "type": "execute",
+      "command": "node scripts/validate-stations.mjs",
+      "output": ["1204 rows, 0 invalid"],
+      "durationMs": 800
+    },
+    {
+      "type": "hub",
+      "tool": "report_to_parent",
+      "title": "Report to parent",
+      "args": {
+        "done": true,
+        "text": "Parsed and validated 1204 rows, 0 invalid. (Couldn't delegate validation: depth limit.)"
+      }
+    }
+  ]
+}

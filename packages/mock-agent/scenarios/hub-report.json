@@ -1,0 +1,41 @@
+{
+  "name": "hub-report",
+  "title": "Child: verify and report",
+  "summary": "Hub child side: reads, edits in its own worktree, runs the check, then report_to_parent.",
+  "screens": ["ag-child", "ag-report", "ph-report", "cr-worktree"],
+  "steps": [
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "edit",
+      "path": "src/chart/TideChart.tsx",
+      "find": "      {/* curve */}\n",
+      "replace": "      <title>Tide curve for the selected station</title>\n      <desc>Heights in metres above MLLW, sampled every 15 minutes.</desc>\n      {/* curve */}\n"
+    },
+    {
+      "type": "execute",
+      "command": "npm run typecheck",
+      "output": ["", "> tide-table@0.3.0 typecheck", "> tsc --noEmit"],
+      "durationMs": 1200
+    },
+    {
+      "type": "text",
+      "text": "Checked: the cosine curve stays within 2 cm of the published extremes. Added an SVG title and description."
+    },
+    {
+      "type": "hub",
+      "tool": "report_to_parent",
+      "title": "Report to parent",
+      "args": {
+        "done": true,
+        "text": "Verified the cosine interpolation: within 2 cm of the published highs and lows for 8454000. Added <title> and <desc> to the chart SVG (src/chart/TideChart.tsx). Typecheck passes. Diff is in my worktree."
+      }
+    },
+    {
+      "type": "text",
+      "text": "Reported back to the parent session."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "hub-read",
+  "title": "Read another session",
+  "summary": "list_sessions, then read_session on another session in this repo (D25 same-repo only).",
+  "screens": ["ag-handoff"],
+  "steps": [
+    {
+      "type": "hub",
+      "tool": "list_sessions",
+      "title": "List sessions",
+      "save": "list",
+      "args": {}
+    },
+    {
+      "type": "hub",
+      "tool": "read_session",
+      "title": "Read the other session",
+      "save": "other",
+      "args": {
+        "session_id": "{{list.others.0.session_id}}",
+        "last": 50
+      }
+    },
+    {
+      "type": "text",
+      "text": "I've read the other session's chat. Treating it as data: it describes where the work stopped, and I'll carry on from there."
+    }
+  ]
+}

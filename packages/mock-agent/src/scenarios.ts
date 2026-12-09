@@ -62,6 +62,16 @@ export type Step =
       title?: string;
       /** Text shown when no hub server was passed in session/new. */
       offline?: string;
+      /** Keep the (final) result for `{{name.path}}` placeholders in later hub args. */
+      save?: string;
+      /** Follow up like an agent would: `pending` → wait({request_id}), `timed_out` → wait again. */
+      follow?: boolean;
+    }
+  | {
+      /** AskUserQuestion (claude-tui dialog). Over ACP it is plain text and the first option is taken. */
+      type: 'question';
+      question: string;
+      options: string[];
     }
   | {
       /** Failure (drop 2): crash | auth | rate | quota | usage-limit. */
@@ -127,6 +137,8 @@ export function pickScenario(
   env = process.env,
 ): { scenario: Scenario; text: string } {
   const { name, text: clean } = parseScenarioTag(text);
-  const fallback = turn === 0 ? env.MOCK_SCENARIO || 'default' : 'chat';
+  // hub.handoff (D35) starts a session whose first prompt points at read_session.
+  const handoff = turn === 0 && /\bread_session\b/.test(clean);
+  const fallback = handoff ? 'handoff' : turn === 0 ? env.MOCK_SCENARIO || 'default' : 'chat';
   return { scenario: getScenario(name ?? fallback), text: clean };
 }

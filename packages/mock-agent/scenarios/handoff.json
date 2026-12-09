@@ -1,0 +1,34 @@
+{
+  "name": "handoff",
+  "title": "Handoff: pick up a chat",
+  "summary": "Picked when the first prompt points at read_session (hub.handoff): reads the old chat, then continues.",
+  "screens": ["ag-handoff"],
+  "steps": [
+    {
+      "type": "hub",
+      "tool": "list_sessions",
+      "title": "List sessions",
+      "save": "list",
+      "args": {}
+    },
+    {
+      "type": "hub",
+      "tool": "read_session",
+      "title": "Read the earlier session",
+      "args": {
+        "session_id": "{{list.others.0.session_id}}",
+        "last": 100
+      }
+    },
+    {
+      "type": "text",
+      "text": "Picked up the earlier chat. The tide curve is drawn and tested; what's left is the README screenshot. Starting there."
+    },
+    {
+      "type": "edit",
+      "path": "README.md",
+      "find": "## Run\n",
+      "replace": "## Screenshot\n\n![Tide chart](docs/img/chart-dark.svg)\n\n## Run\n"
+    }
+  ]
+}

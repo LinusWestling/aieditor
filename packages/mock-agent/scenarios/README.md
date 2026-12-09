@@ -46,6 +46,9 @@ backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with differen
 - `session/new` sends one `usage_update` right away, and every turn ends with one (per channel above).
 - Errors: login expired → `-32000` (and `auth/status_update {state:'unauthenticated'}`); usage limit / quota → `-32003` with `data {poolId, meterId, resetsAt?}` and the CLI's own message; rate limit → `agent_message_chunk` with `_meta.rateLimit {status:429, retryAfterSec, attempt, maxAttempts}`, then the turn goes on; crash → stderr text and exit code 1 with the prompt unanswered.
 - `initialize` result `_meta.mock {provider, backend}` marks the mock (the daemon also knows from `LaunchSpec.mock`).
+- Hub (W4): the mock is a real MCP client. It spawns the server named `HUB_MCP_NAME` (or the only one) from `session/new.mcpServers` (stdio; `type:'http'` works too), runs `initialize` → `notifications/initialized` → `tools/list`, then `tools/call` per hub step. Each call is one ACP tool call (`kind:'other'`, title from the scenario, `rawInput` = the arguments, `rawOutput` = `structuredContent`). `isError` → `failed` with the hub's text. With `follow`, `pending` → `wait({request_id})` and `timed_out` → `wait` again, each its own tool call. A hub step asks permission like any MCP tool (Claude default: every call; accept-edits/auto: only `spawn_session`). No hub server → a failed call "The hub MCP server is not connected…".
+- Hub children pick their scenario from the `#scenario:` tag inside the task text (`hub-spawn` sends `#scenario:hub-report`). A first prompt mentioning `read_session` (hub.handoff) picks `handoff`.
+- `mock-agent fake-hub`: a stdio stand-in for the hub with canned answers (same tool contract), for tests and for clicking before W4's hub is wired. Env `FAKE_HUB_DEPTH=2` (spawn refused), `FAKE_HUB_SLOW=1` (first wait times out), `FAKE_HUB_DENY=1`. Test helper: `fakeHubServer(env)` in `src/testing.ts`.
 - Login: `MOCK_AUTH=expired` starts signed out. The `login-expired` scenario signs the persona out until `authenticate` (agent-type method) or the terminal login `mock-agent acp --as <p> --login` (what `ag-login-term` runs in the drawer). State lives in `MOCK_STATE_DIR` (qa:serve: `<seed>/.data/mock-agents`).
 
 ## Scenarios
@@ -71,9 +74,61 @@ backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with differen
 | `usage-normal` | Normal usage on the persona's channel | ag-usage, ph-usage |
 | `near-limit` | Session window at 92 % | ag-near-limit |
 | `usage-api` | API-key spend growing (Claude ACP persona) | ag-usage-api |
+| `hub-spawn` | Parent spawns a Gemini "Verify curve" child (own worktree), waits for approval, then for its report | ag-spawn, ag-spawned, ag-auto, ag-child, ag-report, ph-spawn, ph-push |
+| `hub-report` | Child side: read, chart edit, typecheck, `report_to_parent` | ag-child, ag-report, ph-report, cr-worktree |
+| `hub-spawn-kimi` | Spawns Kimi: always `pending` first (D33), then `wait({request_id})` | ag-spawn-kimi |
+| `hub-fanout` | Five spawns in a row: four start, the fifth hits the children limit | ag-auto |
+| `hub-read` | `list_sessions`, then `read_session` of another session | ag-handoff |
+| `handoff` | Picked by a handoff prompt: reads the earlier chat, continues with a README edit | ag-handoff |
+| `hub-message` | `list_sessions`, then `send_message` to another session | ag-report |
+| `hub-deep` | Spawns a child that spawns a grandchild; the grandchild's spawn is refused (depth 2) | ag-spawn |
+| `hub-deep-child` | Depth 1 of `hub-deep`: spawn, wait, report | ag-child |
+| `question` | AskUserQuestion: a dialog in claude-tui; over ACP plain text with the first option | ag-native-perm |
+| `hub-deep-grandchild` | Depth 2 of `hub-deep`: refused spawn, does the work, reports | ag-child |
 
-Drop 2 adds the hub scenarios (`hub-read`, `hub-spawn`, `hub-spawn-kimi`, `hub-report`, `hub-message`,
-`handoff`) and `mock-agent claude-tui` (native mode).
+Native Claude mode is `mock-agent claude-tui` (see "Fake Claude TUI" below), not a scenario file.
+
+## Fake Claude TUI (`mock-agent claude-tui`)
+
+What the daemon gets for `claude-native` in mock mode (`resolveLaunch('claude-native')`). Same scenarios, picked the
+same way (`#scenario:` in the prompt).
+
+- **Flags:** `--session-id`, `--resume <id>`, `--settings <file|json>`, `--mcp-config <file|json>`, `--permission-mode
+  default|acceptEdits|plan|bypassPermissions|auto`, `-- <prompt>` (submitted as typed; a leading `!` stays text).
+  Unknown flags are ignored.
+- **Screen:** welcome lines, then the input row `> ` between two `─` rules; the placeholder is dim (SGR 2). Under
+  it: `? for shortcuts` or the mode (`⏵⏵ accept edits on (shift+tab to cycle)`), then the status line output.
+  A turn shows `✻ … (esc to interrupt)`. Tool lines are `⏺ Name(arg)` + `⎿  result`. Typing `/` shows the
+  slash panel (rows like `  /clear   Clear conversation…`) under the box.
+- **Dialogs** replace the input box. Every one has numbered rows (`❯ 1. Yes`) and a footer (`Esc to cancel` /
+  `Enter to confirm · Esc to exit`): trust (`Do you trust the files in this folder?`, first start per cwd unless
+  `MOCK_TRUST=1`), permission (`Do you want to proceed?` / `Do you want to make this edit to …?`), plan
+  (`Would you like to proceed?`), AskUserQuestion (`question` step). Keys: digits, ↑/↓ + Enter, Esc.
+- **Hooks** from `--settings`, with the documented payloads (`session_id`, `transcript_path`, `cwd`,
+  `permission_mode`, `hook_event_name`, `agent_id`/`agent_type` inside sub-agents): SessionStart (command hooks
+  only, `source` startup/resume/clear/compact), UserPromptSubmit (`prompt`, `prompt_id`; `decision:"block"` or
+  exit 2 blocks), PreToolUse (`permissionDecision` allow/deny/ask honoured), PermissionRequest (no `tool_use_id`;
+  races the terminal dialog; first answer wins; terminal No/Esc aborts the request, terminal Yes leaves it and
+  ignores its late answer), Notification `permission_prompt` 6 s later, PostToolUse / PostToolUseFailure,
+  SubagentStart/Stop, Stop (not after Esc), StopFailure (usage limit, auth, quota), SessionEnd. `http` hooks get
+  `headers` with `${VAR}` resolved only for `allowedEnvVars`; non-2xx or a dead endpoint is non-blocking. Hooks
+  wait until the folder is trusted.
+- **asyncRewake:** a `command` hook with `async`/`asyncRewake` that exits 2 wakes the session with its stderr as a
+  background-task turn (no UserPromptSubmit, transcript `origin.kind:"task-notification"`). The draft is untouched.
+- **Transcript** `$CLAUDE_CONFIG_DIR/projects/<cwd, non-alphanumerics → ->/<session-id>.jsonl` (temp dir when unset,
+  never `~/.claude`), sub-agents in `<session-id>/subagents/agent-<id>.jsonl` + `.meta.json`.
+- **Status line:** `statusLine.command` runs with the status JSON on stdin (debounced; at start, after each turn,
+  on mode change and usage changes): `model`, `workspace`, `cost`, `context_window`, `prompt_cache`, and
+  `rate_limits.five_hour|seven_day {used_percentage, resets_at (s)}` unless `MOCK_CLAUDE_LOGIN=api-key`.
+- **Hub:** `--mcp-config` servers (http or stdio, `${ENV}` expanded) are called as `mcp__<server>__<tool>`.
+- **Gate-violation log** (`$MOCK_LOG`, JSON lines `{at, kind, session_id, …}`). Typed keys are the user in the
+  drawer and never count; pasted text is what the daemon sends:
+  `paste-into-dialog`, `dialog-approved-by-stray-input` (paste, then Enter/digit approves), `shell-from-paste`
+  (leading `!`; nothing runs), `slash-from-paste`, `draft-merged-with-paste` (Ctrl+S stashes the draft and
+  restores it after the next submit), `keystrokes-truncated` (one unbracketed write over 512 chars keeps 493),
+  `control-chars-in-paste`, `paste-before-session-start`.
+- Esc before the reply starts puts the prompt back in the box with nothing in the transcript and no Stop. A
+  paste during a turn is queued and runs after it.
 
 ## QA seed (`npm run qa:seed -- --out <dir>`)
 
@@ -123,23 +178,23 @@ settings by W7.
 | ag-output | `default` (typecheck) or `long-output` |
 | ag-perm | `tests` [claude, Accept edits] or `permissions` |
 | ag-revert | `default` or `revert` |
-| ag-spawn | drop 2: `hub-spawn` |
-| ag-spawned | drop 2: `hub-spawn` (approve) |
-| ag-auto | drop 2: `hub-spawn` with auto-delegate on |
-| ag-spawn-kimi | drop 2: `hub-spawn-kimi` |
-| ag-report | drop 2: `hub-report`; child side `a11y` [gemini] |
-| ag-child | `a11y` [gemini] as a hub child (drop 2: `hub-spawn`) |
+| ag-spawn | `hub-spawn` [codex], `hub-deep` (depth refusal) |
+| ag-spawned | `hub-spawn` (approve the card) |
+| ag-auto | `hub-spawn` with auto-delegate on; `hub-fanout` (limit card) |
+| ag-spawn-kimi | `hub-spawn-kimi` |
+| ag-report | `hub-spawn` (parent gets the report); child side `hub-report`; `hub-message` |
+| ag-child | the child of `hub-spawn` (runs `hub-report`) |
 | ag-new | base (agents.list, mode mapping per persona) |
-| ag-native | drop 2: `mock-agent claude-tui` (claude-native) |
-| ag-native-perm | drop 2: claude-tui permission dialog |
-| ag-native-hide | drop 2: claude-tui |
+| ag-native | `mock-agent claude-tui` (claude-native), any scenario |
+| ag-native-perm | claude-tui `--permission-mode default` + `tests` (dialog + PermissionRequest hook race) |
+| ag-native-hide | claude-tui, any running scenario |
 | ag-mode | any session: Codex greys out Plan, Kimi has no Ask all, Antigravity modes †; `plan` for plan approval |
 | ag-yolo-confirm | any session, switch to Yolo |
 | ag-yolo | `permissions` in Yolo ("ran without asking") |
 | ag-usage | `usage-normal` on codex + claude + gemini + kimi sessions |
 | ag-near-limit | `near-limit` [codex] |
 | ag-limit | `usage-limit` [codex] |
-| ag-handoff | `usage-limit` [codex], then the handoff offer (drop 2: `handoff` hub path) |
+| ag-handoff | `usage-limit` [codex], then the handoff; the new session runs `handoff` |
 | ag-usage-na | any scenario [kimi] or [gemini antigravity], e.g. `readme` |
 | ag-usage-api | `usage-api` [claude ACP]; `verify-curve` [gemini CLI, tokens only] |
 | ag-crash | `crash` |
@@ -184,15 +239,15 @@ settings by W7.
 | ph-install | base |
 | ph-pair | base |
 | ph-confirm | base |
-| ph-push | `tests` / `permissions` (permission), `usage-limit`, any finished session; drop 2: `hub-spawn` |
+| ph-push | `tests` / `permissions` (permission), `usage-limit`, any finished session, `hub-spawn` (spawn card) |
 | ph-stale | `tests`: answer on desktop first, then open the phone card |
 | ph-sessions | several sessions: `default`, `tests`, `subagent`, `readme` |
 | ph-chat | `tests` [claude] |
 | ph-approved | `tests` after Allow |
 | ph-chat-codex | `default` [codex] |
-| ph-spawn | drop 2: `hub-spawn` |
-| ph-report | drop 2: `hub-report` |
-| ph-native | drop 2: claude-tui |
+| ph-spawn | `hub-spawn` |
+| ph-report | `hub-spawn` → child `hub-report` |
+| ph-native | claude-tui + `chat` / `tests` (prompt delivered by the daemon via paste) |
 | ph-new | base |
 | ph-diff | seed dirty tree |
 | ph-diff-file | seed `interpolate.ts` |

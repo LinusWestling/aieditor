@@ -1,0 +1,25 @@
+{
+  "name": "question",
+  "title": "Ask which station",
+  "summary": "AskUserQuestion: a dialog in claude-tui (over ACP: text, first option taken), then a reply.",
+  "screens": ["ag-native-perm"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "Two stations match \"Boston\"."
+    },
+    {
+      "type": "question",
+      "question": "Which station should the chart use?",
+      "options": ["Boston, MA (8443970)", "Boston Light (8443725)"]
+    },
+    {
+      "type": "read",
+      "path": "README.md"
+    },
+    {
+      "type": "text",
+      "text": "Using that station for the chart."
+    }
+  ]
+}

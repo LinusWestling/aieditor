@@ -5,6 +5,7 @@
 import { RPC, RpcError } from '../jsonrpc.ts';
 import type { Step } from '../scenarios.ts';
 import type { MockAcpAgent } from './agent.ts';
+import { fillArgs, findHubSpec, type McpCallResult, McpClient } from './hubClient.ts';
 import type { RunnerHost, Target, Turn } from './runner.ts';
 
 const textBlock = (text: string) => ({ type: 'content', content: { type: 'text', text } });
@@ -20,7 +21,17 @@ export function extensions(agent: MockAcpAgent): NonNullable<RunnerHost['extra']
       return true;
     }
     if (step.type === 'hub') {
-      await hubOffline(turn, step, t);
+      await hub(agent, turn, step, t);
+      return true;
+    }
+    if (step.type === 'question') {
+      turn.send(t, {
+        sessionUpdate: 'agent_message_chunk',
+        content: {
+          type: 'text',
+          text: `${step.question}\n${step.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nGoing with: ${step.options[0] ?? ''}\n`,
+        },
+      });
       return true;
     }
     return false;
@@ -88,6 +99,78 @@ async function fail(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type:
       );
     }
   }
+}
+
+/* ---------------- hub (MCP client of the daemon's hub server) ---------------- */
+
+const clients = new Map<string, McpClient>();
+const savedResults = new Map<string, Record<string, unknown>>();
+
+function clientFor(agent: MockAcpAgent, t: Target): McpClient | null {
+  const spec = findHubSpec(t.rec.mcpServers);
+  if (!spec) return null;
+  let c = clients.get(t.rec.id);
+  if (!c) {
+    const info = agent.persona.agentInfo;
+    c = new McpClient(spec, t.rec.cwd, { name: info.name, version: info.version });
+    clients.set(t.rec.id, c);
+  }
+  return c;
+}
+
+/** Close every hub connection (agent shutdown, tests). */
+export function closeHubClients(): void {
+  for (const c of clients.values()) c.close();
+  clients.clear();
+  savedResults.clear();
+}
+
+/** One scenario hub step = one tool call, plus the follow-up `wait` calls when `follow` is set. */
+async function hub(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type: 'hub' }>, t: Target) {
+  const client = clientFor(agent, t);
+  if (!client) return hubOffline(turn, step, t);
+  const saved = savedResults.get(t.rec.id) ?? {};
+  savedResults.set(t.rec.id, saved);
+  let tool = step.tool;
+  let args = fillArgs(step.args, saved) as Record<string, unknown>;
+  let title = step.title ?? tool;
+  let last: McpCallResult | undefined;
+  for (let round = 0; round < 40; round++) {
+    let result: McpCallResult | undefined;
+    const ok = await turn.tool(
+      t,
+      { kind: 'other', title, rawInput: args },
+      { kind: 'mcp', tool },
+      async () => {
+        result = await turn.race(client.call(tool, args));
+        return {
+          ok: !result.isError,
+          content: [textBlock(result.text || JSON.stringify(result.data))],
+          ...(result.data === undefined ? {} : { rawOutput: result.data }),
+        };
+      },
+    );
+    if (!result) break;
+    last = result;
+    if (!ok || !step.follow) break;
+    const d = (result.data ?? {}) as { status?: string; request_id?: string; timed_out?: boolean };
+    if (d.status === 'pending' && d.request_id) {
+      tool = 'wait';
+      args = { request_id: d.request_id };
+      title = 'wait for approval';
+      continue;
+    }
+    if (tool === 'wait' && 'session_id' in args && d.timed_out) continue;
+    break;
+  }
+  if (step.save && last?.data !== undefined) saved[step.save] = withOthers(last.data);
+}
+
+/** list_sessions results also get `others` (everyone but the caller) for templates. */
+function withOthers(data: unknown): unknown {
+  const d = data as { sessions?: { you?: boolean }[] };
+  if (!Array.isArray(d?.sessions)) return data;
+  return { ...d, others: d.sessions.filter((s) => !s.you) };
 }
 
 /** Without a hub MCP server in session/new the call fails visibly instead of pretending. */

@@ -1,0 +1,29 @@
+{
+  "name": "hub-spawn-kimi",
+  "title": "Spawn Kimi (always asks)",
+  "summary": "Spawning a Kimi child: the hub always shows the card (D33), so the call comes back pending and the agent waits on the request.",
+  "screens": ["ag-spawn-kimi"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "Kimi is good at long refactors. Asking for a Kimi session to tidy the legacy chart code."
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Remove legacy chart (Kimi)",
+      "follow": true,
+      "save": "child",
+      "args": {
+        "provider": "kimi",
+        "title": "Remove legacy chart",
+        "worktree": "new",
+        "task": "Delete src/legacy/linearChart.ts and every import of it, then report. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "text",
+      "text": "Done asking. If it was approved, the Kimi session is working in its own worktree."
+    }
+  ]
+}

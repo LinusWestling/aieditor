@@ -1,0 +1,44 @@
+{
+  "name": "hub-spawn",
+  "title": "Spawn a verifier",
+  "summary": "Parent (any agent) asks the hub for a Gemini child in its own worktree, waits for approval, then waits for the child's report.",
+  "screens": ["ag-spawn", "ag-spawned", "ag-auto", "ag-child", "ag-report", "ph-spawn", "ph-push"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "The curve change touches the interpolation everyone relies on. I'll have Gemini check it in its own worktree while I carry on."
+    },
+    {
+      "type": "hub",
+      "tool": "spawn_session",
+      "title": "Spawn: Verify curve (Gemini)",
+      "follow": true,
+      "save": "child",
+      "args": {
+        "provider": "gemini",
+        "title": "Verify curve",
+        "worktree": "new",
+        "task": "Check the cosine interpolation in src/lib/interpolate.ts against the published highs and lows for station 8454000, add a screen-reader description to the chart, and report back what you changed. #scenario:hub-report"
+      }
+    },
+    {
+      "type": "text",
+      "text": "Child session started. Waiting for its report."
+    },
+    {
+      "type": "hub",
+      "tool": "wait",
+      "title": "Wait for Verify curve",
+      "follow": true,
+      "save": "report",
+      "args": {
+        "session_id": "{{child.session_id}}",
+        "timeout_s": 45
+      }
+    },
+    {
+      "type": "text",
+      "text": "Gemini finished: the curve matches the station data and the chart now has a title and description. Its diff is in its worktree, ready to review and merge."
+    }
+  ]
+}

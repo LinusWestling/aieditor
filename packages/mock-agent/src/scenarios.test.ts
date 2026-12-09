@@ -18,6 +18,7 @@ const STEP_TYPES = new Set([
   'usage',
   'hub',
   'fail',
+  'question',
 ]);
 
 describe('scenario files', () => {
