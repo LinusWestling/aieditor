@@ -25,6 +25,7 @@ export function registerGit(router: Router, ctx: DaemonContext): void {
 
   const repoOf = async (repoId: string) => {
     const info = await ctx.repos.require(repoId);
+    if (info.kind === 'folder') fail('not_a_repo', `${info.name} is a folder, not a git repository`);
     const repo = { id: info.id, path: info.path };
     void watchers.ensure(repo);
     return repo;

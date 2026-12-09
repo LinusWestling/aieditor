@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { sameTitleTags } from '../SessionTree.tsx';
 import { editState } from '../ToolCard.tsx';
-import { elapsed, foldSummary, groupTimeline, makeRel, orderItems } from './group.ts';
+import { elapsed, foldSummary, groupTimeline, makeRel, orderItems, repairItems } from './group.ts';
 import { Markdown, safeHref } from './Markdown.tsx';
 
 let n = 0;
@@ -30,7 +30,47 @@ const tool = (kind: ToolKind, status: ToolStatus = 'completed'): ChatItem => {
   return { kind: 'tool', id, at, toolCall };
 };
 
+describe('preview links in markdown', () => {
+  it('renders a preview: link as an anchor (marked keeps the scheme)', () => {
+    const out = renderToStaticMarkup(
+      createElement(Markdown, { text: '[Open it](preview:docs/ui-rework/wireframe.html)' }),
+    );
+    expect(out).toContain('href="preview:docs/ui-rework/wireframe.html"');
+    expect(out).toContain('Open it');
+  });
+});
+
 describe('groupTimeline', () => {
+  it('keeps the reply before an injected task-notification turn visible', () => {
+    const reply = agent('[Open the wireframe](preview:docs/w.html)');
+    const note: ChatItem = {
+      kind: 'system',
+      id: 'sys1',
+      at,
+      level: 'info',
+      text: 'A background task finished',
+      code: 'task-notification',
+    };
+    const items = [user('go'), tool('read'), reply, note, tool('execute'), tool('read'), agent('done')];
+    const turns = groupTimeline(items).filter((b) => b.t === 'turn');
+    expect(turns).toHaveLength(2);
+    const first = turns[0];
+    if (first?.t !== 'turn') throw new Error('turn');
+    expect(first.parts.some((p) => p.t === 'item' && p.item === reply)).toBe(true);
+    // without the boundary the reply would have been folded as an in-between note
+    const merged = groupTimeline([
+      user('go'),
+      tool('read'),
+      reply,
+      tool('execute'),
+      tool('read'),
+      agent('done'),
+    ]);
+    const mt = merged[1];
+    if (mt?.t !== 'turn') throw new Error('turn');
+    expect(mt.parts.some((p) => p.t === 'item' && p.item === reply)).toBe(false);
+  });
+
   it('splits user bubbles and agent turns', () => {
     const b = groupTimeline([user('hi'), agent('hello'), user('more'), agent('ok')]);
     expect(b.map((x) => x.t)).toEqual(['user', 'turn', 'user', 'turn']);
@@ -243,5 +283,62 @@ describe('modelLabel', () => {
     expect(modelLabel('haiku', undefined)).toBe('Haiku');
     expect(modelLabel('gpt-codex-mini', undefined)).toBe('gpt-codex-mini');
     expect(modelLabel('opus', [{ id: 'opus', label: 'Opus (latest)' }])).toBe('Opus (latest)');
+  });
+});
+
+describe('chat order repair', () => {
+  const ts = (s: number) => new Date(Date.UTC(2026, 11, 9, 17, 0, 0) + s * 1000).toISOString();
+  const u = (id: string, s: number, extra: Partial<Extract<ChatItem, { kind: 'user' }>> = {}): ChatItem => ({
+    kind: 'user',
+    id,
+    at: ts(s),
+    text: id,
+    source: 'desktop',
+    ...extra,
+  });
+  const a = (id: string, s: number, text: string): ChatItem => ({ kind: 'agent', id, at: ts(s), text });
+
+  it('drops a reply re-emitted after the newest prompt (transcript re-read) and keeps true order', () => {
+    const items = [
+      u('p1', 1),
+      a('hook-uuid', 5, 'First reply'),
+      u('p2', 20),
+      // resume re-read: same reply, transcript id, appended after the newest prompt
+      a('rec1:0', 5, 'First reply'),
+      a('rec2:0', 25, 'Second reply'),
+    ];
+    expect(repairItems(items).map((i) => i.id)).toEqual(['p1', 'hook-uuid', 'p2', 'rec2:0']);
+  });
+
+  it('drops a late transcript copy of a Stop fallback reply that landed 30 ms apart', () => {
+    const items = [u('p1', 1), a('fb', 10.111, 'Reply'), u('p2', 10.3), a('rec:0', 10.081, 'Reply')];
+    expect(repairItems(items).map((i) => i.id)).toEqual(['p1', 'rec:0', 'p2']);
+  });
+
+  it('keeps a repeated short reply from a later turn', () => {
+    const items = [u('p1', 1), a('a1', 2, 'Done.'), u('p2', 60), a('a2', 61, 'Done.')];
+    expect(repairItems(items)).toHaveLength(4);
+  });
+
+  it('a sent queued prompt lands after the reply that was running, even with scrambled storage', () => {
+    const items = [
+      u('p1', 1),
+      u('q', 3, { delivery: 'sent', sentAt: ts(22) }),
+      a('r1', 20, 'Reply to p1'),
+      a('old', 2, 'Early note'),
+      a('r2', 30, 'Reply to q'),
+    ];
+    expect(orderItems(items).main.map((i) => i.id)).toEqual(['p1', 'old', 'r1', 'q', 'r2']);
+  });
+});
+
+describe('TodoWrite rows', () => {
+  it('are hidden from the timeline (the plan card shows them)', () => {
+    const todo = tool('other');
+    if (todo.kind === 'tool') todo.toolCall.title = 'TodoWrite';
+    const blocks = groupTimeline([user('go'), todo, agent('done')]);
+    const turn = blocks[1];
+    expect(turn?.t === 'turn' && turn.parts.some((p) => p.t === 'item' && p.item.id === todo.id)).toBe(false);
+    expect(JSON.stringify(blocks)).not.toContain('TodoWrite');
   });
 });

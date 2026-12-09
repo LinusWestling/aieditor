@@ -1,11 +1,11 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { NativeAttention } from '@aieditor/shared';
 import { HUB_MCP_NAME } from '@aieditor/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
@@ -25,6 +25,7 @@ import {
   FakePty,
   PERMISSION_DIALOG,
   recordingSink,
+  SIDECHAIN,
   tempDirSync,
   tick,
   tui,
@@ -40,6 +41,7 @@ interface Rig {
   terminals: TerminalService;
   hooks: HookRouter;
   url: string;
+  dataDir: string;
   close(): Promise<void>;
 }
 
@@ -54,6 +56,9 @@ async function rig(
     hub?: boolean;
     claudeEchoes?: boolean;
     drawn?: boolean;
+    resumeExternalId?: string;
+    replayHistory?: boolean;
+    effort?: string;
     onAttention?: (a: NativeAttention) => void;
   } = {},
 ): Promise<Rig> {
@@ -66,18 +71,26 @@ async function rig(
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const pty = new FakePty();
+  const dataDir = tempDirSync();
   const backend = new ClaudeNativeBackend({
     terminals,
     hooks,
     log,
-    dataDir: tempDirSync(),
+    dataDir,
     baseUrl: () => url,
     resolveLaunch: () => ({ command: 'claude', args: ['--fake'], env: { FROM_LAUNCH: '1' }, mock: true }),
     spawn: (opts) => {
       pty.spawned = opts;
       return pty;
     },
-    timing: { settleMs: 5, confirmMs: 300, queueMs: 3000, rewakePollMs: 200 },
+    timing: {
+      settleMs: 5,
+      confirmMs: 300,
+      commandConfirmMs: 100,
+      queueMs: 3000,
+      rewakePollMs: 200,
+      relaunchGraceMs: 30,
+    },
     ...(o.onAttention ? { onAttention: o.onAttention } : {}),
   });
   const { sink, log: sinkLog } = recordingSink();
@@ -88,6 +101,10 @@ async function rig(
       mode: 'accept-edits',
       hub: o.hub ? { command: 'node', args: ['hub-shim.js'], env: { T: '1' } } : null,
       env: o.env ?? {},
+      ...(o.effort ? { effort: o.effort } : {}),
+      ...(o.resumeExternalId
+        ? { resumeExternalId: o.resumeExternalId, replayHistory: o.replayHistory ?? false }
+        : {}),
     },
     sink,
   );
@@ -112,6 +129,7 @@ async function rig(
     terminals,
     hooks,
     url,
+    dataDir,
     close: async () => {
       await session.close();
       server.close();
@@ -297,13 +315,38 @@ describe('prompt delivery through the gate', () => {
     expect(r.pty.written).not.toContain(ENTER);
   });
 
-  it('reports failure when no UserPromptSubmit confirms it, and does not retry (rule 5)', async () => {
+  it('reports failure when the text is left in the input box, and does not retry (rule 5)', async () => {
     const r = await rig({ claudeEchoes: false });
     await start(r.session);
+    r.pty.onWrite = (d) => {
+      if (d === ENTER) r.pty.emit(tui({ input: 'hello' }));
+    };
     await expect(r.session.prompt('hello', 'device')).rejects.toMatchObject({
+      message: expect.stringContaining('still in Claude’s input box'),
       data: { gate: 'not-confirmed' },
     });
     expect(r.pty.written.filter((w) => w.startsWith(PASTE_START))).toHaveLength(1);
+  });
+
+  it('takes an emptied input box as sent: built-in commands like /compact send no UserPromptSubmit', async () => {
+    const r = await rig({ claudeEchoes: false });
+    await start(r.session);
+    const t0 = Date.now();
+    await r.session.prompt('/compact', 'desktop');
+    expect(Date.now() - t0).toBeLessThan(3000);
+    await r.session.prompt('plain text, hook lost', 'desktop');
+  });
+
+  it('says it cannot tell, rather than "not sent", when the input box is not on screen', async () => {
+    const r = await rig({ claudeEchoes: false });
+    await start(r.session);
+    r.pty.onWrite = (d) => {
+      if (d === ENTER) r.pty.emit('\x1b[2J\x1b[H Compacting conversation…');
+    };
+    await expect(r.session.prompt('/compact', 'desktop')).rejects.toMatchObject({
+      message: expect.stringContaining('Could not tell'),
+      data: { gate: 'not-confirmed' },
+    });
   });
 
   it('becomes ready from the screen when SessionStart never arrives (folder trusted after launch)', async () => {
@@ -320,6 +363,9 @@ describe('prompt delivery through the gate', () => {
       signal(),
     );
     expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toEqual([]);
+    expect(r.sinkLog.items.map((i) => i.item)).toContainEqual(
+      expect.objectContaining({ kind: 'system', level: 'info', code: 'task-notification' }),
+    );
   });
 });
 
@@ -359,6 +405,28 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     });
     expect(r.pty.written).toEqual([]);
     expect(r.session.gate.permissions.size).toBe(0);
+  });
+
+  it('switching to Yolo while a request waits answers it, allows the next ones, and restarts once idle', async () => {
+    const r = await rig();
+    await start(r.session);
+    const spawnedBefore = r.pty.spawned;
+    const first = r.session.onHook(bash, signal());
+    await until(() => r.sinkLog.permissions.length === 1);
+    const req = r.sinkLog.permissions[0] as { id: string };
+    // Mid-turn: no error, and no restart that would kill the turn.
+    await r.session.setMode('yolo');
+    expect(await first).toEqual({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    });
+    expect(r.sinkLog.gone).toContainEqual([req.id, 'answered-elsewhere']);
+    // Later requests in the same turn are allowed without a card.
+    expect(await r.session.onHook(bash, signal())).toEqual({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    });
+    expect(r.sinkLog.permissions).toHaveLength(1);
+    expect(r.pty.written).toEqual([]);
+    expect(r.pty.spawned).toBe(spawnedBefore);
   });
 
   it('"allow for this session" never writes rules to the user’s settings files', async () => {
@@ -614,6 +682,78 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('a fresh session whose transcript file appears only with the first prompt (after >10 s idle) stays in chat', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'w3-fresh-'));
+    const file = path.join(dir, 't.jsonl'); // Claude creates it with the first prompt, not before
+    const seen: NativeAttention[] = [];
+    const r = await rig({ onAttention: (a) => seen.push(a) });
+    const realNow = Date.now;
+    await r.session.onHook(
+      { hook_event_name: 'SessionStart', session_id: 'claude-1', transcript_path: file },
+      signal(),
+    );
+    await new Promise((res) => setTimeout(res, 500)); // a few failed polls
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 60_000);
+    try {
+      await r.session.onHook(
+        { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+        signal(),
+      );
+      await new Promise((res) => setTimeout(res, 400));
+      expect(seen.some((a) => a.transcript === 'broken')).toBe(false);
+      appendFileSync(
+        file,
+        `${JSON.stringify({ type: 'assistant', uuid: 'u1', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } })}\n`,
+      );
+      await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'hi' }, signal());
+      await new Promise((res) => setTimeout(res, 300));
+      expect(seen.some((a) => a.transcript === 'broken')).toBe(false);
+    } finally {
+      spy.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a queued prompt submitted right after Stop does not turn the late transcript line into a second copy', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'w3-late-'));
+    const file = path.join(dir, 't.jsonl');
+    writeFileSync(file, '');
+    const r = await rig();
+    await start(r.session);
+    const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'first', transcript_path: file };
+    await r.session.onHook(prompt, signal());
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'the reply' }, signal());
+    // The queued prompt goes in at once; the transcript line for the reply lands only afterwards.
+    await r.session.onHook({ ...prompt, prompt: 'queued' }, signal());
+    appendFileSync(
+      file,
+      `${JSON.stringify({ type: 'assistant', uuid: 'r1', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'the reply' }] } })}\n`,
+    );
+    await new Promise((res) => setTimeout(res, 700));
+    const replies = r.sinkLog.items.filter((i) => i.item.kind === 'agent' && i.item.text === 'the reply');
+    expect(new Set(replies.map((i) => i.item.id)).size).toBe(1);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('a resumed session does not re-append the replies already in the saved chat (transcript is re-read from 0)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'w3-resume-'));
+    const file = path.join(dir, 't.jsonl');
+    const rec = (uuid: string, at: string, text: string) =>
+      `${JSON.stringify({ type: 'assistant', uuid, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text }] } })}\n`;
+    writeFileSync(file, rec('old1', '2026-01-01T10:00:00.000Z', 'older reply'));
+    const r = await rig({ resumeExternalId: 'ext-1' });
+    await start(r.session);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'newest', transcript_path: file },
+      signal(),
+    );
+    appendFileSync(file, rec('new1', new Date().toISOString(), 'fresh reply'));
+    await new Promise((res) => setTimeout(res, 700));
+    const texts = r.sinkLog.items.filter((i) => i.item.kind === 'agent').map((i) => i.item.text);
+    expect(texts).toEqual(['fresh reply']);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('setModel restarts claude with --resume --model (never /model, which saves a user default); mid-turn it waits', async () => {
     const r = await rig();
     await start(r.session);
@@ -630,6 +770,32 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku']);
     expect(args).toContain('--resume');
     await expect(r.session.setModel('opus; rm -rf /')).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('launches with --effort when the session has one, and not otherwise', async () => {
+    const none = await rig();
+    expect(none.pty.spawned?.args).not.toContain('--effort');
+    const r = await rig({ effort: 'xhigh' });
+    const args = r.pty.spawned?.args ?? [];
+    expect(args.slice(args.indexOf('--effort'), args.indexOf('--effort') + 2)).toEqual(['--effort', 'xhigh']);
+  });
+
+  it('setEffort restarts claude with --resume --effort (mid-turn it waits); unknown levels are refused', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'work' }, signal());
+    const sw = r.session.setEffort('max');
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.pty.killed).toBe(false);
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
+    await sw;
+    expect(r.pty.written.some((w) => w.includes('/effort'))).toBe(false);
+    expect(r.pty.killed).toBe(true);
+    const args = r.pty.spawned?.args ?? [];
+    expect(args.slice(args.indexOf('--effort'), args.indexOf('--effort') + 2)).toEqual(['--effort', 'max']);
+    expect(args).toContain('--resume');
+    await expect(r.session.setEffort('max; rm -rf /')).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(r.session.setEffort('turbo')).rejects.toMatchObject({ code: 'bad_request' });
   });
 
   it('a model switched in the terminal is followed from the transcript', async () => {
@@ -782,6 +948,40 @@ describe('hook endpoint (rule 9)', () => {
   });
 });
 
+describe('sub-agent titles', () => {
+  it('names the child after the Agent tool call: description, else prompt line, else type; model from input', async () => {
+    const r = await rig();
+    await start(r.session);
+    const agent = (id: string, input: Record<string, unknown>) =>
+      r.session.onHook(
+        { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: input, tool_use_id: id },
+        signal(),
+      );
+    await agent('t1', {
+      description: 'Fix image attachment in chat',
+      subagent_type: 'general-purpose',
+      prompt: 'long prompt',
+      model: 'opus',
+    });
+    await agent('t2', { subagent_type: 'Explore', prompt: '\n  Find where stations are searched.\nMore' });
+    for (const [id, type] of [
+      ['a1', 'general-purpose'],
+      ['a2', 'Explore'],
+      ['a3', 'Plan'],
+    ] as const)
+      await r.session.onHook({ hook_event_name: 'SubagentStart', agent_id: id, agent_type: type }, signal());
+    expect(r.sinkLog.subs).toEqual([
+      {
+        ext: 'a1',
+        title: 'Fix image attachment in chat',
+        extra: { agentType: 'general-purpose', model: 'opus' },
+      },
+      { ext: 'a2', title: 'Find where stations are searched.', extra: { agentType: 'Explore' } },
+      { ext: 'a3', title: 'Plan', extra: { agentType: 'Plan' } },
+    ]);
+  });
+});
+
 describe('structured view from hooks', () => {
   it('tool calls, sub-agents and the Stop fallback text', async () => {
     const r = await rig();
@@ -836,11 +1036,171 @@ describe('structured view from hooks', () => {
     expect(r.sinkLog.states.some(([s]) => s === 'child-ag1:done')).toBe(true);
   });
 
+  it('a sub-agent follows its own transcript file: prompt, thinking, reply; the final report is not doubled', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cn-sub-'));
+    const main = path.join(dir, 'sess-1.jsonl');
+    writeFileSync(main, '');
+    mkdirSync(path.join(dir, 'sess-1', 'subagents'), { recursive: true });
+    const file = path.join(dir, 'sess-1', 'subagents', 'agent-ag1.jsonl');
+    writeFileSync(file, `${SIDECHAIN}\n`);
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: main },
+      signal(),
+    );
+    await r.session.onHook(
+      { hook_event_name: 'SubagentStart', agent_id: 'ag1', agent_type: 'Explore' },
+      signal(),
+    );
+    const child = () => r.sinkLog.items.filter((i) => i.item.sink === 'child-ag1:');
+    await until(() => child().length >= 4);
+    expect(child().map((i) => [i.item.kind, i.item.id])).toEqual([
+      ['user', 'sub:u0'],
+      ['thought', 'a-th:0'],
+      ['agent', 'a-tx:0'],
+      ['agent', 'a-fin:0'],
+    ]);
+    await r.session.onHook(
+      { hook_event_name: 'SubagentStop', agent_id: 'ag1', last_assistant_message: 'Found 3 files.' },
+      signal(),
+    );
+    expect(child().filter((i) => i.item.kind === 'agent')).toHaveLength(2);
+    expect(r.sinkLog.states.some(([s]) => s === 'child-ag1:done')).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('PTY exit reports exited and closes the gate', async () => {
     const r = await rig();
     await start(r.session);
     r.pty.exit(1);
     expect(r.sinkLog.exited).toEqual([1]);
     await expect(r.session.prompt('hi', 'device')).rejects.toMatchObject({ data: { gate: 'exited' } });
+  });
+});
+
+describe('a restart waits for running sub-agents', () => {
+  /** A background sub-agent: the parent's own turn ends (Stop) while it keeps running. */
+  const startAgent = async (r: Rig, id: string, description = 'review the diff', background = true) => {
+    const hook = (p: Record<string, unknown>) => r.session.onHook(p, signal());
+    await hook({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_use_id: `t-${id}`,
+      tool_input: { description },
+    });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: id, agent_type: 'general-purpose' });
+    if (background) await hook({ hook_event_name: 'Stop', last_assistant_message: 'started' });
+  };
+  const stopAgent = (r: Rig, id: string) =>
+    r.session.onHook(
+      { hook_event_name: 'SubagentStop', agent_id: id, last_assistant_message: 'ok' },
+      signal(),
+    );
+  const readLog = (r: Rig) =>
+    readFileSync(path.join(r.dataDir, 'logs', 'relaunch.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const source = { method: 'session.setEffort', role: 'desktop' };
+
+  it('setEffort while a sub-agent runs kills nothing until it stops; then restarts once and logs it', async () => {
+    const r = await rig();
+    await start(r.session);
+    await startAgent(r, 'ag1');
+    await r.session.setEffort('medium', { source });
+    expect(r.pty.killed).toBe(false);
+    expect(r.sinkLog.info.at(-1)).toEqual({
+      pendingRelaunch: { reason: 'effort', value: 'medium', waitingOn: 1 },
+    });
+    await stopAgent(r, 'ag1');
+    await until(() => r.pty.killed);
+    const args = r.pty.spawned?.args ?? [];
+    expect(args.slice(args.indexOf('--effort'), args.indexOf('--effort') + 2)).toEqual([
+      '--effort',
+      'medium',
+    ]);
+    expect(args).toContain('--resume');
+    expect(r.sinkLog.info.at(-1)).toMatchObject({ effort: 'medium', pendingRelaunch: null });
+    // Nothing was running, so nothing was interrupted.
+    expect(r.sinkLog.states.some(([s]) => s === 'child-ag1:stopped')).toBe(false);
+    const [entry] = readLog(r);
+    expect(entry).toMatchObject({
+      sessionId: 'sess-1',
+      reason: 'effort',
+      value: 'medium',
+      trigger: source,
+      children: [],
+      deferred: true,
+      forced: false,
+    });
+  });
+
+  it('choosing the running value again drops the queued change', async () => {
+    const r = await rig({ effort: 'high' });
+    await start(r.session);
+    await startAgent(r, 'ag1');
+    await r.session.setEffort('low');
+    await r.session.setEffort('high');
+    expect(r.sinkLog.info.at(-1)).toEqual({ pendingRelaunch: null });
+    await stopAgent(r, 'ag1');
+    await tick(100);
+    expect(r.pty.killed).toBe(false);
+  });
+
+  it('force restarts now: the sub-agent is marked interrupted and the chat says so', async () => {
+    const r = await rig();
+    await start(r.session);
+    await startAgent(r, 'ag1', 'review the diff');
+    await r.session.setModel('haiku', { force: true, source: { method: 'session.setModel', role: 'phone' } });
+    expect(r.pty.killed).toBe(true);
+    expect(r.sinkLog.states).toContainEqual(['child-ag1:stopped', 'Interrupted (parent restarted)']);
+    const note = r.sinkLog.items.find((i) => i.item.kind === 'system' && i.item.sink === '');
+    expect(note?.item.text).toBe('1 sub-agent was stopped by a restart: review the diff');
+    const [entry] = readLog(r);
+    expect(entry).toMatchObject({
+      reason: 'model',
+      value: 'haiku',
+      trigger: { method: 'session.setModel', role: 'phone' },
+      children: [{ id: 'child-ag1', title: 'review the diff' }],
+      deferred: false,
+      forced: true,
+    });
+  });
+
+  it('a mode change waits the same way, and Apply now (force) restarts at once', async () => {
+    const r = await rig();
+    await start(r.session);
+    await startAgent(r, 'ag1');
+    await r.session.setMode('plan');
+    expect(r.pty.killed).toBe(false);
+    expect(r.sinkLog.info.at(-1)).toEqual({
+      pendingRelaunch: { reason: 'mode', value: 'plan', waitingOn: 1 },
+    });
+    await r.session.setMode('plan', { force: true });
+    expect(r.pty.killed).toBe(true);
+    expect(r.sinkLog.states).toContainEqual(['child-ag1:stopped', 'Interrupted (parent restarted)']);
+    expect(readLog(r)[0]).toMatchObject({ reason: 'mode', value: 'plan', forced: true });
+  });
+
+  it('a deferred mode restart also waits for the sub-agent after the turn ends', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'work' }, signal());
+    await startAgent(r, 'ag1', 'review the diff', false);
+    await r.session.setMode('plan');
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
+    await tick(100);
+    expect(r.pty.killed).toBe(false);
+    await stopAgent(r, 'ag1');
+    await until(() => r.pty.killed);
+  });
+
+  it('a crash marks running sub-agents stopped', async () => {
+    const r = await rig();
+    await start(r.session);
+    await startAgent(r, 'ag1');
+    r.pty.exit(1);
+    expect(r.sinkLog.states).toContainEqual(['child-ag1:stopped', 'Interrupted (parent exited)']);
   });
 });

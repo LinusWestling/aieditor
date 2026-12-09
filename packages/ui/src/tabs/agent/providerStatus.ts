@@ -1,0 +1,30 @@
+import type { AgentBackendInfo, ProviderId } from '@aieditor/shared';
+
+/** Best backend of a provider for a new session, and a one-line status for its card. */
+export function providerStatus(p: ProviderId, agents: AgentBackendInfo[] | null) {
+  const mine = (agents ?? []).filter((a) => a.provider === p);
+  const ready =
+    mine.find((a) => a.installed && a.login.status === 'signed-in') ??
+    mine.find((a) => a.installed && a.login.status !== 'signed-out');
+  const any = mine.find((a) => a.installed);
+  if (!agents) return { backend: undefined, line: 'checking…', ok: false };
+  if (ready) {
+    const kind =
+      ready.backend === 'claude-native'
+        ? 'native'
+        : ready.backend === 'gemini-cli-acp'
+          ? 'Gemini CLI'
+          : 'ACP';
+    const plan =
+      ready.login.plan ?? (ready.login.method === 'api-key' ? 'API key' : (ready.login.method ?? ''));
+    return {
+      backend: ready.backend,
+      line: [kind, plan].filter(Boolean).join(' · '),
+      ok: true,
+      mock: ready.mock,
+    };
+  }
+  if (any) return { backend: any.backend, line: 'not signed in', ok: true, mock: any.mock };
+  if (!mine.length) return { backend: undefined, line: 'not available yet', ok: false };
+  return { backend: undefined, line: 'not installed', ok: false };
+}

@@ -11,8 +11,13 @@ export interface BranchHead {
   behind: number;
 }
 
+/** A workspace is a git repository or a plain folder (which may hold several repositories). */
+export type RepoKind = 'repo' | 'folder';
+
 export interface RepoInfo {
   id: RepoId;
+  /** 'folder': not a git repository; git methods answer `not_a_repo`, `head` is empty. */
+  kind: RepoKind;
   /** Absolute, real path of this checkout's top level. */
   path: string;
   name: string;
@@ -27,6 +32,21 @@ export interface RecentRepo {
   path: string;
   name: string;
   lastOpenedAt: string;
+  /** Absent in older stored lists: a repository. */
+  kind?: RepoKind;
+}
+
+/** A git repository found inside a folder workspace (repo.children). `id` works with every repo method. */
+export interface RepoChild {
+  id: RepoId;
+  /** Absolute, real path. */
+  path: string;
+  /** Path relative to the folder, e.g. "aieditor/app". */
+  rel: string;
+  name: string;
+  branch: string | null;
+  /** Changed files (git status entries). */
+  changed: number;
 }
 
 export type GitFileState =
@@ -60,6 +80,8 @@ export interface GitStatusEntry {
   worktree: GitFileState;
   conflict?: ConflictKind;
   submodule?: boolean;
+  /** Untracked directory (`app/`) that holds its own `.git`: a separate repository, not a folder of files. */
+  nestedRepo?: boolean;
 }
 
 export interface GitStatus {

@@ -33,6 +33,9 @@ export interface ProviderUsage {
   windows: UsageWindow[];
   context?: { usedTokens: number; limitTokens?: number };
   cache?: 'warm' | 'cold';
+  /** When the cache goes cold (ISO), if the CLI reports it; `cacheTtlSec` is the CLI's own TTL. */
+  cacheExpiresAt?: string;
+  cacheTtlSec?: number;
   /** API-key sessions only (ag-usage-api). `session` is the CLI's own figure for the active session. */
   spend?: { session?: number; today?: number; month?: number; budget?: number; currency: string };
   /** Set while a limit is hit (ag-limit). `message` is the CLI's own text, shown as-is. */
@@ -47,6 +50,8 @@ export interface ProviderUsage {
 export interface SessionUsage {
   context?: { usedTokens: number; limitTokens?: number };
   cache?: 'warm' | 'cold';
+  cacheExpiresAt?: string;
+  cacheTtlSec?: number;
   /** API-key sessions: this session's spend, in the provider's currency. */
   spend?: number;
   updatedAt: string;

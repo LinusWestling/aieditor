@@ -1,0 +1,169 @@
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { RepoChild, RepoInfo, SessionSummary } from '@aieditor/shared';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { DaemonContext } from '../src/core/context.ts';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger } from '../src/core/log.ts';
+import { type CallerInfo, Router } from '../src/core/router.ts';
+import { registerFs } from '../src/modules/fs/index.ts';
+import { registerGit } from '../src/modules/git/index.ts';
+import { registerPreview } from '../src/modules/preview/index.ts';
+import { findRepoDirs } from '../src/modules/repos/children.ts';
+import { registerRepos } from '../src/modules/repos/index.ts';
+import { RepoRegistry } from '../src/modules/repos/registry.ts';
+import { registerSessions } from '../src/modules/sessions/index.ts';
+import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
+import { cleanupAll, newRepo } from './git-env.ts';
+import { tempDir } from './helpers.ts';
+
+afterAll(cleanupAll);
+
+const desktop: CallerInfo = { role: 'desktop', clientId: 't' };
+
+/** A parent folder (not a repo) holding two repositories (one changed), a deep one, and noise. */
+async function setup() {
+  const a = await newRepo({ 'a.txt': 'a\n' });
+  const b = await newRepo({ 'b.txt': 'b\n' });
+  const folder = await tempDir();
+  const root = await realpath(folder);
+  const { rename } = await import('node:fs/promises');
+  await rename(a.dir, path.join(root, 'alpha'));
+  await mkdir(path.join(root, 'group'), { recursive: true });
+  await rename(b.dir, path.join(root, 'group', 'beta'));
+  await writeFile(path.join(root, 'group', 'beta', 'dirty.txt'), 'x\n');
+  await mkdir(path.join(root, 'node_modules', 'pkg', '.git'), { recursive: true });
+  await mkdir(path.join(root, '.hidden', 'repo', '.git'), { recursive: true });
+  await mkdir(path.join(root, 'l1', 'l2', 'l3', 'l4', '.git'), { recursive: true });
+  await writeFile(path.join(root, 'notes.md'), '# hi\n');
+  await writeFile(path.join(root, 'group', 'readme.md'), '# hi\n');
+  await mkdir(path.join(root, 'node_modules', 'x'), { recursive: true });
+  await writeFile(path.join(root, 'node_modules', 'x', 'skip.md'), 'no\n');
+
+  const dataDir = await tempDir();
+  const log = createLogger('test', true);
+  const bus = new EventBus();
+  const repos = new RepoRegistry(dataDir);
+  const sessions = new FakeSessionRegistry();
+  const ctx = { bus, log, repos, sessions, config: { dataDir }, httpRoutes: [] } as unknown as DaemonContext;
+  const router = new Router(log);
+  registerRepos(router, ctx);
+  registerGit(router, ctx);
+  registerFs(router, ctx);
+  registerPreview(router, ctx);
+  registerSessions(router, ctx, { resolveLaunch: () => ({ command: 'true', args: [], mock: false }) });
+  const call = async (method: string, params: Record<string, unknown> = {}) =>
+    router.dispatch(method, params, desktop);
+  return { root, call, repos, sessions };
+}
+
+describe('folder workspaces', () => {
+  it('opens a plain folder only when asked, keeps its id stable and lists it as recent', async () => {
+    const { root, call } = await setup();
+    expect(await call('repo.open', { path: root })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found', message: 'not a git repository' },
+    });
+    const r = await call('repo.open', { path: root, folder: true });
+    expect(r.ok).toBe(true);
+    const info = (r as { result: RepoInfo }).result;
+    expect(info).toMatchObject({ kind: 'folder', path: root, isWorktree: false, head: { branch: null } });
+    const again = await call('repo.open', { path: root, folder: true });
+    expect((again as { result: RepoInfo }).result.id).toBe(info.id);
+    const recent = await call('repo.recent');
+    expect(recent).toMatchObject({ ok: true, result: [{ id: info.id, kind: 'folder' }] });
+    expect(await call('repo.get', { repoId: info.id })).toMatchObject({
+      ok: true,
+      result: { kind: 'folder' },
+    });
+  });
+
+  it('answers not_a_repo from git methods on a folder, while fs works', async () => {
+    const { root, call } = await setup();
+    const { id } = ((await call('repo.open', { path: root, folder: true })) as { result: RepoInfo }).result;
+    for (const m of ['git.status', 'git.branches', 'git.log', 'git.diff']) {
+      expect(await call(m, { repoId: id })).toMatchObject({ ok: false, error: { code: 'not_a_repo' } });
+    }
+    expect(await call('git.commit', { repoId: id, message: 'x', all: true })).toMatchObject({
+      ok: false,
+      error: { code: 'not_a_repo' },
+    });
+    expect(await call('worktree.list', { repoId: id })).toMatchObject({ ok: false });
+    const files = await call('fs.list', { repoId: id, dir: '' });
+    expect(files.ok && (files.result as Array<{ name: string }>).map((e) => e.name)).toContain('alpha');
+  });
+
+  it('discovers repositories (depth <= 3, no node_modules or hidden), changed first, with counts', async () => {
+    const { root, call } = await setup();
+    expect(await findRepoDirs(root)).toEqual(['alpha', path.join('group', 'beta')]);
+    const { id } = ((await call('repo.open', { path: root, folder: true })) as { result: RepoInfo }).result;
+    const r = await call('repo.children', { repoId: id });
+    const kids = (r as { result: RepoChild[] }).result;
+    expect(kids.map((k) => [k.rel, k.changed, k.branch])).toEqual([
+      [path.join('group', 'beta'), 1, 'main'],
+      ['alpha', 0, 'main'],
+    ]);
+    // Each child answers the git methods under its own id, without being a recent workspace.
+    const first = kids[0] as RepoChild;
+    expect(await call('git.status', { repoId: first.id })).toMatchObject({
+      ok: true,
+      result: { entries: [{ path: 'dirty.txt' }] },
+    });
+    const recent = (await call('repo.recent')) as { result: Array<{ id: string }> };
+    expect(recent.result.map((x) => x.id)).toEqual([id]);
+    // A cached scan still reports fresh counts.
+    await writeFile(path.join(root, 'alpha', 'new.txt'), 'n\n');
+    const again = (await call('repo.children', { repoId: id })) as { result: RepoChild[] };
+    expect(again.result.find((k) => k.rel === 'alpha')?.changed).toBe(1);
+  });
+
+  it('has no children for a repository', async () => {
+    const { call } = await setup();
+    const repo = await newRepo({ 'x.txt': 'x\n' });
+    const info = ((await call('repo.open', { path: repo.dir })) as { result: RepoInfo }).result;
+    expect(info.kind).toBe('repo');
+    expect(await call('repo.children', { repoId: info.id })).toMatchObject({ ok: true, result: [] });
+  });
+
+  it('previews files from the whole folder, minus node_modules and hidden folders', async () => {
+    const { root, call } = await setup();
+    const { id } = ((await call('repo.open', { path: root, folder: true })) as { result: RepoInfo }).result;
+    const r = await call('preview.list', { repoId: id });
+    const paths = (r as { result: Array<{ path: string }> }).result.map((p) => p.path);
+    expect(paths).toContain('notes.md');
+    expect(paths).toContain('group/readme.md');
+    expect(paths.some((p) => p.includes('node_modules'))).toBe(false);
+  });
+
+  it('starts sessions in the folder itself, never in a worktree', async () => {
+    const { root, call, sessions } = await setup();
+    const { id } = ((await call('repo.open', { path: root, folder: true })) as { result: RepoInfo }).result;
+    const s = await call('session.create', { repoId: id, provider: 'claude', worktree: 'main' });
+    expect(s).toMatchObject({ ok: true, result: { repoId: id, worktreePath: root } });
+    expect(await call('session.create', { repoId: id, provider: 'claude', worktree: 'new' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_a_repo' },
+    });
+    expect(sessions.list({ repoId: id })).toHaveLength(1);
+  });
+});
+
+describe('session.list across repositories', () => {
+  it('lists every repo without a filter and one repo with it', async () => {
+    const { root, call } = await setup();
+    const repo = await newRepo({ 'x.txt': 'x\n' });
+    const folder = ((await call('repo.open', { path: root, folder: true })) as { result: RepoInfo }).result;
+    const r = ((await call('repo.open', { path: repo.dir })) as { result: RepoInfo }).result;
+    await call('session.create', {
+      repoId: folder.id,
+      provider: 'claude',
+      worktree: 'main',
+      title: 'in folder',
+    });
+    await call('session.create', { repoId: r.id, provider: 'codex', worktree: 'main', title: 'in repo' });
+    const all = ((await call('session.list', {})) as { result: SessionSummary[] }).result;
+    expect(all.map((s) => s.title).sort()).toEqual(['in folder', 'in repo']);
+    const one = ((await call('session.list', { repoId: r.id })) as { result: SessionSummary[] }).result;
+    expect(one.map((s) => s.title)).toEqual(['in repo']);
+  });
+});

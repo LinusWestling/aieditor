@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
+  type AgentBackendInfo,
+  type AgentBackendRow,
+  type AgentProviderRow,
+  type BackendId,
   type ChatItem,
   HUB_DEFAULT_WAIT_S,
   HUB_MAX_WAIT_S,
@@ -10,6 +14,7 @@ import {
   type HubToolInput,
   type HubToolName,
   type HubToolResultMap,
+  type ListAgentsResult,
   PROVIDERS,
   type ProviderId,
   type SessionState,
@@ -63,7 +68,9 @@ export interface HubDeps {
 
 interface SpawnInput {
   provider: ProviderId;
+  backend?: BackendId;
   model?: string;
+  effort?: string;
   title: string;
   task: string;
   worktree: 'new' | 'parent';
@@ -84,6 +91,8 @@ interface PendingSpawn {
 }
 
 const DONE_STATES: SessionState[] = ['done', 'error', 'stopped'];
+/** States in which `archive_session` (and the auto-archive of sub-agents) may put a session away. */
+const ARCHIVABLE_STATES: SessionState[] = ['idle', ...DONE_STATES];
 const ALL_STATES: SessionState[] = ['starting', 'running', 'waiting', 'idle', 'done', 'error', 'stopped'];
 const QUEUE_RECHECK_MS = 3000;
 /** Decided spawn results kept so a later `wait({request_id})` still gets the answer. */
@@ -105,6 +114,8 @@ export class HubService {
   readonly #finished = new Set<string>();
   /** Last state seen per hub child, to tell a new turn (idle → running) from the same one. */
   readonly #lastState = new Map<string, SessionState>();
+  /** Last state seen per session, to spot the end of a parent's turn (sub-agent auto-archive). */
+  readonly #subPrev = new Map<string, SessionState>();
   /** Hub children that worked (running / waiting) since they last went idle. */
   readonly #worked = new Set<string>();
   /** Children with a final report this turn: the turn's end archives them without a second report. */
@@ -124,6 +135,7 @@ export class HubService {
       if (topic === 'session.updated' || topic === 'session.created') {
         const s = data as SessionSummary;
         if (s.origin === 'hub' && s.parentId) this.#trackTurn(s);
+        this.#trackSubagents(s);
         this.#changed.emit('session', s.id);
         if (s.parentId && (DONE_STATES.includes(s.state) || s.archived)) this.#startAllQueued();
       } else if (topic === 'session.removed') {
@@ -163,6 +175,8 @@ export class HubService {
     switch (name) {
       case 'list_sessions':
         return this.#listSessions(caller);
+      case 'list_agents':
+        return this.#listAgents();
       case 'read_session':
         return this.#readSession(caller, input as HubToolInput<'read_session'>);
       case 'spawn_session':
@@ -173,6 +187,8 @@ export class HubService {
         return this.#wait(caller, input as HubToolInput<'wait'>, signal);
       case 'report_to_parent':
         return this.#report(caller, input as HubToolInput<'report_to_parent'>);
+      case 'archive_session':
+        return this.#archiveSession(caller, input as HubToolInput<'archive_session'>);
     }
   }
 
@@ -196,6 +212,9 @@ export class HubService {
         session_id: s.id,
         title: s.title,
         provider: s.provider,
+        backend: s.backend,
+        ...(s.model ? { model: s.model } : {}),
+        ...(s.effort ? { effort: s.effort } : {}),
         state: s.state,
         ...(s.parentId ? { parent_id: s.parentId } : {}),
         depth: s.depth,
@@ -205,6 +224,106 @@ export class HubService {
       });
     }
     return { sessions: rows };
+  }
+
+  /** Can a new session start on this backend right now? */
+  static #usable(i: AgentBackendInfo): boolean {
+    return i.installed && !i.error && i.login.status !== 'signed-out' && i.login.status !== 'expired';
+  }
+
+  static #why(i: AgentBackendInfo): string {
+    if (!i.installed) return 'not installed';
+    if (i.error) return `installed but failing (${i.error.slice(0, 120)})`;
+    if (i.login.status === 'signed-out' || i.login.status === 'expired')
+      return `signed out (${i.login.status})`;
+    return 'unavailable';
+  }
+
+  /** What exists and works, in words an agent can act on: shown in every spawn refusal. */
+  static #availableText(infos: AgentBackendInfo[]): string {
+    const ok = (Object.keys(PROVIDERS) as ProviderId[])
+      .map((p) => {
+        const b = infos.filter((i) => i.provider === p && HubService.#usable(i)).map((i) => i.backend);
+        return b.length ? `${p} (${b.join(', ')})` : null;
+      })
+      .filter(Boolean);
+    return ok.length
+      ? `Available now: ${ok.join('; ')}. Call list_agents for models and efforts.`
+      : 'No agent is available right now.';
+  }
+
+  /**
+   * Check provider / backend / effort against what is installed and signed in, before any approval card.
+   * A provider the registry knows no backend of at all is not judged (nothing to compare with).
+   */
+  async #checkTarget(input: {
+    provider: ProviderId;
+    backend?: BackendId | undefined;
+    effort?: string | undefined;
+  }): Promise<BackendId | undefined> {
+    const infos = await this.#d.sessions.probeAll();
+    const label = PROVIDERS[input.provider].label;
+    if (input.backend && !PROVIDERS[input.provider].backends.includes(input.backend))
+      throw new HubToolError(
+        `refused: ${input.backend} is not a ${label} backend (${PROVIDERS[input.provider].backends.join(', ')}). ${HubService.#availableText(infos)}`,
+      );
+    const mine = infos.filter((i) => i.provider === input.provider);
+    if (mine.length === 0) return input.backend;
+    const pool = input.backend ? mine.filter((i) => i.backend === input.backend) : mine;
+    const usable = pool.filter(HubService.#usable);
+    const chosen = usable.find((i) => i.login.status === 'signed-in') ?? usable[0];
+    if (!chosen) {
+      const reasons = pool.map((i) => `${i.backend}: ${HubService.#why(i)}`).join('; ');
+      throw new HubToolError(
+        `refused: ${input.backend ?? label} is not available (${reasons || 'not installed'}). ${HubService.#availableText(infos)}`,
+      );
+    }
+    if (input.effort && chosen.efforts && !chosen.efforts.includes(input.effort))
+      throw new HubToolError(
+        `refused: ${chosen.backend} takes these effort levels: ${chosen.efforts.join(', ')} (not "${input.effort}").`,
+      );
+    return input.backend;
+  }
+
+  async #listAgents(): Promise<ListAgentsResult> {
+    const infos = await this.#d.sessions.probeAll();
+    // Models (and, for ACP agents, effort levels) come from a probe that can take a few seconds.
+    await Promise.all(
+      infos
+        .filter(HubService.#usable)
+        .map((i) =>
+          Promise.race([
+            this.#d.sessions.models(i.backend).catch(() => []),
+            new Promise((r) => setTimeout(r, 20_000).unref()),
+          ]),
+        ),
+    );
+    const fresh = await this.#d.sessions.probeAll();
+    const providers: AgentProviderRow[] = (Object.keys(PROVIDERS) as ProviderId[]).map((provider) => {
+      const backends: AgentBackendRow[] = PROVIDERS[provider].backends.map((backend) => {
+        const i = fresh.find((x) => x.backend === backend);
+        const available = i ? HubService.#usable(i) : false;
+        return {
+          backend,
+          installed: Boolean(i?.installed),
+          login: i?.login.status ?? 'unknown',
+          available,
+          models: (i?.models ?? []).map((m) => ({ id: m.id, label: m.label })),
+          efforts: i?.efforts ?? [],
+          ...(!available ? { note: i ? HubService.#why(i) : 'not installed' } : {}),
+        };
+      });
+      const def =
+        backends.find((b) => b.available && b.login === 'signed-in') ?? backends.find((b) => b.available);
+      return {
+        provider,
+        label: PROVIDERS[provider].label,
+        available: backends.some((b) => b.available),
+        ...(def ? { default_backend: def.backend } : {}),
+        backends,
+      };
+    });
+    return { providers };
   }
 
   async #worktreeLabel(s: SessionSummary): Promise<string> {
@@ -226,12 +345,15 @@ export class HubService {
   }
 
   async #spawn(caller: SessionSummary, input: HubToolInput<'spawn_session'>, signal?: AbortSignal) {
+    await this.#checkTarget(input);
     const spawnInput: SpawnInput = {
       provider: input.provider,
       title: input.title.trim(),
       task: input.task,
       worktree: input.worktree ?? 'new',
+      ...(input.backend ? { backend: input.backend } : {}),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
     };
     const limits = this.#d.limits();
     const running = this.#running(caller.id);
@@ -264,7 +386,9 @@ export class HubService {
       maxRunningTotal: limits.maxRunningTotal,
       maxDepth: limits.maxDepth,
       limitReached: decision.limitReached,
+      ...(input.backend ? { backend: input.backend } : {}),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
       ...(decision.reason ? { reason: decision.reason } : {}),
     };
     if (spawnInput.worktree === 'new') {
@@ -413,16 +537,24 @@ export class HubService {
           })
         ).path;
       }
-      const child = await this.#d.sessions.create({
+      const req = {
         repoId: parent.repoId,
         cwd,
         provider: p.input.provider,
         title: p.input.title,
-        origin: 'hub',
+        origin: 'hub' as const,
         parentId,
         // Children never inherit auto-delegate (D24).
         autoDelegate: false,
+        ...(p.input.backend ? { backend: p.input.backend } : {}),
         ...(p.input.model ? { model: p.input.model } : {}),
+        ...(p.input.effort ? { effort: p.input.effort } : {}),
+      };
+      // A child starts in its parent's permission mode (Yolo too: the user chose it for this work).
+      // An agent without that mode gets its usual default instead.
+      const child = await this.#d.sessions.create({ ...req, mode: parent.mode }).catch((e: unknown) => {
+        if ((e as { code?: string }).code !== 'unsupported') throw e;
+        return this.#d.sessions.create(req);
       });
       if (p.input.worktree === 'new') {
         await this.#d.worktrees
@@ -469,6 +601,44 @@ export class HubService {
       text: input.text,
     });
     return { delivered: true as const, session_id: t.id };
+  }
+
+  /**
+   * `archive_session`: a session may archive its own descendants once they are finished. Never
+   * itself (it would stop the CLI that is making the call), never a running session or one with a
+   * running descendant, never a session outside its own subtree.
+   */
+  async #archiveSession(caller: SessionSummary, input: HubToolInput<'archive_session'>) {
+    const t = this.#sameRepo(caller, input.session_id);
+    if (t.id === caller.id)
+      throw new HubToolError('you cannot archive yourself; ask your parent or the user');
+    if (!this.#isDescendant(caller.id, t)) {
+      throw new HubToolError('refused: you can only archive sessions that you started (your descendants)');
+    }
+    const tree = [t, ...this.#descendants(t.id)];
+    const busy = tree.find((s) => !s.archived && !ARCHIVABLE_STATES.includes(s.state));
+    if (busy) {
+      throw new HubToolError(
+        `refused: "${busy.title}" is still ${busy.state}; wait until it is idle or done before archiving`,
+      );
+    }
+    await this.#d.sessions.archive(t.id, true);
+    this.#d.log.info('archived by hub tool', { caller: caller.id, target: t.id });
+    return { archived: true as const, session_id: t.id, count: tree.filter((s) => !s.archived).length };
+  }
+
+  #isDescendant(ancestorId: string, s: SessionSummary): boolean {
+    for (let cur: SessionSummary | undefined = s, i = 0; cur?.parentId && i < 32; i++) {
+      if (cur.parentId === ancestorId) return true;
+      cur = this.#d.sessions.get(cur.parentId);
+    }
+    return false;
+  }
+
+  #descendants(id: string): SessionSummary[] {
+    const out: SessionSummary[] = [];
+    for (const c of this.#d.sessions.list({ parentId: id })) out.push(c, ...this.#descendants(c.id));
+    return out;
   }
 
   async #report(caller: SessionSummary, input: HubToolInput<'report_to_parent'>) {
@@ -544,10 +714,48 @@ export class HubService {
     );
   }
 
+  /**
+   * CLI sub-agents (origin 'subagent') have no process of their own and stay `done` in the tree
+   * forever. When their parent's turn ends (running -> idle) the finished ones are archived,
+   * behind the same `hub.autoArchive` setting as hub children. A sub-agent that finishes after
+   * its parent went idle is archived right away.
+   */
+  #trackSubagents(s: SessionSummary) {
+    const prev = this.#subPrev.get(s.id);
+    this.#subPrev.set(s.id, s.state);
+    if (s.archived) return;
+    let parentId: string | undefined;
+    if (s.origin === 'subagent') {
+      const parent = s.parentId ? this.#d.sessions.get(s.parentId) : undefined;
+      if (parent?.state === 'idle' && DONE_STATES.includes(s.state)) parentId = parent.id;
+    } else if (s.state === 'idle' && (prev === 'running' || prev === 'waiting')) {
+      parentId = s.id;
+    }
+    if (!parentId) return;
+    const id = parentId;
+    queueMicrotask(
+      () =>
+        void this.#archiveFinishedSubagents(id).catch((e) =>
+          this.#d.log.warn('archiving sub-agents failed', { parent: id, error: String(e) }),
+        ),
+    );
+  }
+
+  async #archiveFinishedSubagents(parentId: string) {
+    if (!(this.#d.autoArchive?.() ?? true)) return;
+    if (this.#d.sessions.get(parentId)?.state !== 'idle') return;
+    for (const c of this.#d.sessions.list({ parentId })) {
+      if (c.origin !== 'subagent' || c.archived || !DONE_STATES.includes(c.state)) continue;
+      await this.#d.sessions.archive(c.id, true);
+      this.#d.log.info('archived finished sub-agent', { parent: parentId, child: c.id });
+    }
+  }
+
   async #turnEnded(s: SessionSummary) {
     const parent = s.parentId ? this.#d.sessions.get(s.parentId) : undefined;
     if (!parent) return;
-    if (!this.#reportedThisTurn.has(s.id)) {
+    const reported = this.#reportedThisTurn.has(s.id);
+    if (!reported) {
       const reply = lastReply(this.#d.sessions.items(s.id));
       const text = reply
         ? `${reply}\n\n(The session ended its turn without report_to_parent: this is its last reply.)`
@@ -555,7 +763,9 @@ export class HubService {
       await this.#sendReport(s, parent, text, true);
     }
     this.#reportedThisTurn.delete(s.id);
-    if (!(this.#d.autoArchive?.() ?? true)) return;
+    // Only a child that said it is done (report_to_parent) is put away. One that just stopped talking
+    // is most often asking the user something or stuck: it stays in the tree, where the user sees it.
+    if (!reported || !(this.#d.autoArchive?.() ?? true)) return;
     const now = this.#d.sessions.get(s.id);
     // Something brought it back to work meanwhile: leave it.
     if (now?.state !== 'idle' || !this.#finished.has(s.id)) return;
@@ -673,7 +883,9 @@ export class HubService {
       approve: boolean;
       task?: string;
       provider?: ProviderId;
+      backend?: BackendId;
       model?: string;
+      effort?: string;
       worktree?: 'new' | 'parent';
       note?: string;
       queue?: boolean;
@@ -694,6 +906,14 @@ export class HubService {
     }
     // The card lets the user edit agent, model, task and workspace (ag-spawn).
     if (answer.provider) p.input.provider = answer.provider;
+    if (answer.backend) p.input.backend = answer.backend;
+    // A backend of another provider than the one now chosen can't be kept.
+    if (p.input.backend && !PROVIDERS[p.input.provider].backends.includes(p.input.backend))
+      delete p.input.backend;
+    if (answer.effort !== undefined) {
+      if (answer.effort) p.input.effort = answer.effort;
+      else delete p.input.effort;
+    }
     if (answer.model !== undefined) {
       if (answer.model) p.input.model = answer.model;
       else delete p.input.model;
@@ -706,7 +926,12 @@ export class HubService {
       task: p.input.task,
       worktree: p.input.worktree,
       ...(p.input.model ? { model: p.input.model } : {}),
+      ...(p.input.effort ? { effort: p.input.effort } : {}),
     };
+    if (p.input.backend) p.req.backend = p.input.backend;
+    else delete p.req.backend;
+    if (!p.input.model) delete p.req.model;
+    if (!p.input.effort) delete p.req.effort;
 
     const parent = this.#d.sessions.get(p.req.parentSessionId);
     if (!parent) {
@@ -857,6 +1082,7 @@ export class HubService {
       });
     }
     this.#finished.delete(sessionId);
+    this.#subPrev.delete(sessionId);
     this.#reports.delete(sessionId);
     this.#lastState.delete(sessionId);
     this.#worked.delete(sessionId);

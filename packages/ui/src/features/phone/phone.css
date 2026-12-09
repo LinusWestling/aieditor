@@ -41,3 +41,4 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .pscroll>.panel{flex:1;min-height:0}
 .phone.app button.btn:disabled{opacity:.45;cursor:default;filter:saturate(.6)}
 .phone.app .cmd.nop::before{content:none}
+.phone-ui .stale-banner{top:calc(env(safe-area-inset-top) + 8px)}

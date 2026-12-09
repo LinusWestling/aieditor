@@ -91,7 +91,14 @@ function Row({
         />
       )}
       <span className={`gst ${cls}`}>{letter}</span>
-      <span className="nm mono">{name}</span>
+      {name.endsWith('/') ? (
+        <span className="nm mono dirnm">
+          <Icon name="folder" size="s" />
+          <span className="ell">{name}</span>
+        </span>
+      ) : (
+        <span className="nm mono">{name}</span>
+      )}
       <Counts f={diff} />
     </div>
   );
@@ -141,7 +148,8 @@ function FlatRows<T extends { path: string }>({
     <>
       {items.map((it) => {
         const d = dirName(it.path);
-        const heading = d !== last;
+        // Top-level entries need no "root" heading: only real folders get one.
+        const heading = d !== last && d !== '.';
         last = d;
         return (
           <div key={it.path} className="stack" style={{ gap: 0 }}>
@@ -246,7 +254,7 @@ export function ChangesList({
       diff={ud.get(it.path)}
       on={sel?.path === it.path && sel.side === 'unstaged'}
       check={false}
-      title={it.path}
+      title={it.path.endsWith('/') ? `${it.path} (untracked directory or nested repository)` : it.path}
       tree={t}
       onSelect={() => onSelect({ path: it.path, side: 'unstaged' })}
       onToggle={() => onStage([it.path])}

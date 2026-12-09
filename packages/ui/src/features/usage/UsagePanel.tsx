@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
+import { type CacheInfo, fmtCache, fmtTtl, type PlanProgress } from './statusbar.ts';
 import { useUsage } from './useUsage.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
@@ -68,11 +69,14 @@ function ProviderCard({
   u,
   active,
   sessionId,
+  live,
 }: {
   provider: ProviderId;
   u: ProviderUsage | undefined;
   active: boolean;
   sessionId?: string;
+  /** This session's live cache countdown and its actions (the active card only). */
+  live?: { cache: CacheInfo | null; actions: React.ReactNode };
 }) {
   const sess = sessionId ? u?.bySession?.[sessionId] : undefined;
   const ctx = sess?.context ?? (active ? u?.context : undefined);
@@ -150,11 +154,21 @@ function ProviderCard({
       )}
       {cache && (
         <div className="row xs t2" style={{ marginTop: 2 }}>
-          <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} />
-          cache {cache}
-          {cache === 'cold' && <span className="t3"> · the next turn re-reads the context</span>}
+          <span className={`dot ${(live?.cache?.state ?? cache) === 'warm' ? 'ok' : 'cold'}`} />
+          cache {live?.cache?.state ?? cache}
+          {live?.cache?.state === 'warm' && (
+            <span className="t3">
+              {' '}
+              · goes cold in {fmtCache(live.cache.remainingMs)} (TTL {fmtTtl(live.cache.ttlSec)}
+              {live.cache.estimated ? ', estimate' : ''})
+            </span>
+          )}
+          {(live?.cache?.state ?? cache) === 'cold' && (
+            <span className="t3"> · the next turn re-reads the context</span>
+          )}
         </div>
       )}
+      {live?.actions}
       {!u?.available && reported.length === 0 && !u?.spend && (
         <div className="t3 xs" style={{ marginTop: 2 }}>
           {u?.unavailableReason ??
@@ -175,10 +189,21 @@ export function UsagePanel({
   activeProvider,
   sessionId,
   onClose,
+  plan,
+  cache,
+  reread,
+  onCompact,
+  onHandoff,
 }: {
   activeProvider: ProviderId;
   sessionId?: string;
   onClose: () => void;
+  plan?: PlanProgress | undefined;
+  cache?: CacheInfo | null;
+  /** The cold-and-big warning is active: Compact is the suggested action. */
+  reread?: { tokens: number } | null;
+  onCompact?: (() => void) | undefined;
+  onHandoff?: (() => void) | undefined;
 }) {
   const { usage, settings, refresh } = useUsage();
   const { api, toast } = useApp();
@@ -213,8 +238,8 @@ export function UsagePanel({
       ref={ref}
       className="pop"
       style={{
-        left: 16,
-        right: 16,
+        left: 0,
+        right: 0,
         bottom: 'calc(100% + 8px)',
         padding: 'var(--s4)',
         gap: 'var(--s3)',
@@ -250,6 +275,28 @@ export function UsagePanel({
           <Icon name="cd" size="s" />
         </button>
       </div>
+      {plan && (
+        <div className="sb-plan" data-testid="plan-steps">
+          <div className="row xs t3">
+            <b className="t2">Plan</b>
+            {plan.done}/{plan.total} done
+          </div>
+          <ol>
+            {plan.entries.map((e, i) => (
+              <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: plan steps have no ids and are replaced as a whole
+                key={i}
+                className={e.status}
+              >
+                <span className="mk" aria-hidden="true">
+                  {e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '›' : '·'}
+                </span>
+                {e.status === 'in_progress' ? (e.activeForm ?? e.content) : e.content}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       <div
         style={{
           display: 'grid',
@@ -264,6 +311,32 @@ export function UsagePanel({
             u={usage.find((x) => x.provider === p)}
             active={p === activeProvider}
             sessionId={sessionId}
+            live={
+              p === activeProvider
+                ? {
+                    cache: cache ?? null,
+                    actions:
+                      onCompact || onHandoff ? (
+                        <div className="row" style={{ marginTop: 4 }}>
+                          {onCompact && (
+                            <button
+                              type="button"
+                              className={`btn sm${reread ? ' pri' : ''}`}
+                              onClick={onCompact}
+                            >
+                              Compact
+                            </button>
+                          )}
+                          {onHandoff && (
+                            <button type="button" className="btn sm ghost" onClick={onHandoff}>
+                              Plan a handoff…
+                            </button>
+                          )}
+                        </div>
+                      ) : null,
+                  }
+                : undefined
+            }
           />
         ))}
       </div>

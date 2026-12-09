@@ -1,0 +1,115 @@
+import type { RecentRepo, SessionSummary } from '@aieditor/shared';
+import { describe, expect, it } from 'vitest';
+import { countsText, groupByRepo, isFolded } from './scope.ts';
+
+let n = 0;
+const mk = (repoId: string, o: Partial<SessionSummary> = {}): SessionSummary => {
+  n += 1;
+  return {
+    id: `s${n}`,
+    repoId,
+    worktreePath: `/${repoId}`,
+    provider: 'claude',
+    backend: 'claude-native',
+    title: `s${n}`,
+    state: 'idle',
+    mode: 'accept-edits',
+    origin: 'user',
+    depth: 0,
+    autoDelegate: false,
+    createdAt: `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`,
+    updatedAt: `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`,
+    ...o,
+  } as SessionSummary;
+};
+const repos: RecentRepo[] = [
+  { id: 'a', name: 'editorapp', path: '/a', lastOpenedAt: '' },
+  { id: 'f', name: 'fitzap', path: '/f', lastOpenedAt: '' },
+  { id: 'w', name: 'watchLocker', path: '/w', lastOpenedAt: '' },
+  { id: 'p', name: 'Programmering', path: '/p', lastOpenedAt: '', kind: 'folder' },
+];
+
+describe('groupByRepo', () => {
+  const sessions = [
+    mk('a', { state: 'running' }),
+    mk('a', { state: 'done' }),
+    mk('f', { state: 'waiting' }),
+    mk('f', { state: 'running' }),
+    mk('w', { state: 'done' }),
+    mk('w', { state: 'idle' }),
+    mk('w', { state: 'done' }),
+    mk('p', { state: 'running' }),
+    mk('w', { state: 'running', archived: true }),
+  ];
+  it('counts top-level sessions per repository and leaves archived ones out', () => {
+    const g = groupByRepo(sessions, repos);
+    const by = Object.fromEntries(g.map((x) => [x.repoId, x]));
+    expect(by.a).toMatchObject({ running: 1, needs: 0, total: 2, name: 'editorapp' });
+    expect(by.f).toMatchObject({ running: 1, needs: 1, total: 2 });
+    expect(by.w).toMatchObject({ running: 0, needs: 0, total: 3 });
+    expect(by.p).toMatchObject({ folder: true, name: 'Programmering' });
+  });
+  it('orders by name, whatever is running and whichever repository is selected', () => {
+    const order = groupByRepo(sessions, repos).map((g) => g.name);
+    expect(order).toEqual(['editorapp', 'fitzap', 'Programmering', 'watchLocker']);
+    // Activity changing (the row you clicked starts running, another finishes) does not move any heading.
+    const later = sessions.map((s) => ({ ...s, state: s.repoId === 'w' ? ('running' as const) : s.state }));
+    expect(groupByRepo(later, repos).map((g) => g.name)).toEqual(order);
+    expect(groupByRepo([...sessions].reverse(), repos).map((g) => g.name)).toEqual(order);
+  });
+  it('names groups with repoLabel, so a generic or clashing name carries its parent', () => {
+    const rs: RecentRepo[] = [
+      { id: 'x', name: 'app', path: '/dev/proj/app', lastOpenedAt: '' },
+      { id: 'y', name: 'fitzap', path: '/dev/fitzap', lastOpenedAt: '' },
+    ];
+    expect(groupByRepo([mk('x'), mk('y')], rs).map((g) => g.name)).toEqual(['fitzap', 'proj/app']);
+  });
+  it('counts a permission request as needs-you, and an idle parent with a working child as running', () => {
+    const parent = mk('a', { state: 'idle' });
+    const kid = mk('a', { state: 'running', parentId: parent.id, depth: 1 });
+    const blocked = mk('a', { state: 'running' });
+    const g = groupByRepo([parent, kid, blocked], repos, new Set([blocked.id]))[0];
+    expect(g).toMatchObject({ running: 1, needs: 1, total: 2 });
+  });
+  it('names an unknown repository instead of dropping it', () => {
+    expect(groupByRepo([mk('zzz')], repos)[0]?.name).toBe('Unknown repository');
+  });
+});
+
+describe('countsText', () => {
+  it('reads like the heading: running, needs you, else the number of sessions', () => {
+    expect(countsText({ running: 1, needs: 1, total: 4 })).toBe('1 running · 1 needs you');
+    expect(countsText({ running: 2, needs: 0, total: 4 })).toBe('2 running');
+    expect(countsText({ running: 0, needs: 3, total: 4 })).toBe('3 needs you');
+    expect(countsText({ running: 0, needs: 0, total: 3 })).toBe('3 sessions');
+    expect(countsText({ running: 0, needs: 0, total: 1 })).toBe('1 session');
+  });
+});
+
+describe('isFolded', () => {
+  const g = (o: Partial<ReturnType<typeof groupByRepo>[number]> = {}) => ({
+    repoId: 'x',
+    name: 'x',
+    folder: false,
+    sessions: [],
+    running: 0,
+    needs: 0,
+    total: 1,
+    updatedAt: '',
+    ...o,
+  });
+  it('folds a repository with nothing active, but not the one the window is in', () => {
+    expect(isFolded(g(), {})).toBe(true);
+    expect(isFolded(g(), {}, { current: 'x' })).toBe(false);
+    expect(isFolded(g({ running: 1 }), {})).toBe(false);
+  });
+  it('keeps a needs-you repository open by default (it shows in the heading when folded by hand)', () => {
+    expect(isFolded(g({ needs: 1 }), {})).toBe(false);
+    expect(isFolded(g({ needs: 1 }), { x: true })).toBe(true);
+  });
+  it('lets an explicit choice win, but never hides the selected session', () => {
+    expect(isFolded(g(), { x: false })).toBe(false);
+    const s = mk('x');
+    expect(isFolded(g({ sessions: [s] }), { x: true }, { selected: s.id })).toBe(false);
+  });
+});

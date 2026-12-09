@@ -7,7 +7,8 @@ import { open } from 'node:fs/promises';
  *  - unknown record types, malformed lines and unexpected shapes are ignored, never fatal;
  *  - user records are skipped: prompts come from UserPromptSubmit, tool results from PostToolUse;
  *  - `<task-notification>` prompts (synthetic, from background sub-agents) are never shown;
- *  - sidechain (sub-agent) records are skipped here.
+ *  - sidechain (sub-agent) records are skipped here;
+ *  - synthetic assistant records (model `<synthetic>`, written by Claude Code itself) are skipped.
  */
 
 export type TranscriptEntry =
@@ -15,7 +16,7 @@ export type TranscriptEntry =
   | { kind: 'thought'; id: string; at: string; text: string; model?: string };
 
 /** Parse one JSONL line. Returns [] for anything we don't understand. */
-export function parseTranscriptLine(line: string): TranscriptEntry[] {
+export function parseTranscriptLine(line: string, o: { sidechain?: boolean } = {}): TranscriptEntry[] {
   let rec: unknown;
   try {
     rec = JSON.parse(line);
@@ -24,8 +25,11 @@ export function parseTranscriptLine(line: string): TranscriptEntry[] {
   }
   if (!rec || typeof rec !== 'object') return [];
   const r = rec as Record<string, unknown>;
-  if (r.type !== 'assistant' || r.isSidechain === true) return [];
+  if (r.type !== 'assistant' || (r.isSidechain === true && !o.sidechain)) return [];
   const msg = r.message as Record<string, unknown> | undefined;
+  // Claude Code's own stand-ins (model "<synthetic>"), e.g. "No response requested." after an
+  // interrupted turn is resumed: not the agent's words, and never this turn's reply.
+  if (msg?.model === '<synthetic>') return [];
   const content = msg?.content;
   if (!Array.isArray(content)) return [];
   const base = typeof r.uuid === 'string' ? r.uuid : typeof msg?.id === 'string' ? msg.id : null;
@@ -54,19 +58,22 @@ export function isSyntheticPrompt(prompt: string): boolean {
 const MAX_CHUNK = 8 * 1024 * 1024;
 
 /** Tails one transcript file by polling its size (cheap, and works where fs.watch is flaky). */
-export class TranscriptTail {
+export class TranscriptTail<E extends { id: string } = TranscriptEntry> {
   #path: string | null = null;
   #offset = 0;
   #timer: NodeJS.Timeout | null = null;
   #inFlight: Promise<void> | null = null;
   #failingSince = 0;
   readonly #seen = new Set<string>();
-  readonly #onEntry: (e: TranscriptEntry) => void;
+  readonly #onEntry: (e: E) => void;
   readonly #intervalMs: number;
+  readonly #parse: (line: string) => E[];
 
-  constructor(onEntry: (e: TranscriptEntry) => void, intervalMs = 400) {
+  /** `parse` defaults to the main transcript's; a sub-agent's file passes its own (see subagent.ts). */
+  constructor(onEntry: (e: E) => void, intervalMs = 400, parse?: (line: string) => E[]) {
     this.#onEntry = onEntry;
     this.#intervalMs = intervalMs;
+    this.#parse = parse ?? ((l) => parseTranscriptLine(l) as unknown as E[]);
   }
 
   get path(): string | null {
@@ -123,7 +130,7 @@ export class TranscriptTail {
         this.#offset += nl + 1;
         for (const line of buf.subarray(0, nl).toString('utf8').split('\n')) {
           if (!line.trim()) continue;
-          for (const e of parseTranscriptLine(line)) {
+          for (const e of this.#parse(line)) {
             if (this.#seen.has(e.id)) continue;
             this.#seen.add(e.id);
             this.#onEntry(e);

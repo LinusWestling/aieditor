@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -120,6 +122,20 @@ describe('preview files + dev server isolation', () => {
     expect(items.find((i) => i.path === 'server.cjs')).toBeUndefined();
   });
 
+  it('locates a file in a nested repository, absolute or relative', async () => {
+    const nested = path.join(repo.dir, 'inner');
+    await mkdir(path.join(nested, 'docs'), { recursive: true });
+    await writeFile(path.join(nested, 'docs', 'n.png'), 'x');
+    execFileSync('git', ['init', '-q'], { cwd: nested });
+    const rel = await rpc(d.url, 'preview.locate', { repoId, path: 'docs/n.png' });
+    expect(rel.result).toEqual({ abs: path.join(realpathSync(nested), 'docs', 'n.png'), repoId: null });
+    const abs = await rpc(d.url, 'preview.locate', { repoId, path: path.join(nested, 'docs', 'n.png') });
+    expect((abs.result as { repoId: null }).repoId).toBeNull();
+    const own = await rpc(d.url, 'preview.locate', { repoId, path: 'page.html' });
+    expect((own.result as { repoId: string }).repoId).toBe(repoId);
+    expect((await rpc(d.url, 'preview.locate', { repoId, path: 'nope/x.png' })).result).toBeNull();
+  });
+
   it('serves files with a sandboxing CSP and never executes SVG/HTML inline', async () => {
     const svg = await raw((await urlFor('doc.svg')) as string);
     expect(svg.headers['content-security-policy']).toMatch(/^sandbox;/);
@@ -234,6 +250,51 @@ describe('preview files + dev server isolation', () => {
 
     await rpc(d.url, 'devserver.stop', { repoId, configId: 'web' });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'lists a server an agent started in the repo, previews it through the proxy, and stops it',
+    async () => {
+      const { spawn } = await import('node:child_process');
+      const port = 20000 + Math.floor(Math.random() * 20000);
+      // What an agent's `npm run dev` amounts to: a process in the repo listening on a port.
+      const kid = spawn(process.execPath, ['server.cjs'], {
+        cwd: repo.dir,
+        env: { ...process.env, PORT: String(port) },
+        stdio: 'ignore',
+      });
+      try {
+        const found = await until(async () => {
+          const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
+          return s.find((x) => x.configId === `detected:${port}`);
+        });
+        expect(found).toMatchObject({ status: 'running', pid: kid.pid, detected: { port } });
+        expect(found.localUrl).toBe(`http://localhost:${port}`);
+        // Same isolation as a configured server: its own origin, a ticket, then a cookie.
+        const preview = new URL(found.previewUrl as string);
+        expect(preview.port).not.toBe(String(port));
+        expect((await raw(`${preview.origin}/`)).status).toBe(403);
+        const entry = await raw(found.previewUrl as string);
+        expect(entry.status).toBe(302);
+        const cookie = String(entry.headers['set-cookie']).split(';')[0] as string;
+        const page = await raw(`${preview.origin}/`, { headers: { cookie } });
+        expect(JSON.parse(page.body).host).toBe(`127.0.0.1:${port}`);
+        expect((await rpc(d.url, 'devserver.start', { repoId, configId: `detected:${port}` })).ok).toBe(
+          false,
+        );
+
+        const exited = new Promise((r) => kid.once('exit', r));
+        expect((await rpc(d.url, 'devserver.stop', { repoId, configId: `detected:${port}` })).ok).toBe(true);
+        await exited;
+        await until(async () => {
+          const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
+          return !s.some((x) => x.configId === `detected:${port}`);
+        });
+      } finally {
+        kid.kill();
+      }
+    },
+    30_000,
+  );
 
   it('reports a crashing config with its exit code and logs', async () => {
     await rpc(d.url, 'devserver.start', { repoId, configId: 'crash' });

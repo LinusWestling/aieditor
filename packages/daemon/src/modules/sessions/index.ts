@@ -4,11 +4,13 @@ import { BACKEND_PROVIDER } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
+import { Signer } from '../../core/signing.ts';
 import { AcpBackend } from '../agents/acp/backend.ts';
 import { ACP_PROFILES } from '../agents/acp/profiles.ts';
 import type { LaunchSpec } from '../agents/backend.ts';
 import { launcherFor } from '../agents/launch.ts';
 import { runGit } from '../git/runner.ts';
+import { createImagesRoute, signedImageUrl } from './images.ts';
 import { titleFrom } from './live.ts';
 
 export interface SessionsModuleOptions {
@@ -44,6 +46,13 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
     );
   }
 
+  const signer = new Signer();
+  ctx.httpRoutes.push(createImagesRoute(signer, ctx.config.dataDir));
+  router.register('session.imageUrl', (p) => {
+    if (!reg.get(p.sessionId)) fail('not_found', 'no such session');
+    return signedImageUrl(signer, p.sessionId, p.imageId);
+  });
+
   router.register('agents.list', (p) => reg.probeAll(p.refresh ?? false));
   router.register('session.list', (p) => reg.list(p.repoId ? { repoId: p.repoId } : {}));
   router.register('session.get', (p) => {
@@ -55,6 +64,8 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
     const repo = await ctx.repos.require(p.repoId);
     let cwd: string;
     if (p.worktree === 'main') cwd = repo.path;
+    else if (p.worktree === 'new' && repo.kind === 'folder')
+      return fail('not_a_repo', 'A folder has no worktrees: start the session in the folder itself');
     else if (p.worktree === 'new') cwd = await reg.createWorktree(p.repoId, titleFrom(p.title ?? p.prompt));
     else {
       const want = await realpath(path.resolve(p.worktree.path)).catch(() =>
@@ -72,12 +83,13 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
       ...(p.mode ? { mode: p.mode } : {}),
       ...(p.title ? { title: p.title } : {}),
       ...(p.model ? { model: p.model } : {}),
+      ...(p.effort ? { effort: p.effort } : {}),
       ...(p.prompt ? { prompt: p.prompt } : {}),
     });
   });
 
   router.register('session.prompt', async (p, caller) => {
-    await reg.prompt(p.sessionId, p.text, caller.role);
+    await reg.prompt(p.sessionId, p.text, caller.role, p.images);
     return null;
   });
   router.register('session.cancel', async (p) => {
@@ -91,9 +103,22 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
   router.register('session.retry', (p) => reg.retry(p.sessionId));
   router.register('session.archive', (p) => reg.archive(p.sessionId, p.archived));
   router.register('agents.models', (p) => reg.models(p.backend, p.refresh ?? false));
-  router.register('session.setModel', (p) => reg.setModel(p.sessionId, p.model));
-  router.register('session.setMode', (p) =>
-    reg.setMode(p.sessionId, p.mode, p.confirmYolo !== undefined ? { confirmYolo: p.confirmYolo } : {}),
+  // Switches that restart the CLI: `force` stops running sub-agents, `source` goes to the relaunch log.
+  const relaunch = (method: string, p: { force?: boolean }, caller: { role: string }) => ({
+    ...(p.force ? { force: true } : {}),
+    source: { method, role: caller.role },
+  });
+  router.register('session.setEffort', (p, c) =>
+    reg.setEffort(p.sessionId, p.effort, relaunch('session.setEffort', p, c)),
+  );
+  router.register('session.setModel', (p, c) =>
+    reg.setModel(p.sessionId, p.model, relaunch('session.setModel', p, c)),
+  );
+  router.register('session.setMode', (p, c) =>
+    reg.setMode(p.sessionId, p.mode, {
+      ...(p.confirmYolo !== undefined ? { confirmYolo: p.confirmYolo } : {}),
+      ...relaunch('session.setMode', p, c),
+    }),
   );
   router.register('session.revertEdit', (p) => reg.revertEdit(p.sessionId, p.toolCallId));
 

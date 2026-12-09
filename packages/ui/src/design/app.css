@@ -6,7 +6,7 @@ body{background:var(--page)}
 /* macOS hidden-inset title bar: keep clear of the real traffic lights, and let the bar drag the window. */
 .top{-webkit-app-region:drag}
 .top .pill,.top .btn,.top .tabs,.top .me-btn,.top .chip,.top .pop{-webkit-app-region:no-drag}
-html[data-shell=mac] .top .l{padding-left:72px}
+html[data-shell=mac] .top>.l{padding-left:72px}
 button.pill,button.btn,button.it,button.me-btn{border:0;text-align:left}
 button.it{background:transparent;color:inherit;font:inherit;width:100%}
 button.it:hover{background:var(--hover)}
@@ -33,7 +33,7 @@ html[data-theme=light] .seg>button{border-radius:999px}
 /* Phone (≤700 px): companion layout (D6). Tabs move to a bottom bar; side panels collapse. */
 @media (max-width:700px){
   .top{grid-template-columns:1fr auto;padding:0 var(--s3);padding-top:env(safe-area-inset-top)}
-  html[data-shell=mac] .top .l{padding-left:0}
+  html[data-shell=mac] .top>.l{padding-left:0}
   .top .tabs{position:fixed;left:var(--s3);right:var(--s3);bottom:calc(var(--s3) + env(safe-area-inset-bottom));justify-content:space-around;z-index:10}
   .top .tabs>button{flex:1;justify-content:center;padding:0 var(--s2)}
   .top .desk{display:none!important}

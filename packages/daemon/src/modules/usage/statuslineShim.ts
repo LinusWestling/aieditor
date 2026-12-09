@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import path from 'node:path';
 
 /**
- * Source of `usage-statusline.mjs`, the command our `--settings` statusLine runs (docs/handover/W7-usage-source.md).
+ * Source of `usage-statusline.mjs`, the command our `--settings` statusLine runs (docs/archive/handover/W7-usage-source.md).
  * Kept only as a string so it survives bundling the daemon into one file; `ensureShim` writes it to
  * `<dataDir>/usage/bin/` at startup. Plain ESM Node, no deps. Steps:
  *  1. read stdin once;

@@ -1,4 +1,4 @@
-/* Design tokens copied verbatim from aieditor/docs/wireframes/wireframes.html (v2.1, approved D36).
+/* Design tokens copied verbatim from docs/archive/wireframes/wireframes.html (v2.1, approved D36).
    Dark glass = dark theme, Spatial light = light theme (D29). Change tokens here, not in components. */
 /* =====================================================================
    DESIGN TOKENS — one layout, two themes (D29).
@@ -24,7 +24,7 @@ html[data-theme=dark]{
   --hover:#ffffff0d;--sel:#ffffff12;--sel-ring:inset 0 0 0 1px #3cf2d440;
   --line:#ffffff12;--line-2:#ffffff20;
   --text:#e6ebf2;--text-2:#a1aaba;--text-3:#7b8498;
-  --ac:#3cf2d4;--ac-ink:#03261f;--ac-soft:#3cf2d414;--ac-line:#3cf2d455;--ac-text:#7ff8e4;
+  --run:#3cf2d4;--run-soft:#3cf2d414;--run-text:#7ff8e4;--ac:#3cf2d4;--ac-ink:#03261f;--ac-soft:#3cf2d414;--ac-line:#3cf2d455;--ac-text:#7ff8e4;
   --ac-glow:0 0 0 3px #3cf2d41f,0 0 14px 2px #3cf2d499;
   --warn:#ffb547;--warn-soft:#ffb5471a;--warn-line:#ffb54755;
   --bad:#ff6b81;--bad-soft:#ff6b811a;--bad-line:#ff6b8155;
@@ -37,6 +37,7 @@ html[data-theme=dark]{
   --veil:#02030580;
   --code-bg:#00000033;
   --track:#ffffff14;
+  --cold:#8fb4ff;
   --p-cl:#ff9270;--p-cx:#b9a2ff;--p-gm:#74abff;--p-km:#bfe878;
   --paper:#f7f8fa;--paper-tx:#1b1f2a;
 }
@@ -54,7 +55,7 @@ html[data-theme=light]{
   --hover:#1a1f4d08;--sel:#ffffff;--sel-ring:0 0 0 1px #2f4bff26,0 10px 22px -14px #1a1f4d66;
   --line:#e7e9f2;--line-2:#d9dcea;
   --text:#171a2b;--text-2:#4f5576;--text-3:#656a8a;
-  --ac:#2f4bff;--ac-ink:#ffffff;--ac-soft:#2f4bff12;--ac-line:#2f4bff59;--ac-text:#2f4bff;
+  --run:#0f766e;--run-soft:#0f766e14;--run-text:#0f766e;--ac:#2f4bff;--ac-ink:#ffffff;--ac-soft:#2f4bff12;--ac-line:#2f4bff59;--ac-text:#2f4bff;
   --ac-glow:0 0 0 4px #2f4bff24;
   --warn:#9a5200;--warn-soft:#ffb5472b;--warn-line:#e0a24a;
   --bad:#c8203d;--bad-soft:#ff6b8121;--bad-line:#ef8a9b;
@@ -67,6 +68,7 @@ html[data-theme=light]{
   --veil:#c9cde080;
   --code-bg:#f6f7fc;
   --track:#e6e8f3;
+  --cold:#3a62c9;
   --p-cl:#922f10;--p-cx:#4b30b8;--p-gm:#174fb3;--p-km:#3c6508;
   --paper:#ffffff;--paper-tx:#1b1f2a;
 }

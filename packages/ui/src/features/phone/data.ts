@@ -5,6 +5,7 @@ import type {
   ProviderUsage,
   SessionState,
   SessionSummary,
+  Settings,
   SpawnRequest,
 } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
@@ -75,6 +76,17 @@ export function useSession(id: string): { summary: SessionSummary | null; items:
     });
   });
   return { summary, items, error: rpc.error };
+}
+
+/** The computer's settings (new-session defaults), kept live. */
+export function useSettings(): Settings | undefined {
+  const rpc = useRpc('settings.get', {});
+  const [settings, setSettings] = useState<Settings | undefined>();
+  useEffect(() => {
+    if (rpc.data) setSettings(rpc.data);
+  }, [rpc.data]);
+  useEvent('settings.changed', setSettings);
+  return settings;
 }
 
 export function useUsage(): ProviderUsage[] {

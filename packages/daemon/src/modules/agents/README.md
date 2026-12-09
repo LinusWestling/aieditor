@@ -5,4 +5,4 @@
   launch command, auth notes, mode mapping, quirks. Covers claude-agent-acp (`--hide-claude-auth`),
   codex-acp, `agy acp`, `gemini --acp`, `kimi acp`.
 - `claude-native/` (W3): real `claude` in a PTY, hooks over loopback HTTP, the PTY input gate,
-  best-effort transcript reading. See aieditor/docs/ARCHITECTURE.md "PTY input gate".
+  best-effort transcript reading. See docs/ARCHITECTURE.md "PTY input gate".

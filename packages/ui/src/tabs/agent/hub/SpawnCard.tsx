@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { usePopover } from '../../../shell/usePopover.ts';
 import { useApp } from '../../../state/app.tsx';
+import { providerStatus } from '../providerStatus.ts';
+import { useAgents } from '../useSessions.ts';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 
@@ -16,6 +18,9 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
   const { api, toast } = useApp();
   const [provider, setProvider] = useState<ProviderId>(req.provider);
   const [model, setModel] = useState(req.model ?? '');
+  const [effort, setEffort] = useState(req.effort ?? '');
+  const { agents } = useAgents();
+  const levels = agents?.find((a) => a.backend === providerStatus(provider, agents).backend)?.efforts ?? [];
   const [task, setTask] = useState(req.task);
   const [ownWorktree, setOwnWorktree] = useState(req.worktree === 'new');
   const [autoDelegate, setAutoDelegate] = useState(!!req.parentAutoDelegate);
@@ -37,6 +42,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
           ? {
               provider,
               model: model.trim(),
+              effort: levels.includes(effort) ? effort : '',
               worktree: ownWorktree ? ('new' as const) : ('parent' as const),
               ...(task !== req.task ? { task } : {}),
             }
@@ -190,6 +196,23 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
               onChange={(e) => setModel(e.target.value)}
               aria-label="Model"
             />
+            {levels.length > 0 && (
+              <select
+                className="in"
+                style={{ height: 28 }}
+                value={levels.includes(effort) ? effort : ''}
+                onChange={(e) => setEffort(e.target.value)}
+                aria-label="Effort"
+                data-testid="spawn-effort"
+              >
+                <option value="">effort: default</option>
+                {levels.map((l) => (
+                  <option key={l} value={l}>
+                    effort: {l}
+                  </option>
+                ))}
+              </select>
+            )}
             {provider === req.provider && <span className="t3 xs">suggested by {parent}</span>}
           </div>
         </div>

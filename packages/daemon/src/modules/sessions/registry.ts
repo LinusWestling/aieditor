@@ -4,6 +4,7 @@ import {
   type ApprovalMode,
   BACKEND_PROVIDER,
   type BackendId,
+  type ChatImage,
   type ChatItem,
   DEFAULT_APPROVAL_MODE,
   type GitOpResult,
@@ -15,7 +16,7 @@ import {
   type SessionSummary,
 } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
-import type { AgentBackend, HubLaunch } from '../agents/backend.ts';
+import type { AgentBackend, HubLaunch, RelaunchOpts } from '../agents/backend.ts';
 
 /**
  * The session registry: the one place that owns agent sessions. Lives on `DaemonContext.sessions`.
@@ -41,7 +42,7 @@ export interface SessionRegistry {
   items(sessionId: string): ChatItem[];
   /** Start a session. `cwd` is already resolved (main checkout or a worktree of `repoId`). */
   create(req: CreateSessionRequest): Promise<SessionSummary>;
-  prompt(sessionId: string, text: string, from: PromptSource): Promise<void>;
+  prompt(sessionId: string, text: string, from: PromptSource, images?: PromptImage[]): Promise<void>;
   cancel(sessionId: string): Promise<void>;
   /** Stop the CLI and remove the session (its children too). */
   close(sessionId: string): Promise<void>;
@@ -51,10 +52,16 @@ export interface SessionRegistry {
    */
   archive(sessionId: string, archived: boolean): Promise<SessionSummary>;
   /** Switching to yolo throws `forbidden` unless `confirmYolo` (ag-yolo-confirm, D34). */
-  setMode(sessionId: string, mode: ApprovalMode, opts?: { confirmYolo?: boolean }): Promise<SessionSummary>;
+  setMode(
+    sessionId: string,
+    mode: ApprovalMode,
+    opts?: { confirmYolo?: boolean } & RelaunchOpts,
+  ): Promise<SessionSummary>;
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary;
   /** Switch a session's model (live where the backend supports it; a stopped one uses it on restart). */
-  setModel(sessionId: string, model: string): Promise<SessionSummary>;
+  setModel(sessionId: string, model: string, opts?: RelaunchOpts): Promise<SessionSummary>;
+  /** Switch a session's reasoning effort (live where the backend supports it; a stopped one uses it on restart). */
+  setEffort(sessionId: string, effort: string, opts?: RelaunchOpts): Promise<SessionSummary>;
   /** The models a backend offers (agents.models): cached, probed once when unknown. */
   models(backend: BackendId, refresh?: boolean): Promise<ModelOption[]>;
   /** Restart a stopped / crashed / signed-out session and resend its pending prompt (session.retry). */
@@ -95,6 +102,7 @@ export interface SessionRegistry {
 }
 
 export type PromptSource = 'desktop' | 'device';
+export type PromptImage = { mimeType: ChatImage['mimeType']; data: string };
 
 export interface CreateSessionRequest {
   repoId: string;
@@ -106,6 +114,8 @@ export interface CreateSessionRequest {
   mode?: ApprovalMode;
   title?: string;
   model?: string;
+  /** Reasoning effort (BackendInfo.efforts); absent: the settings default for the provider, else the CLI's own. */
+  effort?: string;
   /** First prompt, sent right after start. */
   prompt?: string;
   origin?: SessionOrigin;
@@ -178,6 +188,7 @@ export class FakeSessionRegistry implements SessionRegistry {
       state: 'idle',
       mode: req.mode ?? DEFAULT_APPROVAL_MODE,
       model: req.model,
+      ...(req.effort ? { effort: req.effort } : {}),
       parentId: req.parentId,
       origin: req.origin ?? 'user',
       depth: parent ? parent.depth + 1 : 0,
@@ -192,7 +203,7 @@ export class FakeSessionRegistry implements SessionRegistry {
     if (req.prompt) await this.prompt(summary.id, req.prompt, 'desktop');
     return summary;
   }
-  async prompt(sessionId: string, text: string, from: PromptSource): Promise<void> {
+  async prompt(sessionId: string, text: string, from: PromptSource, _images?: PromptImage[]): Promise<void> {
     const e = this.#entry(sessionId);
     const at = new Date().toISOString();
     e.items.push({ kind: 'user', id: randomUUID(), at, text, source: from });
@@ -217,7 +228,7 @@ export class FakeSessionRegistry implements SessionRegistry {
     this.#touch(e.summary, e.summary.state);
     return this.#entry(sessionId).summary;
   }
-  async setMode(sessionId: string, mode: ApprovalMode, opts: { confirmYolo?: boolean } = {}) {
+  async setMode(sessionId: string, mode: ApprovalMode, opts: { confirmYolo?: boolean } & RelaunchOpts = {}) {
     if (mode === 'yolo' && !opts.confirmYolo) fail('forbidden', 'switching to yolo needs confirmYolo');
     const e = this.#entry(sessionId);
     e.summary = { ...e.summary, mode };
@@ -226,6 +237,11 @@ export class FakeSessionRegistry implements SessionRegistry {
   async setModel(sessionId: string, model: string) {
     const e = this.#entry(sessionId);
     e.summary = { ...e.summary, model };
+    return e.summary;
+  }
+  async setEffort(sessionId: string, effort: string) {
+    const e = this.#entry(sessionId);
+    e.summary = { ...e.summary, effort };
     return e.summary;
   }
   async models(): Promise<ModelOption[]> {

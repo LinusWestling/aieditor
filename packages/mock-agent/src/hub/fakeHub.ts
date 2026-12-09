@@ -36,6 +36,9 @@ export function runFakeHub({ input, output, env = process.env }: FakeHubOptions)
           session_id: me,
           title: 'This session',
           provider: 'codex',
+          backend: 'codex-acp',
+          model: 'gpt-5',
+          effort: 'high',
           state: 'running',
           depth,
           worktree: 'main checkout',
@@ -45,10 +48,31 @@ export function runFakeHub({ input, output, env = process.env }: FakeHubOptions)
           session_id: 'fake-other',
           title: 'Draw tide curve',
           provider: 'claude',
+          backend: 'claude-native',
           state: 'idle',
           depth: 0,
           worktree: 'main checkout',
           status: 'your turn',
+        },
+      ],
+    }),
+    list_agents: () => ({
+      providers: [
+        {
+          provider: 'claude',
+          label: 'Claude Code',
+          available: true,
+          default_backend: 'claude-native',
+          backends: [
+            {
+              backend: 'claude-native',
+              installed: true,
+              login: 'signed-in',
+              available: true,
+              models: [{ id: 'opus', label: 'Opus' }],
+              efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+            },
+          ],
         },
       ],
     }),
@@ -94,6 +118,7 @@ export function runFakeHub({ input, output, env = process.env }: FakeHubOptions)
     },
     report_to_parent: () =>
       depth === 0 ? 'This session has no parent.' : { delivered: true, parent_id: 'fake-parent' },
+    archive_session: (a) => ({ archived: true, session_id: String(a.session_id), count: 1 }),
   };
 
   const peer = new Peer(input, output, {

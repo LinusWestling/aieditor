@@ -3,7 +3,7 @@ import { isObj, num, toIso, type UsageReport } from './report.ts';
 import { ensureShim } from './statuslineShim.ts';
 
 /**
- * Claude Code status-line stdin JSON → UsageReport (docs/handover/W7-usage-source.md).
+ * Claude Code status-line stdin JSON → UsageReport (docs/archive/handover/W7-usage-source.md).
  * Field names are verified against the binary's spec; live values are not. Missing → omitted.
  * `cost.total_cost_usd` is passed through as spend; the store shows it only for api-key logins.
  */
@@ -46,6 +46,10 @@ export function parseClaudeStatusLine(input: unknown, now = Date.now()): UsageRe
   if (isObj(input.prompt_cache) && input.prompt_cache.caching_observed === true) {
     const warm = input.prompt_cache.warm;
     if (typeof warm === 'boolean') r.cache = warm ? 'warm' : 'cold';
+    const exp = toIso(input.prompt_cache.expires_at);
+    if (exp) r.cacheExpiresAt = exp;
+    const ttl = num(input.prompt_cache.ttl);
+    if (ttl !== undefined && ttl > 0) r.cacheTtlSec = ttl;
   }
 
   if (isObj(input.cost)) {

@@ -18,6 +18,7 @@ import type {
   ModelOption,
   SessionSummary,
 } from './domain/agents.ts';
+import { EFFORT_ID_RE } from './domain/agents.ts';
 import type { PermissionRequest, SpawnRequest } from './domain/approvals.ts';
 import type {
   ConflictFile,
@@ -31,9 +32,11 @@ import type {
   GitStash,
   GitStatus,
   RecentRepo,
+  RepoChild,
   RepoInfo,
   WorktreeInfo,
 } from './domain/git.ts';
+import type { AgentToolsInfo, MemoryList } from './domain/knowledge.ts';
 import type {
   AppInfo,
   DevServerConfig,
@@ -77,6 +80,7 @@ const gitRef = z
   .regex(/^[^\s~^:?*[\\]+$/, 'invalid ref')
   .refine((s) => !s.startsWith('-'), 'ref may not start with -');
 const approvalMode = z.enum(['ask', 'accept-edits', 'plan', 'yolo']);
+const effortId = z.string().regex(EFFORT_ID_RE, 'not an effort level');
 const providerId = z.enum(['claude', 'codex', 'gemini', 'kimi']);
 const backendId = z.enum([
   'claude-native',
@@ -88,6 +92,11 @@ const backendId = z.enum([
 ]);
 const empty = z.object({}).strict();
 const repoOnly = z.object({ repoId }).strict();
+/** A memory file in an agent's store: a plain `.md` name, never the index (MEMORY.md) or a path. */
+const memoryId = z
+  .string()
+  .regex(/^[\w][\w.-]{0,99}\.md$/, 'not a memory file')
+  .refine((s) => s !== 'MEMORY.md', 'not a memory file');
 const hunkSel = z.object({ path: relPath, hunkIds: z.array(z.string()).min(1) }).strict();
 
 export const METHODS = {
@@ -100,7 +109,16 @@ export const METHODS = {
 
   /* ---------------- repos ---------------- */
   'repo.recent': def<RecentRepo[]>()(empty, 'device'),
-  'repo.open': def<RepoInfo>()(z.object({ path: z.string().min(1).max(4096) }).strict(), 'desktop'),
+  /** `folder: true` also accepts a plain folder (a workspace of several repositories); otherwise it must be a repository. */
+  'repo.open': def<RepoInfo>()(
+    z.object({ path: z.string().min(1).max(4096), folder: z.boolean().optional() }).strict(),
+    'desktop',
+  ),
+  /** Git repositories inside a folder workspace (depth <= 3), changed ones first. `refresh` rescans the disk. */
+  'repo.children': def<RepoChild[]>()(
+    z.object({ repoId, refresh: z.boolean().optional() }).strict(),
+    'device',
+  ),
   'repo.get': def<RepoInfo>()(repoOnly, 'device'),
   'repo.forget': def<null>()(repoOnly, 'desktop'),
 
@@ -263,6 +281,11 @@ export const METHODS = {
     z.object({ sessionId }).strict(),
     'device',
   ),
+  /** Short-lived signed URL for an image attached to a message (item.images[].id). */
+  'session.imageUrl': def<{ url: string }>()(
+    z.object({ sessionId, imageId: z.string().regex(/^[\w-]+\.(png|jpe?g|gif|webp)$/) }).strict(),
+    'device',
+  ),
   'session.create': def<SessionSummary>()(
     z
       .object({
@@ -274,13 +297,31 @@ export const METHODS = {
         worktree: z.union([z.literal('main'), z.literal('new'), z.object({ path: z.string() }).strict()]),
         title: z.string().max(200).optional(),
         model: z.string().max(100).optional(),
+        effort: effortId.optional(),
         prompt: z.string().max(200_000).optional(),
       })
       .strict(),
     'device',
   ),
   'session.prompt': def<null>()(
-    z.object({ sessionId, text: z.string().min(1).max(200_000) }).strict(),
+    z
+      .object({
+        sessionId,
+        text: z.string().min(1).max(200_000),
+        /** Attached images (base64, no data: prefix), sent to the agent as ACP image blocks. */
+        images: z
+          .array(
+            z
+              .object({
+                mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
+                data: z.string().min(1).max(14_000_000),
+              })
+              .strict(),
+          )
+          .max(5)
+          .optional(),
+      })
+      .strict(),
     'device',
   ),
   'session.cancel': def<null>()(z.object({ sessionId }).strict(), 'device'),
@@ -297,7 +338,14 @@ export const METHODS = {
   'session.archive': def<SessionSummary>()(z.object({ sessionId, archived: z.boolean() }).strict(), 'device'),
   'session.setMode': def<SessionSummary>()(
     /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */
-    z.object({ sessionId, mode: approvalMode, confirmYolo: z.boolean().optional() }).strict(),
+    z
+      .object({
+        sessionId,
+        mode: approvalMode,
+        confirmYolo: z.boolean().optional(),
+        force: z.boolean().optional(),
+      })
+      .strict(),
     'device',
   ),
   /** Switch a running session's model, where the backend supports it (`AgentBackendInfo.modelSwitch`). */
@@ -306,8 +354,13 @@ export const METHODS = {
     z.object({ sessionId, itemId: z.string(), action: z.enum(['send', 'discard']) }).strict(),
     'device',
   ),
+  /** Switch a session's reasoning effort (`AgentBackendInfo.effortSwitch`); a stopped session uses it on restart. */
+  'session.setEffort': def<SessionSummary>()(
+    z.object({ sessionId, effort: effortId, force: z.boolean().optional() }).strict(),
+    'device',
+  ),
   'session.setModel': def<SessionSummary>()(
-    z.object({ sessionId, model: z.string().min(1).max(100) }).strict(),
+    z.object({ sessionId, model: z.string().min(1).max(100), force: z.boolean().optional() }).strict(),
     'device',
   ),
   'session.revertEdit': def<GitOpResult>()(
@@ -350,7 +403,10 @@ export const METHODS = {
         task: z.string().max(200_000).optional(),
         /** The card lets the user change agent, model and workspace before approving (ag-spawn). */
         provider: providerId.optional(),
+        backend: backendId.optional(),
         model: z.string().max(100).optional(),
+        /** Empty string: clear it (the CLI's default). */
+        effort: z.union([effortId, z.literal('')]).optional(),
         worktree: z.enum(['new', 'parent']).optional(),
         /** Deny with note: passed to the parent agent. */
         note: z.string().max(2000).optional(),
@@ -391,6 +447,15 @@ export const METHODS = {
   'preview.list': def<PreviewItem[]>()(repoOnly, 'device'),
   /** Short-lived, path-scoped URL for the file viewer. */
   'preview.url': def<{ url: string; expiresAt: string }>()(
+    z.object({ repoId, path: relPath }).strict(),
+    'device',
+  ),
+  /**
+   * Where does a file named by a `preview:` link live? Absolute paths are looked up as given; relative ones are
+   * tried in this repo, in repositories nested inside it, then in the other recent repos. `repoId` is set when the
+   * folder is a known repository (otherwise the desktop app opens it from `abs`).
+   */
+  'preview.locate': def<{ abs: string; repoId: string | null } | null>()(
     z.object({ repoId, path: relPath }).strict(),
     'device',
   ),
@@ -522,6 +587,30 @@ export const METHODS = {
     z.object({ repoId, file: z.enum(['CLAUDE.md', 'GEMINI.md']) }).strict(),
     'desktop',
   ),
+  /** What a harness can use: its built-in tools and the MCP servers its own config files declare (read-only). */
+  'agents.tools': def<AgentToolsInfo>()(
+    z.object({ backend: backendId, repoId: repoId.optional() }).strict(),
+    'desktop',
+  ),
+  /** The memories agents saved for this repository (Claude Code's per-project memory store). */
+  'memory.list': def<MemoryList>()(repoOnly, 'desktop'),
+  /** Create (no id) or rewrite one memory; the store's MEMORY.md index is kept in step. */
+  'memory.save': def<MemoryList>()(
+    z
+      .object({
+        repoId,
+        id: memoryId.optional(),
+        type: z.enum(['user', 'feedback', 'project', 'reference', 'other']),
+        name: z.string().trim().min(1).max(120),
+        description: z.string().max(500),
+        body: z.string().max(20_000),
+      })
+      .strict(),
+    'desktop',
+  ),
+  'memory.delete': def<MemoryList>()(z.object({ repoId, id: memoryId }).strict(), 'desktop'),
+  /** Copy a memory into the repo's AGENTS.md (under "Shared memory"), which every agent reads. */
+  'memory.share': def<{ file: string }>()(z.object({ repoId, id: memoryId }).strict(), 'desktop'),
   /* ---------------- first run (ob-repo) ---------------- */
   'repo.discover': def<DiscoveredRepo[]>()(empty, 'desktop'),
   /** `git init` for a folder that is not a repository yet, after the user confirmed. */

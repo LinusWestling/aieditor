@@ -164,6 +164,18 @@ describe('W2 × W0 mock personas', () => {
     30_000,
   );
 
+  it('keeps a per-session summary of the last tool calls (the sidebar one-liner)', async () => {
+    const r = await rig();
+    const id = await start(r, 'claude-acp', '#scenario:default Draw the tide curve');
+    await until(r.reg, id, ['idle']);
+    const s = r.reg.get(id);
+    const all = tools(r.reg.items(id)).filter((c) => c.kind !== 'think');
+    expect(s?.toolCount).toBe(all.length);
+    expect(s?.recent?.length).toBe(Math.min(5, all.length));
+    expect(s?.recent?.at(-1)).toMatchObject({ status: all.at(-1)?.status });
+    expect(s?.recent?.every((c) => c.title.length > 0 && c.id.length > 0)).toBe(true);
+  }, 30_000);
+
   it('claude: permission prompts in all four modes (ask > accept-edits > yolo = 0; plan holds then switches)', async () => {
     const count: Partial<Record<ApprovalMode, number>> = {};
     for (const mode of ['ask', 'accept-edits'] as const) {
@@ -276,6 +288,18 @@ describe('W2 × W0 mock personas', () => {
       expect(kids[0]).toMatchObject({ origin: 'subagent', depth: 1, parentId: id });
       expect(r.reg.items(kids[0]?.id ?? '').length).toBeGreaterThan(0);
     }
+  }, 30_000);
+
+  it('a single CLI sub-agent can be archived and unarchived on its own; its parent stays', async () => {
+    const r = await rig();
+    const id = await start(r, 'claude-acp', '#scenario:subagent', 'accept-edits');
+    await until(r.reg, id, ['idle']);
+    const kid = r.reg.list({ parentId: id })[0];
+    expect(kid?.origin).toBe('subagent');
+    const done = await r.reg.archive(kid?.id ?? '', true);
+    expect(done).toMatchObject({ archived: true, state: 'done' });
+    expect(r.reg.get(id)?.archived).toBeFalsy();
+    expect((await r.reg.archive(kid?.id ?? '', false)).archived).toBeFalsy();
   }, 30_000);
 
   it('cancel stops a long command mid-stream', async () => {

@@ -2,6 +2,7 @@ export * from './app.ts';
 export * from './domain/agents.ts';
 export * from './domain/approvals.ts';
 export * from './domain/git.ts';
+export * from './domain/knowledge.ts';
 export * from './domain/system.ts';
 export * from './domain/usage.ts';
 export * from './events.ts';

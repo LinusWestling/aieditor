@@ -29,6 +29,22 @@ function statusLine(extra: Record<string, unknown> = {}) {
 }
 
 describe('Claude status line', () => {
+  it('carries the cache expiry and TTL', () => {
+    const r = parseClaudeStatusLine(
+      statusLine({
+        prompt_cache: {
+          caching_observed: true,
+          warm: true,
+          ttl: 3600,
+          expires_at: sec('2026-12-09T11:00:00Z'),
+        },
+      }),
+      NOW,
+    );
+    expect(r?.cache).toBe('warm');
+    expect(r?.cacheTtlSec).toBe(3600);
+    expect(r?.cacheExpiresAt).toBe('2026-12-09T11:00:00.000Z');
+  });
   it('subscriber with both windows', () => {
     const r = parseClaudeStatusLine(
       statusLine({

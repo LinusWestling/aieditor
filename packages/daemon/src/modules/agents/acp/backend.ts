@@ -8,6 +8,7 @@ import {
   APP_NAME,
   type ApprovalMode,
   BACKEND_PROVIDER,
+  EFFORT_ID_RE,
   type ExternalSession,
   HUB_MCP_NAME,
   type LoginStatus,
@@ -24,7 +25,10 @@ import type {
   BackendSession,
   BackendSink,
   BackendStartOptions,
+  EffortInfo,
   LaunchSpec,
+  PromptImage,
+  RelaunchOpts,
 } from '../backend.ts';
 import { JsonRpcError, JsonRpcPeer } from './jsonrpc.ts';
 import { type AcpProfile, nativeMode } from './profiles.ts';
@@ -171,12 +175,24 @@ export class AcpBackend implements AgentBackend {
   readonly id: AcpProfile['backend'];
   readonly profile: AcpProfile;
   readonly modelSwitch = true;
+  readonly effortSwitch = true;
   #deps: AcpDeps;
+  /** Effort levels the agent advertised in its last session/new (probe or live session). */
+  #effortInfo: EffortInfo | undefined;
 
   constructor(profile: AcpProfile, deps: AcpDeps) {
     this.id = profile.backend;
     this.profile = profile;
     this.#deps = deps;
+  }
+
+  effortInfo(): EffortInfo | undefined {
+    return this.#effortInfo;
+  }
+
+  /** @internal Remember what an agent advertised (the sessions call it). */
+  noteEfforts(info: EffortInfo): void {
+    this.#effortInfo = info;
   }
 
   async launch(): Promise<LaunchSpec> {
@@ -293,6 +309,8 @@ export class AcpBackend implements AgentBackend {
           'close',
         ).catch(() => {});
       }
+      const eff = readEfforts(setup);
+      if (eff) this.#effortInfo = eff;
       return readModels(setup).models;
     } catch (e) {
       this.#deps.log.info('models probe failed', { backend: this.id, error: String(e) });
@@ -395,6 +413,26 @@ export function readModels(setup: Pick<AcpSessionSetup, 'configOptions' | 'model
   return { models: [] };
 }
 
+/**
+ * Reasoning-effort levels from the `thought_level` config option (ACP's category for it). Whatever the agent
+ * calls them, we pass its own values back; only values that look like plain ids are offered. Null: none.
+ */
+export function readEfforts(
+  setup: Pick<AcpSessionSetup, 'configOptions'>,
+): (EffortInfo & { configId: string; current?: string }) | null {
+  const opt = setup.configOptions?.find((o) => o.category === 'thought_level' && o.type !== 'boolean');
+  if (!opt?.options) return null;
+  const efforts = opt.options
+    .flatMap((o) => ('group' in o ? o.options : [o]).map((x) => x.value))
+    .filter((v) => EFFORT_ID_RE.test(v));
+  if (!efforts.length) return null;
+  return {
+    efforts,
+    configId: opt.id,
+    ...(typeof opt.currentValue === 'string' ? { current: opt.currentValue, default: opt.currentValue } : {}),
+  };
+}
+
 function processEnv(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -488,7 +526,13 @@ function permDetail(call: AcpPermissionParams['toolCall'], cwd: string): Permiss
   return d;
 }
 
-type Turn = { text: string; resolve: () => void; reject: (e: unknown) => void; onStart?: () => void };
+type Turn = {
+  text: string;
+  images?: PromptImage[];
+  resolve: () => void;
+  reject: (e: unknown) => void;
+  onStart?: () => void;
+};
 
 /** One live ACP session: the parent plus any sub-agent children the CLI starts. */
 interface RateMeta {
@@ -519,6 +563,9 @@ export class AcpSession implements BackendSession {
   /** How this CLI switches model: a config option id, `set_model` (unstable `models` field), or not at all. */
   #modelVia: { configId: string } | 'set_model' | null = null;
   #model: string | undefined;
+  /** The agent's `thought_level` config option id, when it has one. */
+  #effortConfigId: string | undefined;
+  #effort: string | undefined;
   #queue: Turn[] = [];
   #busy = false;
   #closing = false;
@@ -621,6 +668,20 @@ export class AcpSession implements BackendSession {
         );
       });
     }
+    const wantEffort = this.#opts.effort;
+    if (wantEffort && wantEffort !== this.#effort) {
+      await this.setEffort(wantEffort).catch((e: unknown) => {
+        const why = e instanceof Error ? e.message : String(e);
+        this.#sink.item(
+          'append',
+          sys(
+            'warn',
+            `Could not set effort "${wantEffort}": ${why}. It runs on ${this.#effort ?? 'its default'}.`,
+            'effort',
+          ),
+        );
+      });
+    }
     // The registry moves the session to idle, or straight into its first prompt.
   }
 
@@ -633,6 +694,7 @@ export class AcpSession implements BackendSession {
   #readSetup(setup: AcpSessionSetup) {
     if (setup.configOptions) this.#configOptions = setup.configOptions;
     this.#readModel(setup);
+    this.#readEffort(setup);
     const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
     if (modeOpt?.options) {
       this.#modes = modeOpt.options.flatMap((o) =>
@@ -645,9 +707,19 @@ export class AcpSession implements BackendSession {
 
   /* ---------- prompts (serialized; hub messages queue behind the user's turn) ---------- */
 
-  prompt(text: string, _from?: 'desktop' | 'device', hooks?: { onStart?: () => void }): Promise<void> {
+  prompt(
+    text: string,
+    _from?: 'desktop' | 'device',
+    hooks?: { onStart?: () => void; images?: PromptImage[] },
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.#queue.push({ text, resolve, reject, ...(hooks?.onStart ? { onStart: hooks.onStart } : {}) });
+      this.#queue.push({
+        text,
+        resolve,
+        reject,
+        ...(hooks?.onStart ? { onStart: hooks.onStart } : {}),
+        ...(hooks?.images?.length ? { images: hooks.images } : {}),
+      });
       void this.#drain();
     });
   }
@@ -662,7 +734,10 @@ export class AcpSession implements BackendSession {
     try {
       const res = await this.#proc.peer.request<{ stopReason?: string }>('session/prompt', {
         sessionId: this.#acpId,
-        prompt: [{ type: 'text', text: turn.text }],
+        prompt: [
+          { type: 'text', text: turn.text },
+          ...(turn.images ?? []).map((i) => ({ type: 'image', mimeType: i.mimeType, data: i.data })),
+        ],
       });
       this.#root.endTurn();
       this.#resolvePending('cancelled');
@@ -705,7 +780,8 @@ export class AcpSession implements BackendSession {
     return true;
   }
 
-  async setMode(mode: ApprovalMode, initial = false): Promise<void> {
+  async setMode(mode: ApprovalMode, init: boolean | RelaunchOpts = false): Promise<void> {
+    const initial = init === true; // ACP switches in place: RelaunchOpts do not apply
     const native = nativeMode(this.#backend.profile, mode);
     if (!native) throw new RpcFailure('unsupported', `${this.#backend.id} has no ${mode} mode`);
     const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
@@ -744,6 +820,28 @@ export class AcpSession implements BackendSession {
     this.#modelVia = r.configId ? { configId: r.configId } : 'set_model';
     this.#model = r.current;
     this.#sink.info({ models: r.models, ...(r.current ? { model: r.current } : {}) });
+  }
+
+  /** Report the agent's effort levels and current one (session/new, config_option_update). */
+  #readEffort(setup: Pick<AcpSessionSetup, 'configOptions'>) {
+    const r = readEfforts(setup);
+    if (!r) return;
+    this.#effortConfigId = r.configId;
+    this.#effort = r.current;
+    this.#backend.noteEfforts({ efforts: r.efforts, ...(r.default ? { default: r.default } : {}) });
+    this.#sink.info({ efforts: r.efforts, ...(r.current ? { effort: r.current } : {}) });
+  }
+
+  async setEffort(effort: string): Promise<void> {
+    if (!this.#effortConfigId)
+      throw new RpcFailure('unsupported', 'this CLI does not offer an effort choice over ACP');
+    const res = await this.#proc.peer.request<{ configOptions?: AcpConfigOption[] }>(
+      'session/set_config_option',
+      { sessionId: this.#acpId, configId: this.#effortConfigId, value: effort },
+    );
+    if (res?.configOptions) this.#configOptions = res.configOptions;
+    this.#effort = effort;
+    this.#sink.info({ effort });
   }
 
   async setModel(model: string): Promise<void> {
@@ -868,6 +966,7 @@ export class AcpSession implements BackendSession {
         if (opts && t === this.#root) {
           this.#configOptions = opts;
           this.#readModel({ configOptions: opts });
+          this.#readEffort({ configOptions: opts });
         }
         return;
       }

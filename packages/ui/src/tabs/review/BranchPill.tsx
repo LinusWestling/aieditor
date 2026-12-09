@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { usePopover } from '../../shell/usePopover.ts';
 import { useApp } from '../../state/app.tsx';
+import { aheadBehind, dirtyNote, type PickItem, pickerRows } from './branchPicker.ts';
 import { GitToasts, pushToast } from './gitToast.tsx';
 import { Modal } from './Modal.tsx';
 import { useGit } from './useGit.ts';
-import { REVIEW_CMD, type ReviewCmd } from './util.ts';
+import { REVIEW_CMD, type ReviewCmd, relTime, SELECT_SESSION } from './util.ts';
 
 /**
  * Branch pill in the top bar (cr-branch): switch to a local or remote branch, or create one from a base.
@@ -14,7 +15,7 @@ import { REVIEW_CMD, type ReviewCmd } from './util.ts';
  * the git toast stack, so results show on every tab.
  */
 export function BranchPill({ head }: { head: BranchHead | undefined }) {
-  const { api, repo } = useApp();
+  const { api, repo, setTab, toast } = useApp();
   const pop = usePopover();
   const run = useGit();
   const [branches, setBranches] = useState<GitBranch[]>([]);
@@ -22,8 +23,8 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   const [from, setFrom] = useState<string | null>(null);
   const [dirtyCount, setDirtyCount] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const [active, setActive] = useState(0);
-  const [navigated, setNavigated] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [remoteOpen, setRemoteOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ b: GitBranch; unmerged: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -39,7 +40,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   useEffect(() => {
     if (pop.open) {
       setQ('');
-      setNavigated(false);
+      setRemoteOpen(false);
       setFrom(null);
       void load();
       setTimeout(() => input.current?.focus(), 0);
@@ -57,31 +58,55 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   }, [pop.setOpen]);
 
   const needle = q.trim().toLowerCase();
-  const local = useMemo(
-    () => branches.filter((b) => !b.remote && b.name.toLowerCase().includes(needle)),
-    [branches, needle],
-  );
-  const remote = useMemo(
-    () => branches.filter((b) => b.remote && b.name.toLowerCase().includes(needle)),
-    [branches, needle],
-  );
-  const flat = useMemo(
-    () => [...local, ...remote].filter((b) => !b.current && !(b.worktreePath && !b.remote)),
-    [local, remote],
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts at the first match
-  useEffect(() => {
-    setActive(0);
-    setNavigated(false);
-  }, [needle]);
+  const rows = useMemo(() => pickerRows(branches, head, q), [branches, head, q]);
   const current = head?.branch ?? null;
   const base = from ?? current ?? 'HEAD';
-  const exists = branches.some((b) => b.name === q.trim());
-  const canCreate = q.trim().length > 0 && !exists && !/[\s~^:?*[\\]/.test(q.trim()) && !q.startsWith('-');
+  const unborn = !!current && !branches.some((b) => !b.remote && b.lastCommit);
+  const showCreate = rows.canCreate && !unborn;
+  const showRemote = rows.remote.length > 0 && (needle !== '' || remoteOpen);
+  const items = useMemo<PickItem[]>(() => {
+    const out: PickItem[] = [];
+    for (const b of rows.local) if (!b.current) out.push({ kind: b.worktreePath ? 'wt' : 'local', b });
+    if (showRemote) for (const b of rows.remote) out.push({ kind: 'remote', b });
+    if (showCreate) out.push({ kind: 'create' });
+    return out;
+  }, [rows, showRemote, showCreate]);
+  // A new filter starts at the first match, or at "create" when nothing matches; with an empty
+  // query nothing is armed until an arrow key is pressed.
+  useEffect(() => {
+    setActive(needle ? 0 : -1);
+  }, [needle]);
+  const armed = Math.min(active, items.length - 1);
+  const isArmed = (it: PickItem) => armed >= 0 && items[armed] === it;
+  const trackArmed = (el: HTMLElement | null) => {
+    armedRef.current = el;
+  };
+  const armedIsCreate = armed >= 0 && items[armed]?.kind === 'create';
+  const armedRef = useRef<HTMLElement | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the cursor moves
+  useEffect(() => {
+    armedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [armed]);
 
   const checkout = async (name: string) => {
     pop.setOpen(false);
     await run('git.checkout', { ref: name });
+  };
+  const openWorktree = async (b: GitBranch) => {
+    pop.setOpen(false);
+    if (!repo || !b.worktreePath) return;
+    const sessions = await api.call('session.list', { repoId: repo.id }).catch(() => []);
+    const s = sessions.find((x) => x.worktreePath === b.worktreePath);
+    if (s) {
+      setTab('agent');
+      window.dispatchEvent(new CustomEvent(SELECT_SESSION, { detail: s.id }));
+    } else toast(`${b.name} is checked out in ${b.worktreePath}`);
+  };
+  const choose = (it: PickItem | undefined) => {
+    if (!it) return;
+    if (it.kind === 'create') void create();
+    else if (it.kind === 'wt') void openWorktree(it.b);
+    else void checkout(it.b.name);
   };
   const del = async (b: GitBranch, force: boolean) => {
     if (!repo) return;
@@ -144,63 +169,66 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
           )}
         </button>
         {pop.open && (
-          <div
-            className="pop"
-            style={{ left: 0, top: 38, width: 380, maxHeight: 520 }}
-            data-testid="branch-picker"
-          >
-            <label className="in focus" style={{ margin: 2 }}>
-              <Icon name="branch" size="s" />
+          <div className="pop bp" data-testid="branch-picker">
+            <label className="bp-in">
+              <Icon name="search" size="s" />
               <input
                 ref={input}
-                className="mono"
                 data-testid="branch-filter"
-                placeholder="Find or name a branch…"
+                placeholder="Switch branch or create one…"
+                aria-label="Switch branch or create one"
+                autoComplete="off"
+                spellCheck={false}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     e.preventDefault();
-                    setNavigated(true);
-                    if (flat.length > 0)
-                      setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + flat.length) % flat.length);
+                    const n = items.length;
+                    if (n > 0)
+                      setActive((i) => (e.key === 'ArrowDown' ? (i + 1) % n : i <= 0 ? n - 1 : i - 1));
                   } else if (e.key === 'Enter') {
-                    const pick = flat[active];
-                    if (pick && (needle || navigated)) void checkout(pick.name);
-                    else if (canCreate && flat.length === 0) void create();
+                    e.preventDefault();
+                    choose(items[armed]);
                   }
                 }}
               />
             </label>
-            <div style={{ overflow: 'auto', maxHeight: 340 }}>
-              <div className="cap">Local</div>
-              {local.map((b) => {
-                const held = !!b.worktreePath && !b.current;
-                const kb = (needle || navigated) && flat[active]?.name === b.name;
+            <div className="bp-list">
+              {rows.local.map((b) => {
+                const it = items.find((x) => x.kind !== 'create' && x.b === b);
+                const on = !!it && isArmed(it);
+                const ab = aheadBehind(b);
                 return (
                   <div key={b.name} className="brow">
                     <button
                       type="button"
-                      className={`it${b.current ? ' on' : ''}${held ? ' t3' : ''}${kb ? ' kb' : ''}`}
-                      disabled={held}
-                      onClick={() => !b.current && void checkout(b.name)}
+                      ref={on ? trackArmed : undefined}
+                      className={`it bp-row${b.current ? ' on' : ''}${on ? ' kb' : ''}`}
+                      onClick={() => (b.current ? pop.setOpen(false) : choose(it))}
                       data-testid="branch-item"
                       aria-current={b.current ? 'true' : undefined}
+                      title={b.worktreePath ? `Checked out in ${b.worktreePath}` : undefined}
                     >
-                      {b.current ? <Icon name="check" size="s" /> : <span style={{ width: 16 }} />}
-                      <span className="mono sm ell">{b.name}</span>
+                      <span className="bp-ic">
+                        {b.current ? (
+                          <Icon name="check" size="s" />
+                        ) : b.worktreePath ? (
+                          <Icon name="wt" size="s" />
+                        ) : null}
+                      </span>
+                      <span className="bp-name ell">{b.name}</span>
                       <span className="sp" />
-                      {held ? (
-                        <span className="xs">in use by a session</span>
+                      {b.worktreePath ? (
+                        <span className="bp-meta">worktree</span>
                       ) : (
-                        ((b.ahead ?? 0) > 0 || (b.behind ?? 0) > 0) && (
-                          <span className="t3 xs">
-                            {b.ahead ? `↑${b.ahead}` : ''} {b.behind ? `↓${b.behind}` : ''}
-                          </span>
-                        )
+                        <span className="bp-meta">
+                          {ab && <span>{ab}</span>}
+                          {b.lastCommit && <span>{relTime(b.lastCommit.date)}</span>}
+                        </span>
                       )}
                     </button>
-                    {!b.current && !held && (
+                    {!b.current && !b.worktreePath && (
                       <button
                         type="button"
                         className="btn icon sm ghost hov"
@@ -215,70 +243,86 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
                   </div>
                 );
               })}
-              {local.length === 0 && (
-                <div className="t3 xs" style={{ padding: 'var(--s2)' }}>
-                  No local branch matches
+              {rows.local.length === 0 && !showRemote && !showCreate && (
+                <div className="bp-empty">{needle ? 'No branch matches' : 'No branches yet'}</div>
+              )}
+              {unborn && !needle && (
+                <div className="bp-empty">No commits yet — your first commit creates {current}</div>
+              )}
+              {rows.remote.length > 0 && (
+                <button
+                  type="button"
+                  className="bp-group"
+                  aria-expanded={showRemote}
+                  disabled={needle !== ''}
+                  onClick={() => setRemoteOpen((o) => !o)}
+                >
+                  <span className={`bp-caret${showRemote ? ' open' : ''}`}>›</span>
+                  Remote
+                  <span className="bp-meta">{rows.remote.length}</span>
+                </button>
+              )}
+              {showRemote &&
+                rows.remote.map((b) => {
+                  const it = items.find((x) => x.kind === 'remote' && x.b === b);
+                  const on = !!it && isArmed(it);
+                  return (
+                    <button
+                      type="button"
+                      key={b.name}
+                      ref={on ? trackArmed : undefined}
+                      className={`it bp-row${on ? ' kb' : ''}`}
+                      onClick={() => choose(it)}
+                      data-testid="branch-item-remote"
+                      title={`Creates a local branch tracking ${b.name}`}
+                    >
+                      <span className="bp-ic" />
+                      <span className="bp-name ell">{b.name}</span>
+                      <span className="sp" />
+                      <span className="bp-meta">{b.lastCommit ? relTime(b.lastCommit.date) : ''}</span>
+                    </button>
+                  );
+                })}
+              {showCreate && (
+                <div
+                  className={`bp-create${armedIsCreate ? ' kb' : ''}`}
+                  ref={armedIsCreate ? trackArmed : undefined}
+                >
+                  <button
+                    type="button"
+                    className="it bp-row"
+                    onClick={() => void create()}
+                    data-testid="branch-create"
+                  >
+                    <span className="bp-ic">
+                      <Icon name="plus" size="s" />
+                    </span>
+                    <span className="bp-name ell">
+                      Create branch <b>‘{q.trim()}’</b>
+                    </span>
+                  </button>
+                  <div className="bp-sub">
+                    from
+                    <select
+                      className="bp-from"
+                      value={base}
+                      onChange={(e) => setFrom(e.target.value)}
+                      aria-label="Base branch"
+                      data-testid="branch-from"
+                    >
+                      {current && <option value={current}>{current}</option>}
+                      {branches
+                        .filter((b) => b.name !== current)
+                        .map((b) => (
+                          <option key={b.name} value={b.name}>
+                            {b.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  {dirtyNote(dirtyCount) && <div className="bp-note">{dirtyNote(dirtyCount)}</div>}
                 </div>
               )}
-              {remote.length > 0 && <div className="cap">Remote</div>}
-              {remote.map((b) => (
-                <button
-                  type="button"
-                  key={b.name}
-                  className={`it${(needle || navigated) && flat[active]?.name === b.name ? ' kb' : ''}`}
-                  onClick={() => void checkout(b.name)}
-                  data-testid="branch-item-remote"
-                >
-                  <span style={{ width: 16 }} />
-                  <span className="mono sm">{b.name}</span>
-                  <span className="sp" />
-                  <span className="t3 xs">check out</span>
-                </button>
-              ))}
-            </div>
-            <hr className="d" />
-            <div className="stack" style={{ padding: 'var(--s2)' }}>
-              <div className="row sm">
-                <Icon name="plus" size="s" />
-                Create{' '}
-                <span className="mono ell" style={{ maxWidth: 130 }}>
-                  {q.trim() || 'a new branch'}
-                </span>{' '}
-                from
-                <select
-                  className="pill mono"
-                  style={{ height: 24, fontSize: 11, maxWidth: 150 }}
-                  value={base}
-                  onChange={(e) => setFrom(e.target.value)}
-                  data-testid="branch-from"
-                >
-                  {current && <option value={current}>{current}</option>}
-                  {branches
-                    .filter((b) => b.name !== current)
-                    .map((b) => (
-                      <option key={b.name} value={b.name}>
-                        {b.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div className="row">
-                <span className="t3 xs">
-                  {dirtyCount > 0
-                    ? `${dirtyCount} uncommitted change${dirtyCount === 1 ? '' : 's'} come with you`
-                    : 'Working tree is clean'}
-                </span>
-                <span className="sp" />
-                <button
-                  type="button"
-                  className={`btn sm pri${canCreate ? '' : ' dis'}`}
-                  disabled={!canCreate}
-                  onClick={() => void create()}
-                  data-testid="branch-create"
-                >
-                  Create &amp; switch
-                </button>
-              </div>
             </div>
           </div>
         )}

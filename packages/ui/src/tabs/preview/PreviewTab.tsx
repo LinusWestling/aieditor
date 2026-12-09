@@ -1,9 +1,17 @@
 // biome-ignore-all lint/a11y/useSemanticElements: rows hold nested content, they are not native buttons
 import type { PreviewItem } from '@aieditor/shared';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import {
+  locateStep,
+  onPreviewRequest,
+  peekPreview,
+  replacePreview,
+  repoRelative,
+  takePreview,
+} from '../../state/previewLink.ts';
 import { FileTree, indent, onTreeKeys } from '../review/FileTree.tsx';
 import './preview.css';
 import { DevServerPane } from './DevServerPane.tsx';
@@ -27,7 +35,7 @@ const KIND_TAG = (p: string) => (p.split('.').pop() ?? '').toUpperCase();
 
 /** Preview tab: file list + agent outputs feed + viewers + dev server (W6). */
 export function PreviewTab() {
-  const { repo } = useApp();
+  const { api, repo, setRepo, toast } = useApp();
   const list = useRpc('preview.list', repo ? { repoId: repo.id } : null);
   const states = useRpc('devserver.state', repo ? { repoId: repo.id } : null);
   const [view, setView] = useState<View>({ t: 'outputs' });
@@ -43,6 +51,57 @@ export function PreviewTab() {
     for (const i of [...live, ...(list.data ?? [])]) if (!byId.has(i.id)) byId.set(i.id, i);
     return [...byId.values()];
   }, [live, list.data]);
+  // A `preview:` link from the chat: select that file once the list has it.
+  const [asked, setAsked] = useState(peekPreview);
+  useEffect(() => onPreviewRequest(() => setAsked(peekPreview())), []);
+  const reloaded = useRef<string | null>(null);
+  const located = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: list.reload is stable; the list itself is read through items.
+  useEffect(() => {
+    if (!asked || !list.data || !repo) return;
+    // Still the previous repository's list (just switched): wait for this one's.
+    if (list.data.some((i) => i.repoId !== repo.id)) return;
+    const done = (hit: PreviewItem | undefined, msg?: string) => {
+      reloaded.current = null;
+      located.current = null;
+      takePreview();
+      setAsked(null);
+      if (hit) setView({ t: 'file', item: hit });
+      else if (msg) toast(msg, 'error');
+    };
+    const want = repoRelative(asked, repo.path);
+    const hit = items.find((i) => i.path === want);
+    if (hit) return done(hit);
+    // A file the agent just wrote may not be in the (older) list yet: look once more before searching.
+    if (reloaded.current !== asked) {
+      reloaded.current = asked;
+      list.reload();
+      return;
+    }
+    if (located.current === `${asked}@${repo.id}`) return; // looked up here already / a switch is in flight
+    located.current = `${asked}@${repo.id}`;
+    // Not in this repository: ask the daemon where it lives (nested repo, another recent repo, absolute path).
+    api
+      .call('preview.locate', { repoId: repo.id, path: want })
+      .then(async (found) => {
+        const step = locateStep(found, repo.id, api.role === 'desktop');
+        if (!found || step.do === 'missing' || step.do === 'here')
+          return done(undefined, `Not a previewable file in this repository: ${want}`);
+        replacePreview(found.abs);
+        setAsked(found.abs);
+        located.current = `${found.abs}@${repo.id}`;
+        reloaded.current = found.abs;
+        if (step.do === 'ask-user')
+          return done(undefined, `Open ${step.folder} to preview this file (it is in another repository)`);
+        const r =
+          step.do === 'switch-known'
+            ? await api.call('repo.get', { repoId: step.repoId })
+            : await api.call('repo.open', { path: step.folder });
+        if (r.id === repo.id) return done(undefined, `Not a previewable file in this repository: ${want}`);
+        setRepo(r);
+      })
+      .catch(() => done(undefined, `Not a previewable file in a repository: ${want}`));
+  }, [asked, items, list.data, repo?.path, repo?.id, api, setRepo, toast]);
   const outputs = items.filter((i) => i.origin === 'agent-output').sort((a, b) => b.mtimeMs - a.mtimeMs);
   const files = useMemo(
     () => items.filter((i) => !find || i.path.toLowerCase().includes(find.toLowerCase())),

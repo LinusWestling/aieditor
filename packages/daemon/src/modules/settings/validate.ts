@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { HUB_LIMITS, type Settings } from '@aieditor/shared';
+import { EFFORT_ID_RE, HUB_LIMITS, type Settings } from '@aieditor/shared';
 import { z } from 'zod';
 import { fail } from '../../core/errors.ts';
 
@@ -50,6 +50,15 @@ const FULL = {
   theme: z.enum(['system', 'dark', 'light']),
   defaultMode: mode,
   perProviderMode: z.object(shape(PROVIDERS, mode)).partial().strict(),
+  defaultProvider: z.enum(PROVIDERS).nullable(),
+  defaultModels: z
+    .object(shape(PROVIDERS, z.string().min(1).max(200)))
+    .partial()
+    .strict(),
+  defaultEfforts: z
+    .object(shape(PROVIDERS, z.string().regex(EFFORT_ID_RE, 'not an effort level')))
+    .partial()
+    .strict(),
   backends: z.object(shape(BACKENDS, backendEntry)).partial().strict(),
   usageWarnPct: z.number().int().min(50).max(100),
   hub: z

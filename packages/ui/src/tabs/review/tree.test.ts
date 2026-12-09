@@ -11,6 +11,12 @@ describe('file tree', () => {
     expect(a?.kind === 'dir' && a.children.map((c) => c.name)).toEqual(['y2.txt', 'y10.txt', 'z.txt']);
   });
 
+  it('shows an untracked directory entry (`app/`) as a named row, not an empty file', () => {
+    const t = buildTree(f('app/', 'src/a.ts'));
+    expect(t.map((n) => n.name)).toEqual(['src', 'app/']);
+    expect(t[1]?.kind).toBe('file');
+  });
+
   it('compacts single-folder chains like VS Code', () => {
     const t = buildTree(f('src/tabs/agent/A.tsx', 'src/tabs/agent/B.tsx', 'README.md'));
     expect(t.map((n) => n.name)).toEqual(['src/tabs/agent', 'README.md']);

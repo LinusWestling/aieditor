@@ -16,7 +16,12 @@ export function useRpc<M extends MethodName>(
   params: MethodParams<M> | null,
 ): RpcState<MethodResult<M>> {
   const { api, conn } = useApp();
-  const [state, setState] = useState<{ data?: MethodResult<M>; error?: Error; loading: boolean }>({
+  const [state, setState] = useState<{
+    data?: MethodResult<M>;
+    error?: Error;
+    loading: boolean;
+    key?: string | null;
+  }>({
     loading: true,
   });
   const [tick, setTick] = useState(0);
@@ -27,15 +32,22 @@ export function useRpc<M extends MethodName>(
     let live = true;
     setState((s) => ({ ...s, loading: true }));
     api.call(method, JSON.parse(key)).then(
-      (data) => live && setState({ data, loading: false }),
-      (error: Error) => live && setState({ error, loading: false }),
+      (data) => live && setState({ data, loading: false, key }),
+      (error: Error) => live && setState({ error, loading: false, key }),
     );
     return () => {
       live = false;
     };
   }, [api, conn, method, key, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data: state.data, error: state.error, loading: state.loading, reload };
+  // Results of the previous params are never shown for the new ones (a repo switch must not see the old repo's list).
+  const current = state.key === key;
+  return {
+    data: current ? state.data : undefined,
+    error: current ? state.error : undefined,
+    loading: state.loading || !current,
+    reload,
+  };
 }
 
 /** Subscribe to a daemon event topic for the component's lifetime. */

@@ -3,7 +3,7 @@
  * mock agent (W0) both import this file so they agree on names, inputs and results.
  * Owner: W0 until its drop 2, then W4.
  *
- * Kept to six tools with one-line descriptions: Antigravity loads client MCP tools eagerly under
+ * Kept to eight tools with one-line descriptions: Antigravity loads client MCP tools eagerly under
  * a small budget and silently drops the largest (research/acp-agents.md).
  *
  * Long waits: some CLIs time out MCP tool calls after 60 s (Codex default). `spawn_session` and
@@ -11,7 +11,7 @@
  * outstanding they return `pending` / `timed_out` and the agent calls `wait` again.
  */
 import { z } from 'zod';
-import type { ProviderId, SessionState } from './domain/agents.ts';
+import { type BackendId, EFFORT_ID_RE, type ProviderId, type SessionState } from './domain/agents.ts';
 
 /** Longest a hub tool call blocks before answering `pending` / `timed_out`. */
 export const HUB_MAX_WAIT_S = 50;
@@ -24,7 +24,7 @@ const hubText = z.string().min(1).max(HUB_TEXT_MAX);
 
 export const HUB_TOOLS = {
   list_sessions: {
-    description: 'List agent sessions in this repository (and its worktrees).',
+    description: 'List agent sessions in this repository (and its worktrees), with their model and effort.',
     input: z.object({}).strict(),
   },
   read_session: {
@@ -37,13 +37,25 @@ export const HUB_TOOLS = {
       })
       .strict(),
   },
+  list_agents: {
+    description:
+      'List the coding agents you can spawn_session: installed providers and backends with sign-in state, models and effort levels. Call it before choosing provider, model or effort.',
+    input: z.object({}).strict(),
+  },
   spawn_session: {
     description:
-      'Start a new agent session for a task. The user may have to approve it; you get its id or a request id to wait on.',
+      'Start a new agent session for a task on any listed provider (claude, codex, gemini, kimi), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.',
     input: z
       .object({
         provider: z.enum(['claude', 'codex', 'gemini', 'kimi']),
+        /** A specific backend of the provider (list_agents), e.g. claude-acp or gemini-cli-acp. Default: the preferred installed one. */
+        backend: z
+          .enum(['claude-native', 'claude-acp', 'codex-acp', 'antigravity-acp', 'gemini-cli-acp', 'kimi-acp'])
+          .optional(),
+        /** A model id from list_agents (or a Claude alias: opus, sonnet, haiku). Default: the CLI's own. */
         model: z.string().min(1).max(100).optional(),
+        /** Reasoning effort from list_agents (e.g. low, medium, high, xhigh, max). Default: the CLI's own. */
+        effort: z.string().regex(EFFORT_ID_RE, 'not an effort level').optional(),
         /** Short title shown in the session tree. */
         title: z.string().min(1).max(80),
         task: hubText,
@@ -80,6 +92,11 @@ export const HUB_TOOLS = {
       })
       .strict(),
   },
+  archive_session: {
+    description:
+      'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself.',
+    input: z.object({ session_id: sessionRef }).strict(),
+  },
 } as const;
 
 export type HubToolName = keyof typeof HUB_TOOLS;
@@ -94,6 +111,11 @@ export interface HubSessionRow {
   session_id: string;
   title: string;
   provider: ProviderId;
+  backend: BackendId;
+  /** Model id the session runs on, when known. */
+  model?: string;
+  /** Reasoning effort, when set. */
+  effort?: string;
   state: SessionState;
   parent_id?: string;
   depth: number;
@@ -106,6 +128,34 @@ export interface HubSessionRow {
 
 export interface ListSessionsResult {
   sessions: HubSessionRow[];
+}
+
+export interface AgentBackendRow {
+  backend: BackendId;
+  installed: boolean;
+  /** signed-in, signed-out, expired or unknown. */
+  login: string;
+  /** Whether spawn_session can start it now. */
+  available: boolean;
+  /** Models to pass as `model` (empty: the CLI's own default only, or not known yet). */
+  models: Array<{ id: string; label: string }>;
+  /** Levels to pass as `effort` (empty: no choice, or not known yet). */
+  efforts: string[];
+  note?: string;
+}
+
+export interface AgentProviderRow {
+  provider: ProviderId;
+  label: string;
+  /** True when at least one backend is available. */
+  available: boolean;
+  /** Backend a spawn without `backend` uses. */
+  default_backend?: BackendId;
+  backends: AgentBackendRow[];
+}
+
+export interface ListAgentsResult {
+  providers: AgentProviderRow[];
 }
 
 export interface ReadSessionResult {
@@ -149,13 +199,22 @@ export interface ReportResult {
   parent_id: string;
 }
 
+export interface ArchiveSessionResult {
+  archived: true;
+  session_id: string;
+  /** The session plus its descendants that were archived with it. */
+  count: number;
+}
+
 export interface HubToolResultMap {
   list_sessions: ListSessionsResult;
+  list_agents: ListAgentsResult;
   read_session: ReadSessionResult;
   spawn_session: SpawnResult;
   send_message: SendMessageResult;
   wait: WaitResult;
   report_to_parent: ReportResult;
+  archive_session: ArchiveSessionResult;
 }
 
 /** JSON Schema for MCP `tools/list` (zod 4 → draft 2020-12, minus `$schema`). */

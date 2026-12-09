@@ -23,14 +23,9 @@ watchSystemTheme();
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <AppProvider>
-      {desktopUi ? (
-        <>
-          <Shell />
-          <StaleBuild />
-        </>
-      ) : (
-        <PhoneApp />
-      )}
+      {desktopUi ? <Shell /> : <PhoneApp />}
+      {/* The PWA stays open for days: an update on the computer removes its lazy chunks too. */}
+      <StaleBuild />
     </AppProvider>
   </StrictMode>,
 );

@@ -56,9 +56,6 @@ button.opt.ag-off {
   opacity: 0.45;
   cursor: default;
 }
-.kids > div[style*='contents'] > .ses {
-  /* nested rows keep the wireframe's 13px indent from .kids */
-}
 
 /* The stream scrolls (the wireframe pins it to the bottom of a fixed frame). */
 .ag-scroll {
@@ -114,6 +111,32 @@ button.opt.ag-off {
   }
 }
 
+/* The / menu: skills this agent can use, above the composer. */
+.ag-slash-pop {
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  max-width: 560px;
+  padding: var(--s2);
+}
+.ag-slash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ag-slash-it {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+}
+.ag-slash-it.on {
+  background: var(--hover);
+}
 /* ag-mode menu sits above the composer's mode pill. */
 .ag-mode-pop {
   left: 64px;
@@ -389,50 +412,6 @@ details.ag-thought > summary::-webkit-details-marker {
   padding: 4px 0 0 20px;
 }
 
-/* Streaming / working indicator. */
-.ag-typing {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.ag-dots {
-  display: inline-flex;
-  gap: 3px;
-  flex: none;
-}
-.ag-dots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ac);
-  animation: ag-bounce 1.2s infinite ease-in-out;
-}
-.ag-dots i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.ag-dots i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-@keyframes ag-bounce {
-  0%,
-  80%,
-  100% {
-    opacity: 0.3;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ag-dots i {
-    animation: none;
-    opacity: 0.7;
-  }
-}
-
 /* Markdown (timeline/Markdown.tsx). */
 .ag-md {
   min-width: 0;
@@ -691,8 +670,18 @@ button.ag-picker > span {
 .ag-model-pop .mi {
   height: auto;
   min-height: 34px;
-  padding-top: 5px;
-  padding-bottom: 5px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+/* The list scrolls: rows keep their height instead of shrinking into each other (.pop is a flex column). */
+.ag-model-pop > * {
+  flex-shrink: 0;
+}
+/* Effort is its own group under the models. */
+.ag-model-pop > [role='group'] {
+  margin-top: var(--s1);
+  padding-top: var(--s1);
+  border-top: 1px solid var(--line);
 }
 .ag-prov {
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
@@ -732,11 +721,6 @@ button.ag-picker > span {
   max-width: 100%;
 }
 
-.ag-elapsed {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Messages sent during a running step (queued) or never delivered (the user stopped the turn). */
 .ag-user.queued .ag-bubble.me,
 .ag-user.not-sent .ag-bubble.me {
@@ -770,4 +754,836 @@ button.ag-picker > span {
     padding: 0 5px;
     font-size: 9.5px;
   }
+}
+
+/* Images attached to a user message */
+.ag-imgs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+}
+.ag-img {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.3));
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--panel-2, transparent);
+  cursor: zoom-in;
+}
+.ag-img img,
+.ag-img-ph {
+  display: block;
+  max-width: 240px;
+  max-height: 200px;
+  min-width: 48px;
+  min-height: 48px;
+  object-fit: contain;
+}
+.ag-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s3);
+  padding: var(--s6);
+  background: var(--veil);
+  backdrop-filter: blur(3px);
+}
+.ag-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: min(100%, 720px);
+}
+.ag-lightbox-bar .sp {
+  flex: 1;
+}
+.ag-lightbox img {
+  max-width: 100%;
+  min-height: 0;
+  max-height: calc(100% - 56px);
+  object-fit: contain;
+  border-radius: 8px;
+}
+a.btn.disabled {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+/* Sessions sidebar (wireframe v3): quiet rows, one guide line for nesting, colour only for state. */
+.sx-wrap {
+  position: relative;
+  flex: none;
+  display: flex;
+  min-height: 0;
+}
+.panel.side.sx {
+  width: 100%;
+  flex: 1;
+}
+.sx-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -9px;
+  width: 12px;
+  cursor: col-resize;
+  z-index: 6;
+  touch-action: none;
+}
+.sx-grip::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--ac);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.sx-grip:hover::after,
+.sx-grip:focus-visible::after,
+.sx-wrap.drag .sx-grip::after {
+  opacity: 0.55;
+}
+.sx-grip:focus-visible {
+  outline: none;
+}
+.sx-wrap.drag {
+  user-select: none;
+}
+.sx-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 14px 10px 8px 18px;
+  flex: none;
+}
+.sx-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--t-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sx-h .i {
+  opacity: 0;
+  color: var(--text-3);
+  transition: opacity 0.12s;
+}
+.sx-h:hover .i,
+.sx-h:focus-visible .i {
+  opacity: 1;
+}
+.sx-h:hover {
+  background: var(--hover);
+}
+.sx-h:focus-visible {
+  outline: 2px solid var(--ac);
+}
+.sx-hb {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.sx-hb:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sx-hb.on {
+  background: var(--sel);
+  color: var(--text);
+}
+.sx-hb:focus-visible,
+.sx-ib:focus-visible,
+.sx-count:focus-visible,
+button.sx:focus-visible,
+.sx-ask button:focus-visible,
+.sx-fin button:focus-visible,
+.sx-hist button:focus-visible,
+.sx-archived-h:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+}
+button.sx:focus-visible {
+  outline-offset: -2px;
+}
+.sx-q {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 6px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  color: var(--text-3);
+  flex: none;
+}
+.sx-q:focus-within {
+  border-color: var(--ac-line);
+}
+.sx-q input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.sx-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 12px;
+  scrollbar-width: thin;
+}
+.sx-node + .sx-node {
+  margin-top: 1px;
+}
+.sx-row {
+  position: relative;
+  border-radius: 9px;
+  min-width: 0;
+}
+.sx-row:hover {
+  background: var(--hover);
+}
+.sx-row.on {
+  background: var(--sel);
+}
+html[data-theme='light'] .sx-row.on {
+  box-shadow: var(--sel-ring);
+}
+.sx-row.arch {
+  opacity: 0.6;
+}
+button.sx {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 8px 10px;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.sx-l1 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.sx-l2 {
+  display: flex;
+  min-width: 0;
+  padding-left: 16px;
+}
+.sx-row.kid .sx-l2 {
+  padding-left: 0;
+}
+.sx-row.kid button.sx {
+  padding: 7px 10px 7px 8px;
+}
+.sx-row.kid {
+  border-radius: 8px;
+}
+.sx-t {
+  font-size: var(--t-md);
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* The title truncates first (it shrinks 1000x faster than the tag); room is kept for the dot and the time. */
+  flex: 0 1000 auto;
+  min-width: 0;
+  max-width: calc(100% - 78px);
+}
+.sx-row.kid .sx-t {
+  max-width: calc(100% - 66px);
+}
+.sx-t.dim {
+  color: var(--text-2);
+}
+.sx-row.kid .sx-t {
+  font-weight: 450;
+}
+
+.sx-l1 {
+  container-type: inline-size;
+}
+/* The model tag never truncates: the effort wraps to a clipped second line when short of room, and the whole
+   tag goes when even the model does not fit (the title tooltip keeps it). */
+.sx-ag {
+  font-size: 11.5px;
+  line-height: 16px;
+  height: 16px;
+  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: min-content;
+}
+.sx-ag > span {
+  white-space: pre;
+}
+@container (max-width: 235px) {
+  .sx-ag {
+    display: none;
+  }
+}
+.sx-r {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.sx-row.kid:has(.sx-kind.agent) .sx-t {
+  color: var(--text-2);
+}
+.sx-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+  display: inline-block;
+}
+.sx-dot.run {
+  background: var(--run);
+  box-shadow: 0 0 0 3px var(--run-soft);
+}
+.sx-dot.need {
+  background: var(--warn);
+}
+.sx-dot.bad {
+  background: var(--bad);
+}
+.sx-dot.done {
+  opacity: 0.6;
+}
+.pdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: var(--pc);
+  opacity: 0.85;
+}
+.pdot.cl {
+  --pc: var(--p-cl);
+}
+.pdot.cx {
+  --pc: var(--p-cx);
+}
+.pdot.gm {
+  --pc: var(--p-gm);
+}
+.pdot.km {
+  --pc: var(--p-km);
+}
+.sx-st {
+  font-size: var(--t-sm);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sx-st.need {
+  color: var(--warn);
+}
+.sx-st.bad {
+  color: var(--bad);
+}
+.sx-cmd {
+  font: 11.5px/1.55 var(--font);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sx-cmd.mono {
+  font-family: var(--mono);
+}
+.sx-cmd.now {
+  color: var(--run-text);
+}
+.sx-cmd.now::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--run);
+  margin-right: 7px;
+  vertical-align: 1px;
+  animation: sx-breathe 1.4s ease-in-out infinite;
+}
+@keyframes sx-breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes sx-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.sx-row:has(.sx-count) .sx-l2 {
+  padding-right: 52px;
+}
+.sx-acts {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: none;
+  gap: 1px;
+}
+.sx-row:hover .sx-acts,
+.sx-row:has(.sx-acts :focus-visible) .sx-acts {
+  display: flex;
+}
+.sx-row:hover .sx-r,
+.sx-row:has(.sx-acts :focus-visible) .sx-r {
+  visibility: hidden;
+}
+.sx-ib {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.sx-ib:hover {
+  background: var(--sel);
+  color: var(--text);
+}
+.sx-count {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 18px;
+  padding: 0 7px 0 3px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.sx-count:hover {
+  background: var(--sel);
+  color: var(--text);
+}
+.sx-count.need {
+  color: var(--warn);
+}
+.sx-count svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s;
+}
+.sx-count[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.sx-kids {
+  margin: 2px 0 8px 17px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line-2);
+}
+.sx-kids .sx-kids {
+  margin: 0 0 2px 10px;
+}
+.sx-ask {
+  display: flex;
+  gap: 14px;
+  padding: 0 10px 8px 8px;
+  font-size: var(--t-sm);
+}
+.sx-ask button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-2);
+  cursor: pointer;
+  font: inherit;
+}
+.sx-ask button:hover {
+  color: var(--text);
+}
+.sx-ask button.go {
+  color: var(--warn);
+  font-weight: 600;
+}
+.sx-hist {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 10px 8px 8px;
+  animation: sx-in 0.15s ease-out;
+}
+.sx-hist button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font: 11.5px/1.6 var(--font);
+  color: var(--text-3);
+  cursor: pointer;
+}
+.sx-hist button:hover {
+  color: var(--text-2);
+}
+.sx-hist .mk {
+  width: 10px;
+  flex: none;
+}
+.sx-hist .c.mono {
+  font-family: var(--mono);
+}
+.sx-hist .c {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-hist .a {
+  flex: none;
+  font-family: var(--font);
+  font-size: 11px;
+}
+.sx-hist .bad {
+  color: var(--bad);
+}
+.sx-hist .more .c {
+  font-family: var(--font);
+}
+.sx-fin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 8px;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+}
+.sx-fin .sp {
+  flex: 1;
+}
+.sx-fin button {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: 6px;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.sx-fin button:hover {
+  color: var(--text);
+}
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sx-archived {
+  margin-top: 10px;
+}
+.sx-archived-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px 6px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--t-sm);
+  cursor: pointer;
+}
+.sx-archived-h:hover {
+  color: var(--text-2);
+}
+.sx-none {
+  padding: 10px;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+}
+.ag-ph .pdot {
+  margin-right: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sx-cmd.now::before,
+  .sx-hist {
+    animation: none;
+  }
+}
+
+/* New-session draft: an empty chat, the composer centred low. */
+.ag-draft-hero {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ag-draft-h {
+  font-size: 17px;
+  font-weight: 600;
+}
+.ag-draft-cmp {
+  width: min(760px, 100%);
+  align-self: center;
+  padding-bottom: 8vh;
+  box-sizing: border-box;
+}
+.ag-draft .cmp {
+  margin-left: var(--s4);
+  margin-right: var(--s4);
+}
+button.mode.ag-wt {
+  border-color: transparent;
+  background: none;
+  color: var(--text-2);
+}
+button.mode.ag-wt:hover {
+  background: var(--hover);
+}
+
+/* Activity at a glance: running rows carry an accent bar and full-contrast text, finished ones recede, needs-you is amber. */
+button.sx {
+  padding: 10px 12px;
+  gap: 3px;
+}
+.sx-row.kid button.sx {
+  padding: 9px 10px 9px 10px;
+}
+.sx-t {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  max-width: calc(100% - 70px);
+  line-height: 1.3;
+}
+.sx-l1 {
+  align-items: flex-start;
+}
+.sx-r {
+  line-height: 18px;
+}
+.sx-l2 {
+  flex-direction: column;
+  gap: 1px;
+}
+.sx-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+}
+.sx-row.t-run::before {
+  background: var(--run);
+  animation: sx-breathe 1.8s ease-in-out infinite;
+}
+.sx-row.t-need::before {
+  background: var(--warn);
+}
+.sx-row.t-bad::before {
+  background: var(--bad);
+}
+.sx-row.t-run:not(.on) {
+  background: var(--run-soft);
+}
+.sx-row.t-need:not(.on) {
+  background: var(--warn-soft, var(--hover));
+}
+.sx-row.t-run .sx-t,
+.sx-row.t-need .sx-t {
+  color: var(--text);
+  font-weight: 600;
+}
+.sx-row.t-idle:not(.on) .sx-t {
+  color: var(--text-3);
+  font-weight: 450;
+}
+.sx-row.t-idle:not(.on) .sx-ag,
+.sx-row.t-idle:not(.on) .sx-st {
+  opacity: 0.75;
+}
+.sx-dot.run {
+  width: 8px;
+  height: 8px;
+  margin-top: 0;
+  animation: sx-breathe 1.4s ease-in-out infinite;
+}
+.sx-dot.need {
+  width: 8px;
+  height: 8px;
+}
+.sx-st.run {
+  color: var(--run-text);
+}
+.sx-cmd {
+  display: flex;
+  gap: 6px;
+}
+.sx-cmd .tx {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-cmd .el {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.sx-cmd.prev {
+  font-size: 11px;
+  opacity: 0.85;
+}
+.sx-cmd.ok::before,
+.sx-cmd.bad::before {
+  flex: none;
+  width: 11px;
+  font-size: 10.5px;
+}
+.sx-cmd.ok::before {
+  content: '✓';
+  color: var(--ok, var(--text-3));
+}
+.sx-cmd.bad {
+  color: var(--bad);
+}
+.sx-cmd.bad::before {
+  content: '✗';
+}
+.sx-cmd.now::before {
+  flex: none;
+  align-self: center;
+}
+.sx-row.t-idle:not(.on) .sx-cmd {
+  color: var(--text-3);
+  opacity: 0.8;
+}
+.sx-count.act {
+  background: var(--run-soft);
+  color: var(--run-text);
+}
+
+/* All repositories: quiet repository headings with live counts */
+.sx-rg + .sx-rg {
+  margin-top: 4px;
+}
+.sx-rgh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 10px 6px 12px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--t-sm);
+  cursor: pointer;
+  text-align: left;
+}
+.sx-rgh:hover {
+  background: var(--hover);
+}
+.sx-rgh:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: -2px;
+}
+.sx-rgh .n {
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-rgh .sp {
+  flex: 1;
+}
+.sx-rgh .c {
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sx-rgh .c .run {
+  color: var(--run-text);
+}
+.sx-rgh .c .need {
+  color: var(--warn);
 }

@@ -44,6 +44,7 @@ export function ReviewBar({
   const ahead = head?.ahead ?? 0;
   const behind = head?.behind ?? 0;
   const noUpstream = !!head?.branch && !head.upstream;
+  const unborn = !!head && head.oid === null && !!head.branch;
   return (
     <div
       className="ph"
@@ -105,7 +106,13 @@ export function ReviewBar({
           onClick={onPull}
           disabled={busy || !head?.upstream}
           data-testid="pull-btn"
-          title={head?.upstream ? `Pull from ${head.upstream}` : 'No upstream to pull from'}
+          title={
+            head?.upstream
+              ? `Pull from ${head.upstream}`
+              : unborn
+                ? 'Nothing to pull yet: this repository has no commits'
+                : 'No upstream to pull from'
+          }
         >
           <Icon name="down" size="s" />
           {narrow ? '' : 'Pull'}
@@ -115,9 +122,15 @@ export function ReviewBar({
           type="button"
           className="btn sm"
           onClick={onPush}
-          disabled={busy || !head?.branch}
+          disabled={busy || !head?.branch || unborn}
           data-testid="push-btn"
-          title={noUpstream ? 'Publish this branch to origin' : 'Push'}
+          title={
+            unborn
+              ? 'Make a first commit before publishing'
+              : noUpstream
+                ? 'Publish this branch to origin'
+                : 'Push'
+          }
         >
           <Icon name="up" size="s" />
           {noUpstream ? 'Publish' : 'Push'}

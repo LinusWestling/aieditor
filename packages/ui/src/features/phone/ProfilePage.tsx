@@ -87,7 +87,7 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
             </div>
           </div>
           <div className="cap">Providers</div>
-          <ProviderRows usage={usage} compact />
+          <ProviderRows usage={usage} />
           <div className="row" style={{ marginTop: 'var(--s2)' }}>
             <span className="sm">Theme</span>
             <span className="sp" />

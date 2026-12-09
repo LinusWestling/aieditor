@@ -85,6 +85,19 @@ export function limitNote(u: ProviderUsage, s: SessionSummary | undefined, repo:
   };
 }
 
+const BUSY: ReadonlySet<SessionSummary['state']> = new Set(['starting', 'running', 'waiting']);
+
+/**
+ * A top-level session's turn ended: it went from working to idle (or done). Not when the user
+ * stopped it, not an archive (state `done` too), not CLI sub-agents or hub children: those report
+ * to their parent, which keeps working, and a fan-out would push once per child.
+ */
+export function turnFinished(before: SessionSummary, s: SessionSummary): boolean {
+  if (s.archived || s.parentId || s.origin === 'subagent') return false;
+  if (!BUSY.has(before.state)) return false;
+  return s.state === 'done' || (s.state === 'idle' && s.statusLine !== 'stopped');
+}
+
 export interface NotifierDeps {
   bus: EventBus;
   log: Logger;
@@ -105,6 +118,7 @@ export class PushNotifier {
   #d: NotifierDeps;
   #sessions = new Map<string, SessionSummary>();
   #limited = new Set<string>();
+  #spawnsSent = new Set<string>();
   #off: () => void;
 
   constructor(deps: NotifierDeps) {
@@ -130,7 +144,7 @@ export class PushNotifier {
         const s = data as SessionSummary;
         const before = this.#sessions.get(s.id);
         this.#sessions.set(s.id, s);
-        if (topic === 'session.updated' && s.state === 'done' && before && before.state !== 'done')
+        if (topic === 'session.updated' && before && turnFinished(before, s))
           void this.send(finishedNote(s, d.repoName(s.repoId)));
         break;
       }
@@ -144,11 +158,18 @@ export class PushNotifier {
         break;
       }
       case 'hub.spawnRequested': {
+        // Re-emitted when a card changes (live child counts, queued, limit re-check): push once, and
+        // never for a queued spawn, which starts by itself when a slot frees up.
         const r = data as SpawnRequest;
+        if (r.state === 'queued' || this.#spawnsSent.has(r.id)) break;
+        this.#spawnsSent.add(r.id);
         const p = this.#sessions.get(r.parentSessionId);
         void this.send(spawnNote(r, p, p ? d.repoName(p.repoId) : APP_NAME));
         break;
       }
+      case 'hub.spawnResolved':
+        this.#spawnsSent.delete((data as { requestId: string }).requestId);
+        break;
       case 'usage.updated': {
         const u = data as ProviderUsage;
         if (!u.limitHit) {

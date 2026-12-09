@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { BranchHead, ConflictKind, GitFileState, GitStatus, GitStatusEntry } from '@aieditor/shared';
 import { git } from './runner.ts';
 
@@ -99,7 +101,25 @@ export async function readStatus(cwd: string, repoId: string): Promise<GitStatus
     '-z',
     '--untracked-files=all',
   ]);
-  return parsePorcelainV2(raw, repoId);
+  const status = parsePorcelainV2(raw, repoId);
+  await markNestedRepos(cwd, status.entries);
+  return status;
+}
+
+/** Flag untracked directory entries (`app/`) that contain a `.git` dir or file: git lists a nested repo as one entry. */
+export async function markNestedRepos(cwd: string, entries: GitStatusEntry[]): Promise<void> {
+  await Promise.all(
+    entries.map(async (e) => {
+      if (e.index !== 'untracked' || !e.path.endsWith('/')) return;
+      if (
+        await stat(join(cwd, e.path, '.git')).then(
+          () => true,
+          () => false,
+        )
+      )
+        e.nestedRepo = true;
+    }),
+  );
 }
 
 export async function readHead(cwd: string): Promise<BranchHead> {

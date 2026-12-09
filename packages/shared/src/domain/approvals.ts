@@ -1,4 +1,4 @@
-import type { ProviderId } from './agents.ts';
+import type { BackendId, ProviderId } from './agents.ts';
 
 /** Permission requests from ACP `session/request_permission`, Claude `PermissionRequest` hooks, or hub spawns. */
 export type PermissionKind = 'shell' | 'network' | 'outside-repo' | 'edit' | 'mcp' | 'spawn' | 'other';
@@ -37,7 +37,10 @@ export interface SpawnRequest {
   id: string;
   parentSessionId: string;
   provider: ProviderId;
+  /** Backend the agent asked for (e.g. claude-acp, gemini-cli-acp); absent: the provider's preferred installed one. */
+  backend?: BackendId;
   model?: string;
+  effort?: string;
   title: string;
   /** Task text written by the parent agent: untrusted. */
   task: string;

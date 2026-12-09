@@ -1,7 +1,15 @@
 import { APP_NAME, type GitFileState } from '@aieditor/shared';
 
-export const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
-export const dirName = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.');
+/** Last path segment; a directory entry (`app/`) keeps its trailing slash so it never reads as empty. */
+export const baseName = (p: string): string => {
+  const dir = p.endsWith('/');
+  const t = dir ? p.slice(0, -1) : p;
+  return t.slice(t.lastIndexOf('/') + 1) + (dir ? '/' : '');
+};
+export const dirName = (p: string): string => {
+  const t = p.endsWith('/') ? p.slice(0, -1) : p;
+  return t.includes('/') ? t.slice(0, t.lastIndexOf('/')) : '.';
+};
 
 /** "2 min", "1 h", "yesterday", "3 days": the history list's compact age. */
 export function relTime(iso: string, now = Date.now()): string {
@@ -70,3 +78,6 @@ export const takeReviewOpen = (): ReviewOpen | null => {
 
 /** "origin/main" → "origin". */
 export const remoteOf = (upstream: string | null | undefined): string => upstream?.split('/')[0] ?? 'origin';
+
+/** Select a session by id (detail = session id); AgentTab listens. */
+export const SELECT_SESSION = `${APP_NAME}:select-session`;

@@ -1,17 +1,29 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import net from 'node:net';
-import { APP_ENV_PREFIX, type DevServerConfig, type DevServerState } from '@aieditor/shared';
+import { APP_ENV_PREFIX, DETECTED_PREFIX, type DevServerConfig, type DevServerState } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import { resolveInside } from '../../core/paths.ts';
 import type { Router } from '../../core/router.ts';
 import { Signer } from '../../core/signing.ts';
+import { runGit } from '../git/runner.ts';
+import { type DetectedServer, detectServers } from './detect.ts';
 import { type PreviewProxy, startPreviewProxy, TICKET_PARAM, TICKET_TTL_MS } from './proxy.ts';
 import { readRunConfigs, writeRunConfigs } from './runconfig.ts';
 
 const LOG_CAP = 200_000;
 const READY_TIMEOUT_MS = 90_000;
 const KILL_GRACE_MS = 3_000;
+/** Detection runs lsof + ps: at most this often per repo, however many views ask. */
+const DETECT_CACHE_MS = 1_500;
+
+/** A server something else started in the repo (an agent's `npm run dev`), found by `detectServers`. */
+interface Found {
+  repoId: string;
+  server: DetectedServer;
+  proxy?: PreviewProxy;
+  scope: string;
+}
 
 interface Run {
   repoId: string;
@@ -55,6 +67,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
   const signer = new Signer();
   const runs = new Map<string, Run>();
   const key = (repoId: string, configId: string) => `${repoId}\0${configId}`;
+  const found = new Map<string, Found>();
+  const scans = new Map<string, { at: number; p: Promise<Found[]> }>();
   const extraHosts = (process.env[`${APP_ENV_PREFIX}_PREVIEW_HOSTS`] ?? '').split(',').filter(Boolean);
 
   /** `full` carries URLs and a fresh single-use ticket; broadcast events never do. */
@@ -77,6 +91,80 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
     r.logs = (r.logs + chunk).slice(-LOG_CAP);
     ctx.bus.emit('devserver.log', { repoId: r.repoId, configId: r.config.id, chunk });
   };
+
+  const allowedHosts = () => {
+    const o = ctx.remote.previewOrigin;
+    return o ? [...extraHosts, new URL(o).host] : extraHosts;
+  };
+
+  /** The repo and its linked worktrees: agents in a worktree run their servers there. */
+  async function roots(repoPath: string): Promise<string[]> {
+    const r = await runGit(repoPath, ['worktree', 'list', '--porcelain']).catch(() => null);
+    const wt = (r?.exitCode === 0 ? r.stdout.split('\n') : [])
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice(9));
+    return [...new Set([repoPath, ...wt])];
+  }
+
+  function scan(repoId: string, repoPath: string): Promise<Found[]> {
+    const cached = scans.get(repoId);
+    if (cached && Date.now() - cached.at < DETECT_CACHE_MS) return cached.p;
+    const p = (async () => {
+      // Our own processes and the dev servers this tab started are listed already.
+      const ours = { pids: new Set([process.pid]), ports: new Set<number>() };
+      for (const r of runs.values()) {
+        if (r.status === 'running' || r.status === 'starting') ours.ports.add(r.config.port);
+        if (r.proxy) ours.ports.add(r.proxy.port);
+      }
+      for (const f of found.values()) if (f.proxy) ours.ports.add(f.proxy.port);
+      if (ctx.remote.previewPort) ours.ports.add(ctx.remote.previewPort);
+      const servers = await detectServers(await roots(repoPath), ours).catch(() => []);
+      const live = new Set<string>();
+      for (const server of servers) {
+        const k = key(repoId, `${DETECTED_PREFIX}${server.port}`);
+        live.add(k);
+        const prev = found.get(k);
+        if (prev && prev.server.pid === server.pid) prev.server = server;
+        else {
+          void prev?.proxy?.close();
+          found.set(k, { repoId, server, scope: `${repoId}/${DETECTED_PREFIX}${server.port}` });
+        }
+      }
+      for (const [k, f] of found) {
+        if (f.repoId !== repoId || live.has(k)) continue;
+        void f.proxy?.close();
+        found.delete(k);
+      }
+      return [...found.values()].filter((f) => f.repoId === repoId);
+    })();
+    scans.set(repoId, { at: Date.now(), p });
+    return p;
+  }
+
+  async function foundSnapshot(f: Found, role: 'desktop' | 'device'): Promise<DevServerState> {
+    const { server } = f;
+    const s: DevServerState = {
+      repoId: f.repoId,
+      configId: `${DETECTED_PREFIX}${server.port}`,
+      status: 'running',
+      pid: server.pid,
+      detected: { port: server.port, pid: server.pid, command: server.command, cwd: server.cwd },
+    };
+    // Same isolation as a configured server: the page is only ever shown through its own proxy origin.
+    f.proxy ??= await startPreviewProxy({
+      signer,
+      scope: f.scope,
+      target: () => ({ host: f.server.host, port: f.server.port }),
+      allowedHosts,
+    });
+    if (role === 'desktop') {
+      const h = server.host.includes(':') ? `[${server.host}]` : server.host;
+      s.localUrl = `http://${h === '127.0.0.1' ? 'localhost' : h}:${server.port}`;
+      const { token } = signer.sign({ k: 'preview-ticket', s: f.scope }, TICKET_TTL_MS);
+      s.previewUrl = `${f.proxy.origin}/?${TICKET_PARAM}=${token}`;
+    }
+    return s;
+  }
 
   async function killTree(r: Run): Promise<void> {
     const p = r.proc;
@@ -155,10 +243,7 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
             signer,
             scope: r.scope,
             target: () => r.target,
-            allowedHosts: () => {
-              const o = ctx.remote.previewOrigin;
-              return o ? [...extraHosts, new URL(o).host] : extraHosts;
-            },
+            allowedHosts,
           });
           if (r.proc !== proc || proc.exitCode !== null) {
             void r.proxy.close();
@@ -196,6 +281,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
   ctx.onStop.push(async () => {
     await Promise.all([...runs.values()].map((r) => stop(r)));
     await Promise.all([...runs.values()].map((r) => r.proxy?.close()));
+    // Detected servers belong to whoever started them: only our proxies go.
+    await Promise.all([...found.values()].map((f) => f.proxy?.close()));
   });
 
   router.register('devserver.configs', async ({ repoId }) =>
@@ -206,19 +293,40 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
   );
   router.register('devserver.state', async ({ repoId }, caller) => {
     const repo = await ctx.repos.require(repoId);
-    const configs = await readRunConfigs(repo.path);
-    return configs.map((c) => {
+    const [configs, detected] = await Promise.all([readRunConfigs(repo.path), scan(repoId, repo.path)]);
+    const configured = configs.map((c) => {
       const r = runs.get(key(repoId, c.id));
       return r
         ? snapshot(r, true, caller.role)
         : ({ repoId, configId: c.id, status: 'stopped' } satisfies DevServerState);
     });
+    // A phone reaches only what is exposed on the remote preview origin: configured `phone` servers.
+    if (caller.role !== 'desktop') return configured;
+    return [...configured, ...(await Promise.all(detected.map((f) => foundSnapshot(f, caller.role))))];
   });
   router.register('devserver.start', async ({ repoId, configId }, caller) => {
+    if (configId.startsWith(DETECTED_PREFIX))
+      return fail('bad_request', 'This server was started outside the app: start it where it was started.');
     const r = await start(repoId, configId);
     return snapshot(r, true, caller.role);
   });
   router.register('devserver.stop', async ({ repoId, configId }, caller) => {
+    const f = found.get(key(repoId, configId));
+    if (f) {
+      // The user pressed Stop on it: end that process (the one listening, not whoever launched it).
+      try {
+        process.kill(f.server.pid, 'SIGTERM');
+      } catch {
+        /* already gone */
+      }
+      void f.proxy?.close();
+      found.delete(key(repoId, configId));
+      scans.delete(repoId);
+      const s: DevServerState = { repoId, configId, status: 'stopped' };
+      ctx.bus.emit('devserver.state', s);
+      return s;
+    }
+    if (configId.startsWith(DETECTED_PREFIX)) return { repoId, configId, status: 'stopped' as const };
     const r = runs.get(key(repoId, configId));
     if (!r) return { repoId, configId, status: 'stopped' as const };
     await stop(r);

@@ -1,0 +1,199 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { envVar, HUB_MCP_NAME } from '@aieditor/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  deleteMemory,
+  listMemories,
+  memoryDir,
+  parseMemory,
+  saveMemory,
+  shareMemory,
+} from '../src/modules/knowledge/memory.ts';
+import { agentTools, codexServersFromToml } from '../src/modules/knowledge/tools.ts';
+
+let dir: string;
+let home: string;
+let repo: string;
+const saved: Record<string, string | undefined> = {};
+const setEnv = (k: string, v: string | undefined) => {
+  if (!(k in saved)) saved[k] = process.env[k];
+  if (v === undefined) delete process.env[k];
+  else process.env[k] = v;
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'knowledge-'));
+  home = path.join(dir, 'home');
+  repo = path.join(dir, 'repo');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setEnv(envVar('HOME_OVERRIDE'), home);
+  setEnv('CLAUDE_CONFIG_DIR', undefined);
+  setEnv('CODEX_HOME', undefined);
+});
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('agents.tools', () => {
+  it('Claude: user, this-repo and .mcp.json servers, disabled ones marked, never their secrets', async () => {
+    writeFileSync(
+      path.join(home, '.claude.json'),
+      JSON.stringify({
+        mcpServers: {
+          supabase: { type: 'http', url: 'https://x', headers: { Authorization: 'Bearer SECRET' } },
+        },
+        claudeAiMcpEverConnected: ['claude.ai Sentry'],
+        projects: {
+          [repo]: {
+            mcpServers: { local: { command: 'node', env: { TOKEN: 'SECRET' } } },
+            disabledMcpjsonServers: ['sentry'],
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      path.join(repo, '.mcp.json'),
+      JSON.stringify({ mcpServers: { sentry: { command: 'npx' } } }),
+    );
+    // A plugin that is on (its server comes from the plugin's .mcp.json) and one that is off.
+    const plug = path.join(home, '.claude', 'plugins', 'cache', 'cf');
+    mkdirSync(path.join(plug, '.claude-plugin'), { recursive: true });
+    writeFileSync(
+      path.join(plug, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ mcpServers: './.mcp.json' }),
+    );
+    writeFileSync(
+      path.join(plug, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: { cloudflare: { type: 'http', url: 'https://mcp.cf.example/mcp?key=SECRET' } },
+      }),
+    );
+    writeFileSync(
+      path.join(home, '.claude', 'plugins', 'installed_plugins.json'),
+      JSON.stringify({
+        plugins: {
+          'cloudflare@cf': [{ scope: 'user', installPath: plug }],
+          'off@x': [{ scope: 'user', installPath: plug }],
+        },
+      }),
+    );
+    writeFileSync(
+      path.join(home, '.claude', 'settings.json'),
+      JSON.stringify({ enabledPlugins: { 'cloudflare@cf': true, 'off@x': false } }),
+    );
+    const t = await agentTools('claude-native', repo);
+    expect(t.builtin.map((b) => b.name)).toContain('Bash');
+    expect(t.builtin.every((b) => b.about.length > 0)).toBe(true);
+    expect(t.mcp.map((s) => [s.name, s.transport, s.scope, s.disabled ?? false])).toEqual([
+      [HUB_MCP_NAME, 'stdio', 'app', false],
+      ['supabase', 'http', 'user', false],
+      ['local', 'stdio', 'repo', false],
+      ['sentry', 'stdio', 'repo', true],
+      ['cloudflare', 'http', 'plugin', false],
+      ['Sentry', 'http', 'cloud', false],
+    ]);
+    expect(t.mcp.find((m) => m.name === 'cloudflare')?.detail).toBe('mcp.cf.example');
+    expect(JSON.stringify(t)).not.toContain('SECRET');
+  });
+
+  it('Codex: [mcp_servers.*] tables of config.toml', () => {
+    const toml =
+      '[model]\nx = 1\n[mcp_servers.docs]\ncommand = "npx"\n[mcp_servers."remote one"]\nurl = "https://x"\nenabled = false\n';
+    expect(codexServersFromToml(toml, '~/.codex/config.toml')).toEqual([
+      { name: 'docs', transport: 'stdio', source: '~/.codex/config.toml', scope: 'user' },
+      {
+        name: 'remote one',
+        transport: 'http',
+        source: '~/.codex/config.toml',
+        scope: 'user',
+        disabled: true,
+      },
+    ]);
+  });
+
+  it('a CLI with nothing known says so', async () => {
+    const t = await agentTools('kimi-acp', repo);
+    expect(t.mcp.map((s) => s.name)).toEqual([HUB_MCP_NAME]);
+    expect(t.note).toBeTruthy();
+  });
+});
+
+describe('memory store', () => {
+  it('reads type from metadata, keeps MEMORY.md in step on create, edit and delete', async () => {
+    expect(parseMemory('---\nname: a\ndescription: "b: c"\nmetadata:\n  type: feedback\n---\nbody')).toEqual({
+      name: 'a',
+      description: 'b: c',
+      type: 'feedback',
+      body: 'body',
+    });
+    const created = await saveMemory(repo, {
+      type: 'project',
+      name: 'Commit only when asked',
+      description: 'Leave changes for review',
+      body: 'Why: the user reviews first.',
+    });
+    expect(created.dir).toBe(memoryDir(repo));
+    const m = created.memories[0];
+    expect(m).toMatchObject({
+      id: 'commit-only-when-asked.md',
+      type: 'project',
+      name: 'Commit only when asked',
+    });
+    const index = () => readFileSync(path.join(memoryDir(repo), 'MEMORY.md'), 'utf8');
+    expect(index()).toBe(
+      '- [Commit only when asked](commit-only-when-asked.md) — Leave changes for review\n',
+    );
+
+    await saveMemory(repo, {
+      id: m?.id,
+      type: 'feedback',
+      name: 'Commit only when asked',
+      description: 'Ask first',
+      body: 'x',
+    });
+    expect(index()).toBe('- [Commit only when asked](commit-only-when-asked.md) — Ask first\n');
+    expect((await listMemories(repo)).memories[0]).toMatchObject({ type: 'feedback', body: 'x' });
+
+    await shareMemory(repo, 'commit-only-when-asked.md');
+    await shareMemory(repo, 'commit-only-when-asked.md');
+    expect(readFileSync(path.join(repo, 'AGENTS.md'), 'utf8')).toBe(
+      '## Shared memory\n\n- **Commit only when asked**: Ask first\n',
+    );
+
+    expect((await deleteMemory(repo, 'commit-only-when-asked.md')).memories).toEqual([]);
+    expect(index()).toBe('');
+  });
+});
+
+describe('skills only Claude sees', () => {
+  it("lists Claude's own skill folders and enabled plugins' skills, not our links", async () => {
+    const { scanClaudeOwn } = await import('../src/modules/skills/scan.ts');
+    const { symlinkSync } = await import('node:fs');
+    const claudeDir = path.join(home, '.claude');
+    const own = path.join(claudeDir, 'skills', 'storefront');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(path.join(own, 'SKILL.md'), '---\nname: storefront\ndescription: Store screenshots\n---\n');
+    const shared = path.join(home, '.agents', 'skills', 'notes');
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(path.join(shared, 'SKILL.md'), '---\nname: notes\ndescription: x\n---\n');
+    symlinkSync(shared, path.join(claudeDir, 'skills', 'notes'));
+    const plug = path.join(dir, 'plug');
+    mkdirSync(path.join(plug, 'skills', 'wrangler'), { recursive: true });
+    writeFileSync(
+      path.join(plug, 'skills', 'wrangler', 'SKILL.md'),
+      '---\nname: wrangler\ndescription: Deploy\n---\n',
+    );
+    const got = await scanClaudeOwn('user', { home, claudeDir }, [{ name: 'cloudflare', dir: plug }]);
+    expect(got.map((s) => [s.name, s.source, s.plugin, s.description, s.linkedInto])).toEqual([
+      ['storefront', 'claude', undefined, 'Store screenshots', ['claude']],
+      ['wrangler', 'plugin', 'cloudflare', 'Deploy', ['claude']],
+    ]);
+  });
+});

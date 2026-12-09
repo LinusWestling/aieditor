@@ -10,12 +10,12 @@ import {
   type ToolCall,
 } from '@aieditor/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, Icon } from '../../design/Icon.tsx';
+import { Icon } from '../../design/Icon.tsx';
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { openInReview } from '../review/util.ts';
-import { ModelRows } from './AgentPicker.tsx';
-import { Composer, type ComposerHandle } from './Composer.tsx';
+import { EffortRows, ModelRows } from './AgentPicker.tsx';
+import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import {
   AutoDelegateControl,
@@ -27,7 +27,10 @@ import {
 } from './hub/index.ts';
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
+import { ProviderDot } from './ProviderDot.tsx';
+import { RelaunchNotice } from './RelaunchNotice.tsx';
 import { YoloTag } from './SessionTree.tsx';
+import { agentLabel } from './sidebar.ts';
 import { DiffLines, patchRows } from './ToolCard.tsx';
 import { makeRel } from './timeline/group.ts';
 import { Timeline } from './timeline/Timeline.tsx';
@@ -113,7 +116,7 @@ export function Chat({
   /** Claude native (W3): a slash command opens the TUI, where its output is. */
   onSent?: (text: string) => void;
 }) {
-  const { api, toast, setTab } = useApp();
+  const { api, toast, setTab, repo } = useApp();
   const { items } = useTranscript(s.id);
   const [yoloAsk, setYoloAsk] = useState(false);
   const [revert, setRevert] = useState<{ call: ToolCall; change: FileChange } | null>(null);
@@ -130,7 +133,8 @@ export function Chat({
   const myPerms = perms.filter((p) => p.sessionId === s.id);
   const spawnReqs = useSpawnRequests(s.id);
   const reported = useMemo(() => reportedChildren(items, s.id), [items, s.id]);
-  const inWt = wtLabel(s, repoPath) !== 'main checkout';
+  const inFolder = repo?.kind === 'folder';
+  const inWt = !inFolder && wtLabel(s, repoPath) !== 'main checkout';
 
   // Stick to the bottom while new items stream in, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
@@ -173,9 +177,9 @@ export function Chat({
       toast((e as Error).message, 'error');
     }
   };
-  const send = async (text: string) => {
+  const send = async (text: string, images?: ComposerImage[]) => {
     try {
-      await api.call('session.prompt', { sessionId: s.id, text });
+      await api.call('session.prompt', { sessionId: s.id, text, ...(images ? { images } : {}) });
       stick.current = true;
       onSent?.(text);
       return true;
@@ -243,23 +247,19 @@ export function Chat({
       );
     if (it.code === 'rate-limited')
       return <RateCard key={it.id} s={s} text={it.text} active={it.id === activeRate} />;
-    if (it.code === 'yolo-on')
-      return (
-        <div key={it.id} className="row xs ag-center" style={{ color: 'var(--bad)' }}>
-          <Icon name="bolt" size="s" />
-          {it.text} · {new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-        </div>
-      );
+    // The mode lives in the composer's mode control only: no banner when it changes.
+    if (it.code === 'yolo-on' || it.code === 'yolo-off') return null;
     return undefined;
   };
   const rel = useMemo(() => makeRel([s.worktreePath, repoPath]), [s.worktreePath, repoPath]);
   const models = useModels(info);
 
-  const meta = [label, s.backend.endsWith('-native') ? 'native' : 'ACP', wtLabel(s, repoPath)];
+  // The agent and model are shown once, in the composer; the header only says where the session works.
+  const meta = [inFolder ? 'folder' : wtLabel(s, repoPath)];
   return (
     <section className="panel grow ag-main" style={{ position: 'relative' }} data-testid="chat">
       <div className="ph ag-ph">
-        <Avatar provider={s.provider} />
+        <ProviderDot provider={s.provider} />
         <span className="ttl" title={s.title}>
           {s.title}
         </span>
@@ -274,23 +274,11 @@ export function Chat({
         </span>
         {headerExtra}
         {info?.mock && (
-          <span className="chip warn ag-mock" title="Dev/QA mock agent, not the real CLI">
+          <span className="t3 xs ag-mock" title="Dev/QA mock agent, not the real CLI">
             MOCK
           </span>
         )}
         <div className="ag-ph-act">
-          {s.mode === 'yolo' && (
-            <button
-              type="button"
-              className="chip bad ag-chipbtn"
-              style={{ fontWeight: 650 }}
-              onClick={() => setMode('accept-edits')}
-              title="Switch back to Accept edits"
-            >
-              <Icon name="bolt" size="s" />
-              Yolo · no prompts
-            </button>
-          )}
           {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
           {files.n > 0 && (
             <button
@@ -411,6 +399,7 @@ export function Chat({
             )}
             <Timeline
               items={items}
+              sessionId={s.id}
               onUnsent={(itemId, action) => {
                 if (action === 'send') stick.current = true;
                 api
@@ -425,7 +414,6 @@ export function Chat({
               }}
               rel={rel}
               working={working && myPerms.length === 0 && spawnReqs.length === 0}
-              statusLine={s.statusLine}
               renderItem={renderItem}
               tools={{
                 ranUnasked: (id) => yolo.has(id),
@@ -451,21 +439,46 @@ export function Chat({
         </div>
       </div>
       {aboveComposer}
-      <UsageStrip sessionId={s.id} provider={s.provider} />
-      <Composer
-        ref={composer}
-        placeholder={placeholder}
-        mode={s.mode}
-        info={info}
+      <UsageStrip
+        sessionId={s.id}
         provider={s.provider}
-        model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
-        working={working && !isChild}
-        disabled={isChild || signedOut || crashed}
-        picker={isChild ? undefined : <ModelControl s={s} info={info} />}
-        onSend={send}
-        onStop={stop}
-        onMode={(m) => void setMode(m)}
+        items={items}
+        files={files.n}
+        perms={perms}
+        onSelect={onSelect}
       />
+      {isChild ? (
+        <div className="t3 sm" style={{ padding: '8px 16px 10px' }} data-testid="subagent-note">
+          {label}’s own sub-agent: read-only
+          {parent ? (
+            <>
+              {' · '}
+              <button type="button" className="ag-link acc" onClick={() => onSelect(parent.id)}>
+                message its parent ↑
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <RelaunchNotice s={s} />
+          <Composer
+            ref={composer}
+            placeholder={placeholder}
+            mode={s.mode}
+            info={info}
+            provider={s.provider}
+            model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
+            working={working && !isChild}
+            disabled={isChild || signedOut || crashed}
+            picker={isChild ? undefined : <ModelControl s={s} info={info} />}
+            attach
+            onSend={send}
+            onStop={stop}
+            onMode={(m) => void setMode(m)}
+          />
+        </>
+      )}
       {yoloAsk && (
         <YoloConfirm
           title={s.title}
@@ -595,8 +608,9 @@ function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo |
       document.removeEventListener('keydown', key);
     };
   }, [open]);
-  const label = modelLabel(s.model, models ?? undefined);
-  const can = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
+  const canModel = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
+  const canEffort = Boolean(info?.effortSwitch) && !s.parentId && (info?.efforts?.length ?? 0) > 0;
+  const can = canModel || canEffort;
   if (!can)
     return (
       <span
@@ -605,8 +619,8 @@ function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo |
         title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
         data-testid="composer-model"
       >
-        <Avatar provider={s.provider} size="s" />
-        <span className="xs t2 ell">{label}</span>
+        <ProviderDot provider={s.provider} />
+        <span className="xs t2 ell">{agentLabel(s, models ?? undefined)}</span>
       </span>
     );
   return (
@@ -617,29 +631,47 @@ function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo |
         style={{ height: 26 }}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Switch model"
+        title={canEffort ? 'Switch model or effort' : 'Switch model'}
         onClick={() => setOpen((o) => !o)}
         data-testid="composer-model"
       >
-        <Avatar provider={s.provider} size="s" />
-        <span className="xs t2 ell">{label}</span>
+        <ProviderDot provider={s.provider} />
+        <span className="xs t2 ell">{agentLabel(s, models ?? undefined)}</span>
         <Icon name="cd" size="s" />
       </button>
       {open && (
         <div className="pop ag-model-pop above" role="menu" data-testid="model-menu">
-          <div className="cap">Model · this session</div>
-          <ModelRows
-            models={models}
-            cur={s.model}
-            withDefault={false}
-            onPick={(m) => {
-              setOpen(false);
-              if (!m || m === s.model) return;
-              api
-                .call('session.setModel', { sessionId: s.id, model: m })
-                .catch((e: Error) => toast(e.message, 'error'));
-            }}
-          />
+          {canModel && (
+            <>
+              <div className="cap">Model · this session</div>
+              <ModelRows
+                models={models}
+                cur={s.model}
+                withDefault={false}
+                onPick={(m) => {
+                  setOpen(false);
+                  if (!m || m === s.model) return;
+                  api
+                    .call('session.setModel', { sessionId: s.id, model: m })
+                    .catch((e: Error) => toast(e.message, 'error'));
+                }}
+              />
+            </>
+          )}
+          {canEffort && (
+            <EffortRows
+              info={info}
+              cur={s.effort}
+              withDefault={false}
+              onPick={(eff) => {
+                setOpen(false);
+                if (!eff || eff === s.effort) return;
+                api
+                  .call('session.setEffort', { sessionId: s.id, effort: eff })
+                  .catch((e: Error) => toast(e.message, 'error'));
+              }}
+            />
+          )}
         </div>
       )}
     </span>

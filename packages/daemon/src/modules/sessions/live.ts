@@ -8,6 +8,7 @@ import {
   type BackendId,
   type ChatItem,
   CLAUDE_MODEL_ALIASES,
+  EFFORT_ID_RE,
   type GitOpResult,
   type ModelOption,
   type PermissionRequest,
@@ -16,6 +17,7 @@ import {
   resolveDefaultMode,
   type SessionState,
   type SessionSummary,
+  summarizeTools,
   type ToolCall,
 } from '@aieditor/shared';
 import { fail, RpcFailure } from '../../core/errors.ts';
@@ -25,13 +27,30 @@ import type { Logger } from '../../core/log.ts';
 import { isWithin, resolveInside } from '../../core/paths.ts';
 import type { ErrorClass } from '../agents/acp/backend.ts';
 import { reverseApply } from '../agents/acp/diff.ts';
-import type { AgentBackend, BackendSession, BackendSink, HubLaunch } from '../agents/backend.ts';
+import type {
+  AgentBackend,
+  PromptImage as BackendPromptImage,
+  BackendSession,
+  BackendSink,
+  EffortInfo,
+  HubLaunch,
+  RelaunchOpts,
+} from '../agents/backend.ts';
+import {
+  buildSubagentItems,
+  locateSubagentFile,
+  readSubagentFile,
+  readSubagentMeta,
+  subagentTitle,
+} from '../agents/claude-native/subagent.ts';
 import type { SettingsStore } from '../settings/store.ts';
+import { removeImages, saveImages } from './images.ts';
 import {
   type CreateSessionRequest,
   defaultBackend,
   type HubDelivery,
   hubEnvelope,
+  type PromptImage,
   type PromptSource,
   type SessionRegistry,
 } from './registry.ts';
@@ -46,6 +65,8 @@ interface Persisted {
   items: ChatItem[];
   /** Prompt that failed (crash / sign-in / rate limit) or was queued while signed out. */
   pendingPrompt?: string;
+  /** Image files saved with a prompt sent while the CLI was still starting; sent with that prompt. */
+  pendingFiles?: BackendPromptImage[];
   /** Notes for the agent, prepended to the next prompt (e.g. "your edit was reverted"). */
   notes?: string[];
   /** Hub messages that arrived while the backend was starting (not persisted: they also land in notes on failure). */
@@ -72,6 +93,8 @@ export interface LiveRegistryDeps {
   settings: SettingsStore;
   /** Base env for agent children (CLAUDE* stripped). */
   env?: () => Record<string, string>;
+  /** Claude Code's config dir, where sub-agent transcripts live (default `~/.claude`; tests point it elsewhere). */
+  claudeDir?: string;
 }
 
 const now = () => new Date().toISOString();
@@ -135,16 +158,71 @@ export class LiveSessionRegistry implements SessionRegistry {
         const p = await readJson<Persisted | null>(path.join(this.#dir, f), null);
         if (!p?.summary?.id) continue;
         const wasLive = ['starting', 'running', 'waiting'].includes(p.summary.state);
-        const summary: SessionSummary = wasLive
-          ? { ...p.summary, state: 'stopped', statusLine: 'app closed' }
+        // A queued restart does not survive the app: nothing is running to wait for any more.
+        const saved: SessionSummary = p.summary.pendingRelaunch
+          ? { ...p.summary, pendingRelaunch: undefined }
           : p.summary;
+        const summary: SessionSummary = wasLive
+          ? { ...saved, state: 'stopped', statusLine: 'app closed' }
+          : saved;
         const e: Entry = { ...p, summary, index: new Map() };
         for (const [i, it] of e.items.entries()) e.index.set(it.id, i);
         // Tool calls that never finished were cut off by the quit.
         if (wasLive) this.#settleTools(e);
+        else this.#syncRecent(e, false);
+        // Not persisted, but a sub-agent's externalId is its agent id: its guards (no prompt, no model switch…) must survive a restart.
+        if (summary.origin === 'subagent' && summary.externalId) e.childExternalId = summary.externalId;
         this.#entries.set(summary.id, e);
       } catch (err) {
         this.#deps.log.warn('could not read session file', { file: f, error: String(err) });
+      }
+    }
+    // Sub-agents saved before their own transcript was followed: fill their chat in the background.
+    void this.#backfillSubagents().catch((err) =>
+      this.#deps.log.warn('sub-agent transcript backfill failed', { error: String(err) }),
+    );
+  }
+
+  /**
+   * Finished Claude sub-agents whose chat has no task prompt yet (saved by an older build, or the app
+   * was closed mid-run) get their transcript from Claude's own sub-agent file. Items already there
+   * (tool cards from hooks, the final report) are kept; the rest are merged by id, the timeline sorts by time.
+   */
+  async #backfillSubagents(): Promise<void> {
+    for (const e of [...this.#entries.values()]) {
+      const s = e.summary;
+      if (s.origin !== 'subagent' || s.backend !== 'claude-native' || !s.externalId || !s.parentId) continue;
+      if (['starting', 'running', 'waiting'].includes(s.state)) continue;
+      const bare = !e.userTitle && !s.agentType;
+      if (!bare && e.items.some((i) => i.kind === 'user')) continue;
+      const parentSid = this.#entries.get(s.parentId)?.summary.externalId;
+      if (!parentSid) continue;
+      const file = await locateSubagentFile({
+        root: this.#deps.claudeDir,
+        parentSessionId: parentSid,
+        agentId: s.externalId,
+        agentType: s.agentType ?? s.title,
+        createdAt: s.createdAt,
+      });
+      // Saved with the bare agent type as title: take the task description from Claude's meta.json.
+      if (file && bare && !e.userTitle) {
+        const meta = await readSubagentMeta(path.dirname(file), s.externalId);
+        if (meta?.description && (meta.agentType === s.title || s.title === 'Sub-agent'))
+          this.#update(e, {
+            title: subagentTitle({ description: meta.description }),
+            ...(meta.agentType ? { agentType: meta.agentType } : {}),
+          });
+      }
+      if (e.items.some((i) => i.kind === 'user')) continue;
+      const text = file ? await readSubagentFile(file) : null;
+      if (!text) continue;
+      const reports = new Set(
+        e.items.filter((i) => i.kind === 'agent').map((i) => (i as { text: string }).text.trim()),
+      );
+      for (const it of buildSubagentItems(text, s.id, s.worktreePath)) {
+        if (e.index.has(it.id)) continue;
+        if (it.kind === 'agent' && reports.has(it.text.trim())) continue;
+        this.#item(e, 'append', it);
       }
     }
   }
@@ -223,12 +301,17 @@ export class LiveSessionRegistry implements SessionRegistry {
     if (!backend.models) return id === 'claude-native' ? CLAUDE_MODEL_ALIASES : [];
     const probe = backend.models.bind(backend);
     const known = this.#models.get(id);
-    if (known && !refresh) return known;
+    // Models are cached on disk, effort levels only in memory: probe once per run to learn them.
+    const needEfforts = Boolean(backend.effortInfo) && !this.#efforts.get(id) && !this.#effortProbed.has(id);
+    if (known && !refresh && !needEfforts) return known;
+    this.#effortProbed.add(id);
     let p = this.#modelProbes.get(id);
     if (!p) {
       p = probe()
         .then((list) => {
           if (list?.length) this.#rememberModels(id, list);
+          const eff = backend.effortInfo?.();
+          if (eff) this.#efforts.set(id, eff);
           return list ?? known ?? [];
         })
         .finally(() => this.#modelProbes.delete(id));
@@ -237,15 +320,28 @@ export class LiveSessionRegistry implements SessionRegistry {
     return p;
   }
 
+  /** Effort levels learned from ACP agents (probe or live session); Claude native has a static table. */
+  #efforts = new Map<BackendId, EffortInfo>();
+  #effortProbed = new Set<BackendId>();
+
   #withModels(info: AgentBackendInfo): AgentBackendInfo {
     const backend = this.#backends.get(info.backend);
+    const eff = backend?.effortInfo?.() ?? this.#efforts.get(info.backend);
+    const effort: Partial<AgentBackendInfo> = eff
+      ? {
+          efforts: eff.efforts,
+          ...(eff.default ? { defaultEffort: eff.default } : {}),
+          effortSwitch: Boolean(backend?.effortSwitch),
+          ...(eff.unverified ? { effortsUnverified: true } : {}),
+        }
+      : {};
     const models =
       this.#models.get(info.backend) ??
       (backend && !backend.models && info.backend === 'claude-native' ? CLAUDE_MODEL_ALIASES : undefined);
-    return { ...info, ...(models ? { models } : {}), modelSwitch: Boolean(backend?.modelSwitch) };
+    return { ...info, ...(models ? { models } : {}), ...effort, modelSwitch: Boolean(backend?.modelSwitch) };
   }
 
-  async setModel(sessionId: string, model: string): Promise<SessionSummary> {
+  async setModel(sessionId: string, model: string, opts: RelaunchOpts = {}): Promise<SessionSummary> {
     const e = this.#entry(sessionId);
     if (e.childExternalId) fail('unsupported', "a sub-agent uses its parent's model");
     if (e.summary.model === model) return e.summary;
@@ -255,9 +351,35 @@ export class LiveSessionRegistry implements SessionRegistry {
       return e.summary;
     }
     if (!e.live.setModel) return fail('unsupported', 'this agent keeps its model for the whole session');
-    await e.live.setModel(model);
-    this.#update(e, { model });
+    await e.live.setModel(model, opts);
+    // Queued behind running sub-agents: the model changes (and says so) when the CLI restarts.
+    if (e.summary.pendingRelaunch?.reason !== 'model') this.#update(e, { model });
     return e.summary;
+  }
+
+  async setEffort(sessionId: string, effort: string, opts: RelaunchOpts = {}): Promise<SessionSummary> {
+    const e = this.#entry(sessionId);
+    if (e.childExternalId) fail('unsupported', "a sub-agent uses its parent's effort");
+    if (!EFFORT_ID_RE.test(effort)) fail('bad_request', 'not an effort level');
+    if (e.summary.effort === effort) return e.summary;
+    const levels = await this.#effortLevels(e.summary.backend);
+    if (levels && !levels.includes(effort))
+      fail('bad_request', `${e.summary.backend} takes these effort levels: ${levels.join(', ')}`);
+    if (!e.live) {
+      // Not running: used when it starts again (retry / resume).
+      this.#update(e, { effort });
+      return e.summary;
+    }
+    if (!e.live.setEffort) return fail('unsupported', 'this agent keeps its effort for the whole session');
+    await e.live.setEffort(effort, opts);
+    if (e.summary.pendingRelaunch?.reason !== 'effort') this.#update(e, { effort });
+    return e.summary;
+  }
+
+  /** Levels a backend takes, when known (static table or learned from the agent). */
+  async #effortLevels(id: BackendId): Promise<string[] | undefined> {
+    const b = this.#backends.get(id);
+    return (b?.effortInfo?.() ?? this.#efforts.get(id))?.efforts;
   }
 
   async probeAll(force = false): Promise<AgentBackendInfo[]> {
@@ -355,6 +477,16 @@ export class LiveSessionRegistry implements SessionRegistry {
     }
     this.#deps.bus.emit('session.item', { sessionId: e.summary.id, op, item });
     this.#save(e);
+    if (item.kind === 'tool') this.#syncRecent(e);
+  }
+
+  /** Keep `recent` / `toolCount` (the sidebar's one-line command) in step with the transcript; emits only on change. */
+  #syncRecent(e: Entry, emit = true): void {
+    const { recent, total } = summarizeTools(e.items);
+    const old = e.summary.recent;
+    if (e.summary.toolCount === total && JSON.stringify(old ?? []) === JSON.stringify(recent)) return;
+    if (emit) this.#update(e, { recent, toolCount: total });
+    else e.summary = { ...e.summary, recent, toolCount: total };
   }
 
   #system(e: Entry, level: 'info' | 'warn' | 'error', text: string, code?: string): void {
@@ -379,6 +511,7 @@ export class LiveSessionRegistry implements SessionRegistry {
       }
       if (it.kind === 'agent' && it.streaming) e.items[i] = { ...it, streaming: false };
     });
+    this.#syncRecent(e);
   }
 
   /* ---------------- sink: what a backend reports ---------------- */
@@ -409,28 +542,40 @@ export class LiveSessionRegistry implements SessionRegistry {
           by: outcome === 'answered-elsewhere' ? 'terminal' : 'agent',
         });
       },
-      subSession: (childExternalId, title) => this.#subSession(e, childExternalId, title),
+      subSession: (childExternalId, title, extra) => this.#subSession(e, childExternalId, title, extra),
       childSink: (childId) => this.#sink(this.#entry(childId)),
       externalId: (id) => {
         if (e.summary.externalId !== id) this.#update(e, { externalId: id });
       },
       usage: (raw) => this.#usage?.(e.summary, raw),
-      info: ({ title, mode, model, models }) => {
+      info: ({ title, mode, model, models, effort, efforts, pendingRelaunch }) => {
         if (e.closing) return;
         if (models?.length) this.#rememberModels(e.summary.backend, models);
+        if (efforts?.length && !this.#backends.get(e.summary.backend)?.effortInfo?.())
+          this.#efforts.set(e.summary.backend, { efforts });
         const patch: Partial<SessionSummary> = {};
         if (model && model !== e.summary.model) patch.model = model;
+        if (effort && effort !== e.summary.effort) patch.effort = effort;
         if (title?.trim() && !e.userTitle && title.trim() !== e.summary.title)
           patch.title = title.trim().slice(0, 120);
         // The CLI switched itself (plan approved, …). Yolo only ever comes from the user's confirm.
         if (mode && mode !== e.summary.mode && mode !== 'yolo') patch.mode = mode;
+        if (pendingRelaunch !== undefined) {
+          if (pendingRelaunch) patch.pendingRelaunch = pendingRelaunch;
+          else if (e.summary.pendingRelaunch) patch.pendingRelaunch = undefined;
+        }
         if (Object.keys(patch).length) this.#update(e, patch);
       },
       exited: (code, error) => this.#exited(e, code, error),
     };
   }
 
-  #subSession(parent: Entry, childExternalId: string, title: string): string {
+  #subSession(
+    parent: Entry,
+    childExternalId: string,
+    title: string,
+    extra?: { agentType?: string; model?: string; effort?: string },
+  ): string {
     const existing = [...this.#entries.values()].find(
       (x) => x.summary.parentId === parent.summary.id && x.childExternalId === childExternalId,
     );
@@ -445,7 +590,9 @@ export class LiveSessionRegistry implements SessionRegistry {
       title,
       state: 'running',
       mode: parent.summary.mode,
-      ...(parent.summary.model ? { model: parent.summary.model } : {}),
+      ...(extra?.model || parent.summary.model ? { model: extra?.model ?? parent.summary.model } : {}),
+      ...(extra?.effort ? { effort: extra.effort } : {}),
+      ...(extra?.agentType ? { agentType: extra.agentType } : {}),
       parentId: parent.summary.id,
       origin: 'subagent',
       depth: parent.summary.depth + 1,
@@ -501,6 +648,13 @@ export class LiveSessionRegistry implements SessionRegistry {
     const info = await this.#info(backendId);
     const row = info?.modes.find((m) => m.mode === mode);
     if (row && row.native === null) fail('unsupported', row.note ?? `${backendId} has no ${mode} mode`);
+    // An effort the agent never offered is refused up front; the settings default is only a preference.
+    const levels = await this.#effortLevels(backendId);
+    if (req.effort && levels && !levels.includes(req.effort))
+      fail('bad_request', `${backendId} takes these effort levels: ${levels.join(', ')}`);
+    const preferred = settings.defaultEfforts?.[req.provider];
+    const effort =
+      req.effort ?? (preferred && (!levels || levels.includes(preferred)) ? preferred : undefined);
     const parent = req.parentId ? this.#entry(req.parentId) : undefined;
     const t = now();
     const summary: SessionSummary = {
@@ -513,6 +667,7 @@ export class LiveSessionRegistry implements SessionRegistry {
       state: 'starting',
       mode,
       ...(req.model ? { model: req.model } : {}),
+      ...(effort ? { effort } : {}),
       ...(req.parentId ? { parentId: req.parentId } : {}),
       origin: req.origin ?? 'user',
       depth: parent ? parent.summary.depth + 1 : 0,
@@ -564,6 +719,7 @@ export class LiveSessionRegistry implements SessionRegistry {
           cwd: e.summary.worktreePath,
           mode: e.summary.mode,
           ...(e.summary.model ? { model: e.summary.model } : {}),
+          ...(e.summary.effort ? { effort: e.summary.effort } : {}),
           ...(resumeExternalId ? { resumeExternalId, replayHistory } : {}),
           hub: this.#hub?.(e.summary) ?? null,
           env: (this.#deps.env ?? baseEnv)(),
@@ -578,8 +734,10 @@ export class LiveSessionRegistry implements SessionRegistry {
       const text = e.pendingPrompt;
       if (text) {
         e.pendingPrompt = undefined;
+        const files = e.pendingFiles;
+        e.pendingFiles = undefined;
         this.#save(e);
-        this.#runPrompt(e, text, 'desktop', false);
+        this.#runPrompt(e, text, 'desktop', false, undefined, files);
       } else if (!['waiting', 'running'].includes(e.summary.state)) {
         this.#update(e, { state: 'idle', statusLine: 'your turn' });
       }
@@ -620,29 +778,37 @@ export class LiveSessionRegistry implements SessionRegistry {
     this.#update(e, { state: 'error', statusLine: 'signed out' });
   }
 
-  async prompt(sessionId: string, text: string, from: PromptSource): Promise<void> {
+  async prompt(sessionId: string, text: string, from: PromptSource, images?: PromptImage[]): Promise<void> {
     const e = this.#entry(sessionId);
     if (e.childExternalId) fail('unsupported', 'a sub-agent cannot be prompted; message its parent');
     // Sent during a running step: the CLI picks it up when the step ends; the chat labels it "Queued".
     const queued = Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
+    // A session created without a prompt (the draft sent images separately) is titled by its first message.
+    if (!e.userTitle && e.summary.title === 'New session' && !e.items.some((i) => i.kind === 'user')) {
+      const t = titleFrom(text);
+      if (t !== 'New session') this.#update(e, { title: t });
+    }
     const id = randomUUID();
+    const saved = images?.length ? await saveImages(this.#deps.dataDir, sessionId, images) : undefined;
     this.#item(e, 'append', {
       kind: 'user',
       id,
       at: now(),
       text,
       source: from,
+      ...(saved?.refs.length ? { images: saved.refs } : {}),
       ...(queued ? { delivery: 'queued' as const } : {}),
     });
     if (!e.live) {
       // Not running: keep the message; signed-out sessions send it after sign-in (ag-login).
       e.pendingPrompt = text;
+      if (saved?.files.length) e.pendingFiles = saved.files;
       this.#save(e);
       if (e.summary.statusLine === 'signed out' || e.starting) return;
       await this.retry(sessionId);
       return;
     }
-    this.#runPrompt(e, text, from, false, queued ? id : undefined);
+    this.#runPrompt(e, text, from, false, queued ? id : undefined, saved?.files);
   }
 
   /** A queued user message changed delivery (sent to the CLI / never sent because the turn was stopped). */
@@ -680,7 +846,14 @@ export class LiveSessionRegistry implements SessionRegistry {
   }
 
   /** Send a prompt to the live backend without awaiting the turn; failures land in the transcript. */
-  #runPrompt(e: Entry, text: string, from: PromptSource, isRetry: boolean, queuedId?: string): void {
+  #runPrompt(
+    e: Entry,
+    text: string,
+    from: PromptSource,
+    isRetry: boolean,
+    queuedId?: string,
+    images?: BackendPromptImage[],
+  ): void {
     const live = e.live;
     if (!live) return;
     let waiting = queuedId;
@@ -697,7 +870,7 @@ export class LiveSessionRegistry implements SessionRegistry {
       clearTimeout(e.rate.timer);
       e.rate = undefined;
     }
-    live.prompt(notes + text, from, { onStart: started }).then(
+    live.prompt(notes + text, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
       () => {
         started();
         if (e.rate && !isRetry) e.rate = undefined;
@@ -872,6 +1045,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     await this.#writes.get(sessionId);
     this.#writes.delete(sessionId);
     await unlink(path.join(this.#dir, `${sessionId}.json`)).catch(() => {});
+    await removeImages(this.#deps.dataDir, sessionId).catch(() => {});
     this.#deps.bus.emit('session.removed', { sessionId });
     for (const w of [...this.#waiters]) w();
   }
@@ -918,16 +1092,17 @@ export class LiveSessionRegistry implements SessionRegistry {
   async setMode(
     sessionId: string,
     mode: ApprovalMode,
-    opts: { confirmYolo?: boolean } = {},
+    opts: { confirmYolo?: boolean } & RelaunchOpts = {},
   ): Promise<SessionSummary> {
     const e = this.#entry(sessionId);
     if (mode === 'yolo' && !opts.confirmYolo) fail('forbidden', 'switching to yolo needs confirmYolo');
     if (e.childExternalId) fail('unsupported', "a sub-agent follows its parent's mode");
-    if (e.summary.mode === mode) return e.summary;
+    if (e.summary.mode === mode && !(opts.force && e.summary.pendingRelaunch?.reason === 'mode'))
+      return e.summary;
     const info = await this.#info(e.summary.backend);
     const row = info?.modes.find((m) => m.mode === mode);
     if (row && row.native === null) fail('unsupported', row.note ?? 'mode not available for this agent');
-    if (e.live) await e.live.setMode(mode);
+    if (e.live) await e.live.setMode(mode, opts);
     const prev = e.summary.mode;
     this.#update(e, { mode });
     if (mode === 'yolo') this.#system(e, 'warn', 'You switched this session to Yolo.', 'yolo-on');

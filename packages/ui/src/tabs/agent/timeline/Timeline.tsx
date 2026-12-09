@@ -1,16 +1,9 @@
 import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/shared';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { ToolCard } from '../ToolCard.tsx';
-import {
-  elapsed,
-  foldSummary,
-  groupTimeline,
-  orderItems,
-  type Part,
-  timeLabel,
-  type UserItem,
-} from './group.ts';
+import { ChatImages } from './ChatImages.tsx';
+import { foldSummary, groupTimeline, orderItems, type Part, timeLabel, type UserItem } from './group.ts';
 import { Markdown } from './Markdown.tsx';
 
 /** Who speaks in the agent turns. */
@@ -43,10 +36,10 @@ export function Timeline({
   agent,
   rel = (s) => s,
   working = false,
-  statusLine,
   renderItem,
   tools = {},
   onUnsent,
+  sessionId,
   children,
 }: {
   items: ChatItem[];
@@ -55,12 +48,13 @@ export function Timeline({
   rel?: (s: string) => string;
   /** The agent is busy: the newest turn is live (streaming indicator, no folding of its text). */
   working?: boolean;
-  statusLine?: string | undefined;
   /** Return a node to replace the default rendering of an item, or undefined to keep it. */
   renderItem?: (it: ChatItem) => ReactNode | undefined;
   tools?: TimelineToolActions;
   /** Send or drop a message that never reached the agent (shown as "Not sent · Send · Discard"). */
   onUnsent?: (itemId: string, action: 'send' | 'discard') => void;
+  /** The session the items belong to: needed to show attached images. */
+  sessionId?: string;
   /** Rendered after the last turn (permission cards, spawn requests). */
   children?: ReactNode;
 }) {
@@ -74,20 +68,7 @@ export function Timeline({
       else n.add(id);
       return n;
     });
-  const lastItem = main[main.length - 1];
-  const streaming = lastItem?.kind === 'agent' && Boolean(lastItem.streaming);
-  // The working row with its timer, whenever the agent is busy and not visibly streaming text, so the chat
-  // never looks frozen between transcript writes. Counted from the user message that started the turn.
-  const showTyping = working && !streaming;
-  const lastBlock = blocks[blocks.length - 1];
-  const since = useMemo(() => {
-    for (let i = main.length - 1; i >= 0; i--) {
-      const it = main[i];
-      if (it?.kind === 'user') return it.sentAt ?? it.at;
-    }
-    return lastBlock?.t === 'turn' ? lastBlock.at : undefined;
-  }, [main, lastBlock]);
-  const typing = <Typing line={statusLine} who={agent.label} since={since} />;
+  // "Working · 5m 52s" lives in the status bar above the composer, not in the chat.
 
   const one = (it: ChatItem): ReactNode => {
     const custom = renderItem?.(it);
@@ -107,7 +88,7 @@ export function Timeline({
     <div className="ag-tl" data-testid="timeline">
       {blocks.map((b) =>
         b.t === 'user' ? (
-          <UserBubble key={b.item.id} item={b.item} />
+          <UserBubble key={b.item.id} item={b.item} sessionId={sessionId} />
         ) : (
           <section key={b.id} className="ag-turn" data-testid="turn">
             <TurnHeader
@@ -115,21 +96,12 @@ export function Timeline({
               at={b.at}
               live={b.last && working}
             />
-            <div className="ag-turn-bd">
-              {b.parts.map(part)}
-              {b.last && showTyping && typing}
-            </div>
+            <div className="ag-turn-bd">{b.parts.map(part)}</div>
           </section>
         ),
       )}
-      {showTyping && lastBlock?.t !== 'turn' && (
-        <section className="ag-turn">
-          <TurnHeader agent={agent} at={new Date().toISOString()} live />
-          <div className="ag-turn-bd">{typing}</div>
-        </section>
-      )}
       {pending.map((u) => (
-        <UserBubble key={u.id} item={u} onUnsent={onUnsent} />
+        <UserBubble key={u.id} item={u} sessionId={sessionId} onUnsent={onUnsent} />
       ))}
       {children}
     </div>
@@ -138,15 +110,18 @@ export function Timeline({
 
 function UserBubble({
   item,
+  sessionId,
   onUnsent,
 }: {
   item: UserItem;
+  sessionId?: string | undefined;
   onUnsent?: ((itemId: string, action: 'send' | 'discard') => void) | undefined;
 }) {
   const t = timeLabel(item.at);
   const d = item.delivery;
   return (
     <div className={`ag-user${d === 'queued' || d === 'not-sent' ? ` ${d}` : ''}`} data-testid="msg-user">
+      {sessionId && item.images?.length ? <ChatImages sessionId={sessionId} images={item.images} /> : null}
       <div className="ag-bubble me" title={t.full}>
         {item.text}
       </div>
@@ -191,34 +166,6 @@ function TurnHeader({ agent, at, live }: { agent: TimelineAgent; at: string; liv
       <span className="ag-ts" title={t.full}>
         {t.short}
       </span>
-    </div>
-  );
-}
-
-/** "Claude Code is working · 12s" (or the live status line), ticking every second. */
-function Typing({ line, who, since }: { line: string | undefined; who: string; since: string | undefined }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const start = since ? Date.parse(since) : Number.NaN;
-  const el = Number.isNaN(start) ? '' : elapsed(now - start);
-  return (
-    <div className="ag-typing t3 sm" data-testid="typing">
-      <span className="ag-dots" aria-hidden>
-        <i />
-        <i />
-        <i />
-      </span>
-      <span className="ell" aria-live="polite">
-        {line && line !== 'running' && line !== 'working' ? line : `${who} is working`}
-      </span>
-      {el && (
-        <span className="ag-elapsed" aria-hidden>
-          {`· ${el}`}
-        </span>
-      )}
     </div>
   );
 }

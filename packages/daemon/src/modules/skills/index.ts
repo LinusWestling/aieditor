@@ -6,7 +6,16 @@ import type { Router } from '../../core/router.ts';
 import { applyImportFix, inspectInstructions } from './instructions.ts';
 import { addToExclude, linkSkill, removeFromExclude, unlinkSkill } from './link.ts';
 import { claudeConfigDir, homeDir } from './paths.ts';
-import { markDuplicates, SAFE_SKILL_NAME, type ScanRoots, type Scope, scanScope, scopeDirs } from './scan.ts';
+import { claudePlugins } from './plugins.ts';
+import {
+  markDuplicates,
+  SAFE_SKILL_NAME,
+  type ScanRoots,
+  type Scope,
+  scanClaudeOwn,
+  scanScope,
+  scopeDirs,
+} from './scan.ts';
 
 /**
  * Shared skills (D26, research/skills.md): `~/.agents/skills` and `<repo>/.agents/skills` are canonical;
@@ -27,7 +36,11 @@ export function registerSkills(router: Router, ctx: DaemonContext): void {
     const user = await scanScope('user', r);
     const repo = r.repoPath ? await scanScope('repo', r) : [];
     markDuplicates(user, repo);
-    return [...repo, ...user];
+    // Claude Code's own skills and its plugins' skills: only Claude sees these.
+    const plugins = await claudePlugins(r.claudeDir, r.repoPath);
+    const claudeRepo = r.repoPath ? await scanClaudeOwn('repo', r) : [];
+    const claudeUser = await scanClaudeOwn('user', r, plugins);
+    return [...repo, ...claudeRepo, ...user, ...claudeUser];
   }
 
   /** Validate the request and find the skill folder; `link` needs it to exist, `unlink` may clean up after a deleted skill. */

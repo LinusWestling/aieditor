@@ -38,7 +38,9 @@ const cmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: t
 export function buildTree<T extends { path: string }>(items: readonly T[]): Array<TreeNode<T>> {
   const root: RawDir<T> = { name: '', path: '', dirs: new Map(), files: [] };
   for (const item of items) {
-    const parts = item.path.split('/');
+    // Git reports an untracked nested repo or directory as `app/`: a single entry named `app/`, not a folder holding "".
+    const isDir = item.path.endsWith('/');
+    const parts = (isDir ? item.path.slice(0, -1) : item.path).split('/');
     let dir = root;
     for (let i = 0; i < parts.length - 1; i++) {
       const part = parts[i] as string;
@@ -49,7 +51,12 @@ export function buildTree<T extends { path: string }>(items: readonly T[]): Arra
       }
       dir = next;
     }
-    dir.files.push({ kind: 'file', id: item.path, name: parts[parts.length - 1] as string, item });
+    dir.files.push({
+      kind: 'file',
+      id: item.path,
+      name: `${parts[parts.length - 1]}${isDir ? '/' : ''}`,
+      item,
+    });
   }
   const convert = (d: RawDir<T>): Array<TreeNode<T>> => {
     const dirs: Array<TreeDirNode<T>> = [...d.dirs.values()]

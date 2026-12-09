@@ -1,6 +1,7 @@
 // Icon set copied from the approved wireframes (24x24, stroke icons). Rendered by <Icon name=… />.
 // biome-ignore format: generated table
 export const ICONS: Record<string, string> = {
+archive:'<rect x="3" y="4" width="18" height="4.5" rx="1.2"/><path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5M10 12.5h4"/>',
 search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
 term:'<path d="m5 8 4 4-4 4M12 17h7"/>',
 cd:'<path d="m6 9 6 6 6-6"/>',cu:'<path d="m6 15 6-6 6 6"/>',cr:'<path d="m9 6 6 6-6 6"/>',cl:'<path d="m15 6-6 6 6 6"/>',

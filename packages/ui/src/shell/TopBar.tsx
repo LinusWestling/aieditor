@@ -14,7 +14,7 @@ import { usePopover } from './usePopover.ts';
 
 /** The shell's top bar (sh-* screens): repo + branch, the 3 tabs, palette, terminal, remote, profile. */
 export function TopBar({ status }: { status: GitStatus | undefined }) {
-  const { repo, restoring, tab, setTab } = useApp();
+  const { repo, restoring, tab, setTab, labelOf } = useApp();
   const { settings } = useOverlays();
   const { pct, warn } = useHighestUsage();
   const switcher = usePopover();
@@ -35,16 +35,16 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             className="pill"
             onClick={switcher.toggle}
             data-testid="repo-pill"
-            title={repo?.name}
+            title={repo?.path}
           >
             <b className="ell" style={{ maxWidth: 160 }}>
-              {repo?.name ?? (restoring ? '\u00a0' : 'Open a repository')}
+              {(repo && labelOf(repo)) ?? (restoring ? '\u00a0' : 'Open a repository')}
             </b>
             <Icon name="cd" size="s" />
           </button>
           {switcher.open && <RepoSwitcher onClose={() => switcher.setOpen(false)} />}
         </div>
-        {repo && <BranchPill head={head} />}
+        {repo && repo.kind !== 'folder' && <BranchPill head={head} />}
       </div>
       <div className="tabs" role="tablist">
         {tabs.map(([id, label, icon, badge]) => (

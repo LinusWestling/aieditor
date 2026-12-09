@@ -152,7 +152,7 @@ export function ConnectButtons({
 }: {
   info: AgentBackendInfo | undefined;
   connect: ReturnType<typeof useConnect>;
-  /** Re-check as an icon only (the profile menu is narrow). */
+  /** No per-row Re-check (the profile menu has one for every agent). */
   compact?: boolean;
   /** After the sign-in command was sent (the profile menu closes to show the terminal drawer). */
   onSignIn?: () => void;
@@ -170,7 +170,7 @@ export function ConnectButtons({
           onClick={() => connect.copy(INSTALL_BACKEND[info.backend], 'Install command')}
         >
           <Icon name="copy" size="s" />
-          Install
+          Copy install command
         </button>
       )}
       {(state === 'signed-out' || state === 'expired' || state === 'unknown') &&
@@ -195,17 +195,19 @@ export function ConnectButtons({
             Sign in
           </button>
         ))}
-      <button
-        type="button"
-        className="btn sm ghost"
-        disabled={connect.checking}
-        title="Check this agent again"
-        aria-label="Re-check"
-        onClick={() => void connect.check()}
-      >
-        <Icon name="refresh" size="s" />
-        {!compact && 'Re-check'}
-      </button>
+      {!compact && (
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={connect.checking}
+          title="Check this agent again"
+          aria-label="Re-check"
+          onClick={() => void connect.check()}
+        >
+          <Icon name="refresh" size="s" />
+          Re-check
+        </button>
+      )}
     </span>
   );
 }

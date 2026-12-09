@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { FileChange, PermissionKind, PermissionOption, ToolKind } from '@aieditor/shared';
+import type { FileChange, PermissionKind, PermissionOption, PlanEntry, ToolKind } from '@aieditor/shared';
 import { HUB_MCP_NAME } from '@aieditor/shared';
 import { isWithin } from '../../../core/paths.ts';
 
@@ -36,6 +36,22 @@ export function toolKind(name: string): ToolKind {
     default:
       return 'other';
   }
+}
+
+/** Claude Code's TodoWrite input (`todos[{content,status,activeForm}]`) as plan entries; undefined for any other tool. */
+export function planFromTodos(name: string, input: Input): PlanEntry[] | undefined {
+  if (name !== 'TodoWrite' || !Array.isArray(input.todos)) return undefined;
+  const out: PlanEntry[] = [];
+  for (const t of input.todos as unknown[]) {
+    if (!t || typeof t !== 'object') continue;
+    const r = t as Input;
+    const content = str(r.content)?.trim();
+    if (!content) continue;
+    const status = r.status === 'completed' || r.status === 'in_progress' ? r.status : 'pending';
+    const activeForm = str(r.activeForm)?.trim();
+    out.push({ content, status, ...(activeForm ? { activeForm } : {}) });
+  }
+  return out;
 }
 
 export function toolPath(input: Input): string | undefined {
