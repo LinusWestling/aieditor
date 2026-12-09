@@ -1,0 +1,20 @@
+{
+  "name": "quota",
+  "title": "API quota exceeded",
+  "summary": "API-key quota or budget exhausted: -32003 Quota exceeded (insufficient_quota), no reset time.",
+  "screens": ["ag-usage-api", "ag-limit"],
+  "steps": [
+    {
+      "type": "usage",
+      "costUsd": 49.82
+    },
+    {
+      "type": "text",
+      "text": "Starting on the comparison."
+    },
+    {
+      "type": "fail",
+      "kind": "quota"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "name": "tests",
+  "title": "Interpolation tests",
+  "summary": "The ag-perm story (Claude in its worktree): writes a test file, then asks to run the tests.",
+  "screens": ["ag-perm", "ph-chat", "ph-approved", "ph-push", "cr-worktree"],
+  "steps": [
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "text",
+      "text": "I’ll cover the cosine shape and both ends of the table."
+    },
+    {
+      "type": "edit",
+      "path": "test/interpolate.test.ts",
+      "content": "import { describe, expect, it } from 'vitest';\nimport { heightAt, type TideEvent } from '../src/lib/interpolate';\n\nconst H = 3_600_000;\nconst events: TideEvent[] = [\n  { time: 0, height: 0.2, kind: 'low' },\n  { time: 6 * H, height: 1.4, kind: 'high' },\n];\n\ndescribe('heightAt', () => {\n  it('is null before the first tide', () => expect(heightAt(events, -H)).toBeNull());\n  it('is null after the last tide', () => expect(heightAt(events, 7 * H)).toBeNull());\n  it('is halfway at the midpoint', () => expect(heightAt(events, 3 * H)).toBeCloseTo(0.8));\n});\n",
+      "title": "Write test/interpolate.test.ts"
+    },
+    {
+      "type": "execute",
+      "command": "npm test -- interpolate",
+      "output": ["", "", " ✓ test/interpolate.test.ts (3 tests) 9ms", "", " Tests  3 passed (3)"],
+      "durationMs": 2100
+    },
+    {
+      "type": "text",
+      "text": "\n\nThree tests pass, including the edge cases before the first and after the last tide."
+    }
+  ]
+}

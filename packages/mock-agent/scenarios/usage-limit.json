@@ -1,0 +1,28 @@
+{
+  "name": "usage-limit",
+  "title": "Usage limit hit",
+  "summary": "Usage jumps to 100 % of the session window, then the prompt fails with -32003 and the CLI's own limit message (resetsAt in data). Drives the paused strip and the handoff offer.",
+  "screens": ["ag-limit", "ag-handoff", "ph-limit", "ph-push"],
+  "steps": [
+    {
+      "type": "usage",
+      "sessionPct": 96,
+      "weeklyPct": 48
+    },
+    {
+      "type": "edit",
+      "path": "src/lib/interpolate.ts",
+      "find": "  return a.height + (b.height - a.height) * f;\n",
+      "replace": "  // tides follow a cosine curve between extremes\n  const eased = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * eased;\n"
+    },
+    {
+      "type": "text",
+      "text": "Typecheck found two errors in TideChart.tsx. Fixing the axis types next."
+    },
+    {
+      "type": "fail",
+      "kind": "usage-limit",
+      "resetsInMin": 95
+    }
+  ]
+}

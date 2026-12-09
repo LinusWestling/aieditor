@@ -1,0 +1,22 @@
+{
+  "name": "a11y",
+  "title": "Chart accessibility",
+  "summary": "The ag-child story (Gemini in a child worktree): an SVG title and a screen-reader table.",
+  "screens": ["ag-child", "ag-report", "cr-worktree"],
+  "steps": [
+    {
+      "type": "read",
+      "path": "src/chart/TideChart.tsx"
+    },
+    {
+      "type": "edit",
+      "path": "src/chart/TideChart.tsx",
+      "find": "      {/* curve */}\n",
+      "replace": "      <title>Tide curve for the selected station</title>\n      <desc>Heights in metres above MLLW, sampled every 15 minutes.</desc>\n      {/* curve */}\n"
+    },
+    {
+      "type": "text",
+      "text": "Added an SVG title and description. Line contrast was already fine (7.2 : 1)."
+    }
+  ]
+}

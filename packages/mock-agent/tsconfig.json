@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "noEmit": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/mock-agent.tsbuildinfo"
+  },
+  "include": ["src"]
+}

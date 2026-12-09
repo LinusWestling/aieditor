@@ -1,0 +1,211 @@
+# Mock agent scenarios and QA coverage
+
+Dev/QA only (ARCHITECTURE §7). The mock agent is a real ACP v1 agent over stdio; these JSON files
+script what it does. They follow the wireframes' `tide-table` story and run against the QA seed
+(`npm run qa:seed`, `scripts/qa-seed.mjs`).
+
+## Picking a scenario
+
+- Type `#scenario:<name>` anywhere in a prompt. The agent strips the tag from its own record of
+  the turn (titles, `session/load` replay). The client's own echo of the prompt is not touched.
+- No tag: `default` on a session's first turn (or `MOCK_SCENARIO=<name>`), `chat` on later turns.
+- `MOCK_SPEED=0` removes every delay (tests), `1` is realistic (clicking). `npm run qa:serve -- --speed 2` slows down.
+
+## Personas
+
+`mock-agent acp --as claude|codex|gemini|kimi [--backend <BackendId>]`. `resolveLaunch` passes the
+backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with different quirks.
+
+| Persona (backend) | Mode ids (app mode) | Start mode | Sub-agents | Sessions | Usage channel | Auth methods |
+|---|---|---|---|---|---|---|
+| claude (`claude-acp`) | `default` ask · `acceptEdits` · `plan` · `auto` · `bypassPermissions` yolo | `auto` | nested child sessions (`subagent_update`) with the client's `subagents` capability; else `_meta.claudeCode.parentToolUseId` | load, list, resume, close, delete | `usage_update` context + `cost` USD | `console-login` (terminal) only, as with `--hide-claude-auth` |
+| codex (`codex-acp`) | `read-only` ask · `workspace-write` · `agent` auto · `agent-full-access` yolo · **no plan** (`set_mode plan` → -32602) | `agent` (or `INITIAL_AGENT_MODE`) | nested | load, list, resume, close, delete | `usage_update` context + `_meta.codex.rateLimits` {primary 5 h, secondary 7 d: `usedPercent`, `windowMinutes`, `resetsAt`, `planType`} | `api-key`, `chat-gpt` |
+| gemini (`gemini-cli-acp`) | `default` ask · `autoEdit` · `plan` · `yolo` | `default` | one `invoke_agent` tool call, result only | **load only** (list/resume → -32601) | `usage_update` tokens only, never a price | `oauth-personal`, `gemini-api-key`, `vertex-ai`, `gateway` |
+| gemini (`antigravity-acp`) | `default` · `accept-edits` · `auto`, all marked `_meta.unverified` (†) | `auto` | child calls land unmarked on the parent stream | load, list, resume, close | none (n/a) | `oauth-personal`, `oauth-business`, `gemini-api-key`, `agent-platform`, `terminal-login` |
+| kimi (`kimi-acp`) | `default` (= accept edits; **no stricter mode**) · `plan` · `auto` · `yolo` | `default` | one `Agent` tool call, result only | load, list, resume, close, delete | none (n/a) | `login` (terminal) |
+
+**Who asks for what** (`personas.ts`, from the research's D9 table):
+
+| App mode | Baseline | Persona gaps |
+|---|---|---|
+| Ask all | every edit, delete, command and fetch; reads inside the repo don't ask | Kimi has no such mode |
+| Accept edits | shell, network, anything outside the repo | Claude also auto-runs in-scope `mkdir rm mv cp sed touch`; Codex runs sandboxed shell unasked (network still asks); Gemini CLI `autoEdit` fetches unasked; Kimi fetch/search/Agent and read-only shell unasked, edits ask on Windows; Antigravity sandboxed shell unasked |
+| Plan | reads only; edits, commands, spawns and sub-agents are held back; the turn ends with a `plan` update and a `switch_mode` permission "Ready to code?" (allow → `current_mode_update` and the held steps run) | Codex: no plan |
+| Yolo | nothing | |
+
+`allow_always` / `reject_always` are remembered per session (by kind + command head). A
+`cancelled` outcome ends the turn with `stopReason: cancelled`.
+
+## Wire details worth knowing (W2, W4, W7)
+
+- Tool calls go `pending` → (permission) → `in_progress` → `completed` | `failed`. A rejected call is `failed` with "Rejected by the user."
+- Edits really change files in the session's cwd (never outside it: absolute paths, `..` and escaping symlinks are refused). Content is `{type:'diff', path: <abs>, oldText, newText}`; `rawOutput` has `{additions, deletions, line}`.
+- Commands are **never run**. Their scripted output streams as `tool_call_update` with `content: [{type:'content', content:{type:'text', text:<all output so far>}}]`; the final update has `rawOutput {exitCode, stdout, durationMs}`.
+- Nested sub-agents: `subagent_update {sessionId, title, description, capabilities:{cancel:{}}, state:{state:'running'}, cwd}` on the parent first, then child updates under the child's `sessionId`, then `state:{state:'idle', stopReason}`. The parent's tool call carries `{type:'session', sessionId}` content. Prompts or `set_mode` to a child → -32602; `session/cancel` on a child cancels only the child.
+- First turn sends `session_info_update {title}` (the scenario's title).
+- `session/new` sends one `usage_update` right away, and every turn ends with one (per channel above).
+- Errors: login expired → `-32000` (and `auth/status_update {state:'unauthenticated'}`); usage limit / quota → `-32003` with `data {poolId, meterId, resetsAt?}` and the CLI's own message; rate limit → `agent_message_chunk` with `_meta.rateLimit {status:429, retryAfterSec, attempt, maxAttempts}`, then the turn goes on; crash → stderr text and exit code 1 with the prompt unanswered.
+- `initialize` result `_meta.mock {provider, backend}` marks the mock (the daemon also knows from `LaunchSpec.mock`).
+- Login: `MOCK_AUTH=expired` starts signed out. The `login-expired` scenario signs the persona out until `authenticate` (agent-type method) or the terminal login `mock-agent acp --as <p> --login` (what `ag-login-term` runs in the drawer). State lives in `MOCK_STATE_DIR` (qa:serve: `<seed>/.data/mock-agents`).
+
+## Scenarios
+
+| Name | What it does | Reaches |
+|---|---|---|
+| `default` | Tide chart view: thought, search, reads, real cosine edit in `src/lib/interpolate.ts`, `npm test`, chart edit, an output SVG, a 7 s `npm run typecheck` streaming output | ag-chat, ag-output, ag-perm, ag-revert, pv-outputs |
+| `chat` | Short follow-up: thought, one read, a reply (later turns without a tag) | ag-chat, ph-chat |
+| `permissions` | One action of each kind: outside-repo read, `npm install` (network), fetch, `rm -rf coverage`, an edit, `npm test` | ag-perm, ag-mode, ag-yolo, ph-chat, ph-approved, ph-push, ph-stale |
+| `long-output` | 20 s `npm test` streaming ~50 lines | ag-output, ph-approved, sh-quit |
+| `plan` | Explicit plan, then edits and a command (held back in plan mode, then plan approval) | ag-mode, ph-mode |
+| `subagent` | Explore chart libraries: a sub-agent per persona's nesting style | ag-chat (tree children), ph-sessions |
+| `tests` | Interpolation tests: writes `test/interpolate.test.ts`, asks to run tests (Claude, Accept edits) | ag-perm, ph-chat, ph-approved, ph-push |
+| `a11y` | Chart accessibility: SVG title + desc in `TideChart.tsx` | ag-child, ag-report |
+| `readme` | README + screenshots (Kimi): `npm run dev` asks, fetch doesn't, README edit, output SVG | ag-usage-na, pv-outputs, pv-md |
+| `verify-curve` | Verify curve: fetch, compare script, `outputs/accuracy-report.csv` | ag-usage-api, pv-csv |
+| `revert` | Two edits to the same lines (revert of the first warns) | ag-revert |
+| `crash` | Edit, then the CLI dies mid-command (stderr + exit 1) | ag-crash |
+| `login-expired` | Prompt fails -32000; signed out until login | ag-login, ag-login-term |
+| `rate-limit` | 429 with a 20 s retry, then continues | ag-rate |
+| `usage-limit` | Session window to 96 %, then the limit error with reset time | ag-limit, ag-handoff, ph-limit |
+| `quota` | API quota exhausted (-32003, no reset) | ag-usage-api, ag-limit |
+| `usage-normal` | Normal usage on the persona's channel | ag-usage, ph-usage |
+| `near-limit` | Session window at 92 % | ag-near-limit |
+| `usage-api` | API-key spend growing (Claude ACP persona) | ag-usage-api |
+
+Drop 2 adds the hub scenarios (`hub-read`, `hub-spawn`, `hub-spawn-kimi`, `hub-report`, `hub-message`,
+`handoff`) and `mock-agent claude-tui` (native mode).
+
+## QA seed (`npm run qa:seed -- --out <dir>`)
+
+Deterministic (same commit ids every run) and offline. Under `<dir>`:
+
+- `origin.git` bare remote. `main` (16 commits incl. one only on origin, tags `v0.1.0`–`v0.3.0`), `dev`, `feat/tide-chart`, `docs/readme`, `wt/chart-a11y`.
+- `tide-table/` on **`feat/tide-chart` ↑2 ↓1** (plain push is rejected, "fetch first"). Local `main` is 1 behind `origin/main`. `docs/readme` is 1 ahead and pushes cleanly. `feat/conflict` conflicts with `feat/tide-chart` in `src/chart/TideChart.tsx`.
+  - Staged: `README.md`, part of `src/chart/TideChart.tsx` (import line), rename `docs/notes.md → docs/tide-notes.md`.
+  - Unstaged: rest of `TideChart.tsx` (axis), `src/lib/interpolate.ts` with **two hunks** (guard, `series()`), deletion of `src/legacy/linearChart.ts`, binary change `public/chart-mock.png`.
+  - Untracked: `test/interpolate.test.ts`.
+  - Stashes: `stash@{0}` "try d3-shape" (with an untracked file), `stash@{1}` "WIP: station search styling".
+- `tide-table.wt/interpolation-tests` (branch `wt/interpolation-tests`) with uncommitted changes; `tide-table.wt/chart-a11y` (branch `wt/chart-a11y`, 1 commit ahead, **clean**, conflicts with `feat/tide-chart`).
+- `tide-table-merging/` stopped in `git merge origin/wt/chart-a11y`: `UU src/chart/TideChart.tsx` with **2** conflict regions.
+- Preview files: `docs/tide-theory.pdf` (8 pages), `public/chart-mock.png` (1440×900), `docs/img/harbor.jpg`, `public/tide-curve.svg`, `outputs/tide-curve.svg`, `README.md`, `data/stations.csv` (214 rows × 5), `outputs/accuracy-report.csv`, `docs/station-notes.docx`, `docs/tide-tables.xlsx` (2 sheets), `public/demo.mp4` (0:24, 1280×720), `public/high-tide.wav` (0:03, 44.1 kHz mono), `outputs/chime.mp3`. Only MP4, MP3 and JPEG are committed fixtures (`fixtures/qa/`, ~65 KB); the rest is generated.
+- `.aieditor/run.json` (`REPO_CONFIG_DIR`): `web` = `node scripts/serve.mjs` (zero-dependency static server, first free port from 5173) and `api-mock`, which crashes on start.
+- `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `GEMINI.md` (own text), `.agents/skills/tide-data/SKILL.md` with `allowed-tools`.
+
+`npm run qa:serve [-- --port N --out DIR --keep --no-build --no-open --speed S]` builds what is
+stale, seeds, starts the built daemon with `AIEDITOR_MOCK_AGENTS=1` and a data dir inside the seed,
+opens the four checkouts through `repo.open` (`tide-table` last, so it is the most recent) and prints
+the URL (also in `<seed>/qa-url.txt`). `--no-open` leaves the repo list empty (onboarding).
+`npm run qa:desktop` does the same in Electron.
+
+## Coverage: every wireframe id
+
+"base" = any `qa:serve` run; nothing agent- or seed-specific is needed. Persona in brackets where
+it matters. Agent screens are clicked by W2/W3/W4, Git by W1, Preview by W6, phone by W5, shell and
+settings by W7.
+
+| Id | Reached by |
+|---|---|
+| ob-repo | base with `--no-open` (empty repo list) |
+| ob-agents | base: `agents.list` shows every mock backend installed and signed in (plan `Mock`); signed out: `MOCK_AUTH=expired` or after `login-expired` |
+| ob-remote | base |
+| ob-remote-cf | base |
+| ob-pair | base |
+| sh-switcher | seed: `tide-table`, `tide-table-merging` and both worktrees are opened by qa:serve |
+| sh-palette | base |
+| sh-terminal | base (`qa:desktop`) |
+| sh-quit | `long-output` running (something to stop) + seed dev server `web` started |
+| sh-profile | `usage-normal` on several personas; `near-limit` for the amber ring |
+| sh-update | base (W7 update state) |
+| sh-narrow | `default` at 1000 px |
+| sh-narrow-review | seed dirty tree at 1000 px |
+| ag-chat | `default` [codex], plus `tests`, `a11y`, `subagent` for the tree |
+| ag-empty | base, before any session |
+| ag-output | `default` (typecheck) or `long-output` |
+| ag-perm | `tests` [claude, Accept edits] or `permissions` |
+| ag-revert | `default` or `revert` |
+| ag-spawn | drop 2: `hub-spawn` |
+| ag-spawned | drop 2: `hub-spawn` (approve) |
+| ag-auto | drop 2: `hub-spawn` with auto-delegate on |
+| ag-spawn-kimi | drop 2: `hub-spawn-kimi` |
+| ag-report | drop 2: `hub-report`; child side `a11y` [gemini] |
+| ag-child | `a11y` [gemini] as a hub child (drop 2: `hub-spawn`) |
+| ag-new | base (agents.list, mode mapping per persona) |
+| ag-native | drop 2: `mock-agent claude-tui` (claude-native) |
+| ag-native-perm | drop 2: claude-tui permission dialog |
+| ag-native-hide | drop 2: claude-tui |
+| ag-mode | any session: Codex greys out Plan, Kimi has no Ask all, Antigravity modes †; `plan` for plan approval |
+| ag-yolo-confirm | any session, switch to Yolo |
+| ag-yolo | `permissions` in Yolo ("ran without asking") |
+| ag-usage | `usage-normal` on codex + claude + gemini + kimi sessions |
+| ag-near-limit | `near-limit` [codex] |
+| ag-limit | `usage-limit` [codex] |
+| ag-handoff | `usage-limit` [codex], then the handoff offer (drop 2: `handoff` hub path) |
+| ag-usage-na | any scenario [kimi] or [gemini antigravity], e.g. `readme` |
+| ag-usage-api | `usage-api` [claude ACP]; `verify-curve` [gemini CLI, tokens only] |
+| ag-crash | `crash` |
+| ag-login | `login-expired`, or `MOCK_AUTH=expired` on session start |
+| ag-login-term | `login-expired`, then `mock-agent acp --as <p> --login` in the drawer |
+| ag-rate | `rate-limit` |
+| cr-diff | seed `tide-table` dirty tree (staged, unstaged, untracked, rename, deletion, binary) |
+| cr-unified | same as cr-diff |
+| cr-vsbase | seed: `feat/tide-chart` vs `main` |
+| cr-base | seed branches `main`, `dev`, `origin/main` (1 ahead of local), `origin/feat/tide-chart` |
+| cr-editor | seed `src/lib/interpolate.ts` |
+| cr-discard | seed `interpolate.ts` second hunk (`series`) |
+| cr-fetched | seed: `git fetch` (origin is ahead) |
+| cr-committed | seed: commit the staged files |
+| cr-push-ok | seed `docs/readme` (1 ahead), or `feat/tide-chart` after a pull |
+| cr-push-err | seed `feat/tide-chart` ↑2 ↓1 |
+| cr-more | base |
+| cr-branch | seed branches incl. `wt/*` held by worktrees |
+| cr-log | seed `main` history with tags |
+| cr-stash | seed 2 stashes |
+| cr-merge | seed: merge `wt/chart-a11y` or `feat/conflict` into `feat/tide-chart` (1 file will conflict) |
+| cr-conflict | seed `tide-table-merging` (UU, 2 regions) |
+| cr-worktree | seed `tide-table.wt/chart-a11y` / `interpolation-tests` |
+| cr-empty | seed `tide-table.wt/chart-a11y` (clean) |
+| pv-outputs | seed `outputs/` + files written by `default`, `readme`, `verify-curve` |
+| pv-pdf | seed `docs/tide-theory.pdf` |
+| pv-image | seed `public/chart-mock.png` (changed vs HEAD → compare), `docs/img/harbor.jpg` |
+| pv-md | seed `README.md` |
+| pv-csv | seed `data/stations.csv`, `outputs/accuracy-report.csv` |
+| pv-office | seed `docs/station-notes.docx`, `docs/tide-tables.xlsx` |
+| pv-media | seed `public/demo.mp4` |
+| pv-audio | seed `public/high-tide.wav`, `outputs/chime.mp3` |
+| pv-svg | seed `public/tide-curve.svg` |
+| pv-dev | seed run config `web` |
+| pv-dev-stopped | seed run config `api-mock` (crashes) or `web` before start |
+| pv-dev-config | seed `.aieditor/run.json` |
+| st-agents | base (mock backends, plan `Mock`) |
+| st-approvals | base (per-persona mode tables above) |
+| st-skills | seed `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/skills/tide-data` |
+| st-remote | base |
+| st-revoke | base (after pairing) |
+| ph-install | base |
+| ph-pair | base |
+| ph-confirm | base |
+| ph-push | `tests` / `permissions` (permission), `usage-limit`, any finished session; drop 2: `hub-spawn` |
+| ph-stale | `tests`: answer on desktop first, then open the phone card |
+| ph-sessions | several sessions: `default`, `tests`, `subagent`, `readme` |
+| ph-chat | `tests` [claude] |
+| ph-approved | `tests` after Allow |
+| ph-chat-codex | `default` [codex] |
+| ph-spawn | drop 2: `hub-spawn` |
+| ph-report | drop 2: `hub-report` |
+| ph-native | drop 2: claude-tui |
+| ph-new | base |
+| ph-diff | seed dirty tree |
+| ph-diff-file | seed `interpolate.ts` |
+| ph-commit | seed staged files |
+| ph-pushed | seed `docs/readme` push |
+| ph-push-err | seed `feat/tide-chart` push |
+| ph-preview | seed preview files + agent outputs |
+| ph-view | seed `public/tide-curve.svg` |
+| ph-dev | seed run config `web` |
+| ph-offline | base, then stop the daemon |
+| ph-usage | `usage-normal` |
+| ph-limit | `usage-limit` [codex] |
+| ph-profile | base + `usage-normal` |
+| ph-mode | any session; `plan` |
+| ph-yolo-confirm | any session, switch to Yolo |
+| ph-yolo | `permissions` in Yolo |

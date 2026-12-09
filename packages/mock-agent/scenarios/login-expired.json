@@ -1,0 +1,13 @@
+{
+  "name": "login-expired",
+  "title": "Login expired",
+  "summary": "The prompt fails with ACP -32000 (auth required). session/new keeps failing until a terminal login (mock-agent acp --as <p> --login) or authenticate.",
+  "screens": ["ag-login", "ag-login-term", "ob-agents", "st-agents", "sh-profile"],
+  "steps": [
+    {
+      "type": "fail",
+      "kind": "auth",
+      "message": "Authentication required: your login has expired. Sign in again."
+    }
+  ]
+}

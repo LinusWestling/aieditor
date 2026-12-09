@@ -1,0 +1,163 @@
+import { existsSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BACKEND_PROVIDER, type BackendId, envVar } from '@aieditor/shared';
+import type { LaunchSpec } from './backend.ts';
+
+/**
+ * The one place a CLI's command line is decided (ARCHITECTURE §7.3). Backends (W2 ACP, W3 native)
+ * always launch through this, so mock and real share every other line of code.
+ *
+ * - Real mode: the settings override (`settings.backends[id].command`), else the CLI on PATH,
+ *   with the flags the research calls for (`--hide-claude-auth`, `agy acp`, `kimi acp`, …).
+ * - Mock mode (`<PREFIX>_MOCK_AGENTS=1`, dev/QA only): `node <mock-agent> acp --as <provider>
+ *   --backend <id>`, and `… claude-tui` for claude-native. Refused in a packaged build.
+ */
+
+/** Real launch per backend: command on PATH plus its fixed args. */
+export const REAL_LAUNCH: Record<BackendId, { command: string; args: string[] }> = {
+  'claude-native': { command: 'claude', args: [] },
+  // Hide the claude.ai subscription login: subscription users go native (D22).
+  'claude-acp': { command: 'claude-agent-acp', args: ['--hide-claude-auth'] },
+  'codex-acp': { command: 'codex-acp', args: [] },
+  'antigravity-acp': { command: 'agy', args: ['acp'] },
+  'gemini-cli-acp': { command: 'gemini', args: ['--acp'] },
+  'kimi-acp': { command: 'kimi', args: ['acp'] },
+};
+
+export interface ResolvedLaunch extends LaunchSpec {
+  /** False when the real CLI was not found (agents.list shows "not installed"). Mocks are always installed. */
+  installed: boolean;
+  source: 'mock' | 'settings' | 'path' | 'missing';
+}
+
+export interface ResolveOptions {
+  env?: NodeJS.ProcessEnv;
+  /** `settings.backends[id].command`: a path or a command name, optionally with args. */
+  commandOverride?: string;
+  /** True in a packaged release build. Default: detected (asar path, `<PREFIX>_PACKAGED=1`). */
+  packaged?: boolean;
+  /** Mock agent entry; tests override it. */
+  mockEntry?: string;
+}
+
+export class MockAgentsRefused extends Error {}
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+/** packages/daemon/{src,dist}/modules/agents → packages/mock-agent/src/cli.ts */
+export const MOCK_AGENT_ENTRY = path.resolve(here, '../../../../mock-agent/src/cli.ts');
+
+export function mockAgentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[envVar('MOCK_AGENTS')] === '1';
+}
+
+export function isPackaged(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env[envVar('PACKAGED')] === '1') return true;
+  return /[\\/]app\.asar[\\/]/.test(here);
+}
+
+export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): ResolvedLaunch {
+  const env = opts.env ?? process.env;
+  if (mockAgentsEnabled(env)) return mockLaunch(backend, env, opts);
+  if (opts.commandOverride?.trim()) {
+    const [command, ...args] = splitCommand(opts.commandOverride.trim());
+    const found = findOnPath(command ?? '', env);
+    return {
+      command: found ?? command ?? '',
+      args: args.length > 0 ? args : REAL_LAUNCH[backend].args,
+      mock: false,
+      installed: found !== null,
+      source: 'settings',
+    };
+  }
+  const real = REAL_LAUNCH[backend];
+  const found = findOnPath(real.command, env);
+  return {
+    command: found ?? real.command,
+    args: [...real.args],
+    mock: false,
+    installed: found !== null,
+    source: found ? 'path' : 'missing',
+  };
+}
+
+function mockLaunch(backend: BackendId, env: NodeJS.ProcessEnv, opts: ResolveOptions): ResolvedLaunch {
+  const entry = opts.mockEntry ?? MOCK_AGENT_ENTRY;
+  if (opts.packaged ?? isPackaged(env))
+    throw new MockAgentsRefused(`${envVar('MOCK_AGENTS')} is not allowed in a packaged build`);
+  if (!existsSync(entry))
+    throw new MockAgentsRefused(`mock agent not found at ${entry} (not a dev checkout)`);
+  const node = nodeBinary(env);
+  const args = [...node.args, '--conditions=development', entry];
+  if (backend === 'claude-native') args.push('claude-tui');
+  else args.push('acp', '--as', BACKEND_PROVIDER[backend], '--backend', backend);
+  return {
+    command: node.command,
+    args,
+    env: { ...node.env, MOCK_SPEED: env.MOCK_SPEED ?? '1' },
+    mock: true,
+    installed: true,
+    source: 'mock',
+  };
+}
+
+/**
+ * Plain Node for the mock (Node >= 24 strips the TS types). Inside Electron's utility process
+ * `process.execPath` is Electron itself, so prefer `node` from PATH and fall back to
+ * Electron-as-Node.
+ */
+function nodeBinary(env: NodeJS.ProcessEnv): {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+} {
+  if (!process.versions.electron) return { command: process.execPath, args: [], env: {} };
+  const node = findOnPath('node', env);
+  if (node) return { command: node, args: [], env: {} };
+  return { command: process.execPath, args: [], env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+/** Split a settings command like `"/opt/my cli/kimi" acp` into argv (quotes only, no shell). */
+export function splitCommand(s: string): string[] {
+  const out: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null = re.exec(s);
+  while (m) {
+    out.push(m[1] ?? m[2] ?? m[3] ?? '');
+    m = re.exec(s);
+  }
+  return out;
+}
+
+/** Absolute path of a command (or the path itself if it is one and exists), else null. */
+export function findOnPath(command: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!command) return null;
+  const isFile = (p: string) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (command.includes('/') || command.includes('\\')) return isFile(command) ? path.resolve(command) : null;
+  const win = process.platform === 'win32';
+  const exts = win ? (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean) : [''];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = path.join(dir, command + ext);
+      if (isFile(p)) return p;
+    }
+  }
+  return null;
+}
+
+/** Convenience for the session module: resolve with the user's command override from settings. */
+export function launcherFor(settings: {
+  get(): { backends: Partial<Record<BackendId, { command?: string }>> };
+}) {
+  return (backend: BackendId): ResolvedLaunch => {
+    const override = settings.get().backends[backend]?.command;
+    return resolveLaunch(backend, override ? { commandOverride: override } : {});
+  };
+}

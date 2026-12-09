@@ -1,0 +1,20 @@
+{
+  "name": "chat",
+  "title": "Follow-up",
+  "summary": "Short reply for later turns without a tag: a thought, one read, a few sentences.",
+  "screens": ["ag-chat", "ph-chat"],
+  "steps": [
+    {
+      "type": "thought",
+      "text": "A follow-up question. Check the README before answering."
+    },
+    {
+      "type": "read",
+      "path": "README.md"
+    },
+    {
+      "type": "text",
+      "text": "Got it. The README already covers setup and the data source. Anything else you want me to change in the chart or the tests?"
+    }
+  ]
+}

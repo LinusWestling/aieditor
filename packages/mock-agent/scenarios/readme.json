@@ -1,0 +1,45 @@
+{
+  "name": "readme",
+  "title": "README + screenshots",
+  "summary": "The Kimi story: shell asks, fetch runs unasked (Kimi default), README edit and two output files.",
+  "screens": ["ag-usage-na", "pv-outputs", "pv-md", "pv-svg", "ph-preview"],
+  "steps": [
+    {
+      "type": "read",
+      "path": "package.json"
+    },
+    {
+      "type": "execute",
+      "command": "npm run dev",
+      "output": [
+        "",
+        "> tide-table@0.3.0 dev",
+        "> node scripts/serve.mjs",
+        "tide-table dev server on http://127.0.0.1:5173"
+      ],
+      "durationMs": 1500
+    },
+    {
+      "type": "fetch",
+      "url": "http://localhost:5173/station/8454000",
+      "title": "http://localhost:5173/station/8454000",
+      "result": "screenshot · 1440×900"
+    },
+    {
+      "type": "edit",
+      "path": "README.md",
+      "find": "## Run\n",
+      "replace": "## Screenshots\n\n![Chart, dark](docs/img/chart-dark.svg)\n\n## Run\n"
+    },
+    {
+      "type": "edit",
+      "path": "docs/img/chart-dark.svg",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 480 180\" width=\"480\" height=\"180\">\n  <title>Tide curve, 8454000, cosine interpolation</title>\n  <rect width=\"480\" height=\"180\" fill=\"#0e2a47\"/>\n  <path d=\"M0,150 C60,150 90,30 150,30 S240,150 300,150 S390,30 450,30\" fill=\"none\" stroke=\"#38bdf8\" stroke-width=\"3\"/>\n</svg>\n",
+      "title": "Write docs/img/chart-dark.svg"
+    },
+    {
+      "type": "text",
+      "text": "README written with setup, data source and a screenshot in `docs/img/`. Outputs are in Preview."
+    }
+  ]
+}

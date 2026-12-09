@@ -1,0 +1,46 @@
+{
+  "name": "subagent",
+  "title": "Explore chart libraries",
+  "summary": "A sub-agent: nested child session for Claude/Codex (with the subagents capability), one opaque tool call for Gemini/Kimi, unmarked calls for Antigravity.",
+  "screens": ["ag-chat", "ag-child", "ph-sessions"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "I’ll have a sub-agent compare chart options while I look at the data."
+    },
+    {
+      "type": "subagent",
+      "title": "Explore chart libraries",
+      "description": "Compare d3-shape and plain SVG for a smooth tide line. Report a recommendation.",
+      "result": "Plain SVG with a cosine-sampled polyline is enough; d3-shape (curveMonotoneX) only if we need smoothing between samples.",
+      "steps": [
+        {
+          "type": "search",
+          "query": "svg"
+        },
+        {
+          "type": "fetch",
+          "url": "https://registry.npmjs.org/d3-shape",
+          "title": "registry.npmjs.org · d3-shape",
+          "result": "d3-shape 4.0.0, 0 dependencies, 31 kB"
+        },
+        {
+          "type": "read",
+          "path": "package.json"
+        },
+        {
+          "type": "text",
+          "text": "Plain SVG is enough for 96 samples."
+        }
+      ]
+    },
+    {
+      "type": "read",
+      "path": "src/chart/TideChart.tsx"
+    },
+    {
+      "type": "text",
+      "text": "\n\nThe sub-agent recommends plain SVG, which is what `TideChart` already does. No new dependency."
+    }
+  ]
+}

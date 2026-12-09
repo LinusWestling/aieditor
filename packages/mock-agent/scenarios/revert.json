@@ -1,0 +1,28 @@
+{
+  "name": "revert",
+  "title": "Two edits to one file",
+  "summary": "Two edits to the same lines, so reverting the first warns that a later edit touched them (ag-revert).",
+  "screens": ["ag-revert", "cr-diff"],
+  "steps": [
+    {
+      "type": "edit",
+      "path": "src/lib/interpolate.ts",
+      "find": "  return a.height + (b.height - a.height) * f;\n",
+      "replace": "  // tides follow a cosine curve between extremes\n  const eased = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * eased;\n"
+    },
+    {
+      "type": "text",
+      "text": "Renaming the factor for clarity."
+    },
+    {
+      "type": "edit",
+      "path": "src/lib/interpolate.ts",
+      "find": "  const eased = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * eased;\n",
+      "replace": "  const smooth = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * smooth;\n"
+    },
+    {
+      "type": "text",
+      "text": "Both edits are applied and revertible."
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "crash",
+  "title": "Crash mid-turn",
+  "summary": "The CLI writes its last words to stderr and exits 1 halfway through a turn. Applied edits stay.",
+  "screens": ["ag-crash"],
+  "steps": [
+    {
+      "type": "text",
+      "text": "Fixing the axis types in the chart."
+    },
+    {
+      "type": "read",
+      "path": "src/chart/TideChart.tsx"
+    },
+    {
+      "type": "edit",
+      "path": "src/lib/interpolate.ts",
+      "find": "  return a.height + (b.height - a.height) * f;\n",
+      "replace": "  // tides follow a cosine curve between extremes\n  const eased = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * eased;\n"
+    },
+    {
+      "type": "execute",
+      "command": "npm run typecheck",
+      "output": ["", "> tsc --noEmit", "checking 41 files…"],
+      "durationMs": 1500
+    },
+    {
+      "type": "fail",
+      "kind": "crash",
+      "message": "node:internal/process/promises:394\n    triggerUncaughtException(err, true /* fromPromise */);\n    ^\n\nError: socket hang up\n    at TLSSocket.socketOnEnd (node:_http_client:598:25) {\n  code: 'ECONNRESET'\n}"
+    }
+  ]
+}

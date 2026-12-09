@@ -1,0 +1,23 @@
+{
+  "name": "near-limit",
+  "title": "Usage: near the limit",
+  "summary": "Session window at 92 % (≥ the 90 % warn threshold).",
+  "screens": ["ag-near-limit", "ph-usage", "sh-profile"],
+  "steps": [
+    {
+      "type": "usage",
+      "sessionPct": 92,
+      "weeklyPct": 61,
+      "resetsInMin": 38,
+      "contextUsed": 171000
+    },
+    {
+      "type": "read",
+      "path": "src/chart/TideChart.tsx"
+    },
+    {
+      "type": "text",
+      "text": "Working on the axis labels."
+    }
+  ]
+}

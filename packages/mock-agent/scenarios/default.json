@@ -1,0 +1,104 @@
+{
+  "name": "default",
+  "title": "Tide chart view",
+  "summary": "The ag-chat story: reads, a hub-free search, a real cosine edit, tests, chart edit, an output file, a long typecheck.",
+  "screens": [
+    "ag-chat",
+    "ag-output",
+    "ag-perm",
+    "ag-revert",
+    "ag-mode",
+    "ag-yolo",
+    "pv-outputs",
+    "pv-svg",
+    "cr-diff",
+    "ph-chat-codex",
+    "ph-approved",
+    "sh-narrow"
+  ],
+  "steps": [
+    {
+      "type": "thought",
+      "text": "The chart needs heights between the published highs and lows. Straight lines are wrong near the turn of the tide, so the interpolation has to change first. Station data is already cached somewhere; reuse it."
+    },
+    {
+      "type": "text",
+      "text": "I’ll check how this repo handles station data first, then build the chart."
+    },
+    {
+      "type": "search",
+      "query": "loadStations"
+    },
+    {
+      "type": "read",
+      "path": "src/api/stations.ts"
+    },
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "text",
+      "text": "\n\n`heightAt()` draws straight lines between extremes. Tides follow roughly half a cosine wave, so I’m switching to cosine interpolation."
+    },
+    {
+      "type": "edit",
+      "path": "src/lib/interpolate.ts",
+      "find": "  return a.height + (b.height - a.height) * f;\n",
+      "replace": "  // tides follow a cosine curve between extremes\n  const eased = (1 - Math.cos(Math.PI * f)) / 2;\n  return a.height + (b.height - a.height) * eased;\n"
+    },
+    {
+      "type": "execute",
+      "command": "npm test -- interpolate",
+      "output": [
+        "",
+        "> tide-table@0.3.0 test",
+        "> vitest run interpolate",
+        "",
+        " RUN  v5.1.2 tide-table",
+        "",
+        " ✓ test/interpolate.test.ts (6 tests) 14ms",
+        "",
+        " Test Files  1 passed (1)",
+        "      Tests  6 passed (6)",
+        "   Duration  2.41s"
+      ],
+      "durationMs": 2400
+    },
+    {
+      "type": "edit",
+      "path": "src/chart/TideChart.tsx",
+      "find": "      {/* curve */}\n",
+      "replace": "      <polyline className=\"curve\" points={points.join(' ')} fill=\"none\" />\n"
+    },
+    {
+      "type": "edit",
+      "path": "outputs/tide-curve-8454000.svg",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 480 180\" width=\"480\" height=\"180\">\n  <title>Tide curve, 8454000, cosine interpolation</title>\n  <rect width=\"480\" height=\"180\" fill=\"#0e2a47\"/>\n  <path d=\"M0,150 C60,150 90,30 150,30 S240,150 300,150 S390,30 450,30\" fill=\"none\" stroke=\"#38bdf8\" stroke-width=\"3\"/>\n</svg>\n",
+      "title": "Write outputs/tide-curve-8454000.svg"
+    },
+    {
+      "type": "execute",
+      "command": "npm run typecheck",
+      "output": [
+        "",
+        "> tide-table@0.3.0 typecheck",
+        "> tsc --noEmit",
+        "",
+        "src/chart/TideChart.tsx ok",
+        "src/lib/interpolate.ts ok",
+        "src/api/stations.ts ok",
+        "checking 41 files…",
+        "src/ui/StationSearch.tsx ok",
+        "test/interpolate.test.ts ok",
+        "",
+        "Found 0 errors."
+      ],
+      "durationMs": 7000
+    },
+    {
+      "type": "text",
+      "text": "\n\nDone. The curve now uses cosine interpolation (tests pass) and `TideChart` draws it from 15-minute samples. A preview is in `outputs/tide-curve-8454000.svg`."
+    }
+  ]
+}

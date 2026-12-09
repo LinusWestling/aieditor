@@ -1,0 +1,27 @@
+{
+  "name": "rate-limit",
+  "title": "Rate limited",
+  "summary": "A temporary 429: the agent says so with _meta.rateLimit {retryAfterSec}, waits, then carries on.",
+  "screens": ["ag-rate"],
+  "steps": [
+    {
+      "type": "fetch",
+      "url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8454000",
+      "title": "tidesandcurrents · station 8454000 · Dec 8",
+      "result": "24 points"
+    },
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "fail",
+      "kind": "rate",
+      "retryAfterSec": 20
+    },
+    {
+      "type": "text",
+      "text": "Compared the table against `heightAt()`: the largest error is 3.1 cm."
+    }
+  ]
+}

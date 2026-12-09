@@ -1,0 +1,24 @@
+{
+  "name": "usage-normal",
+  "title": "Usage: normal",
+  "summary": "Healthy usage on whatever channel the persona has: windows (Codex), context + spend (Claude ACP), tokens (Gemini CLI), nothing (Kimi, Antigravity).",
+  "screens": ["ag-usage", "ag-chat", "ag-usage-na", "ph-usage", "sh-profile"],
+  "steps": [
+    {
+      "type": "usage",
+      "sessionPct": 56,
+      "weeklyPct": 31,
+      "resetsInMin": 150,
+      "contextUsed": 127000,
+      "costUsd": 0.38
+    },
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "text",
+      "text": "Usage is reported above the composer."
+    }
+  ]
+}

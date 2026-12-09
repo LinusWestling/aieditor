@@ -1,0 +1,55 @@
+{
+  "name": "plan",
+  "title": "Plan the station picker",
+  "summary": "Explicit plan, then edits and a command. In plan mode the edits are held back and the turn ends with plan approval.",
+  "screens": ["ag-mode", "ph-mode", "ag-chat"],
+  "steps": [
+    {
+      "type": "thought",
+      "text": "Look at the search component and the cache before proposing anything."
+    },
+    {
+      "type": "read",
+      "path": "src/ui/StationSearch.tsx"
+    },
+    {
+      "type": "read",
+      "path": "src/api/stations.ts"
+    },
+    {
+      "type": "plan",
+      "entries": [
+        {
+          "content": "Debounce searchStations by 250 ms",
+          "status": "pending",
+          "priority": "high"
+        },
+        {
+          "content": "Show the station id next to each result",
+          "status": "pending"
+        },
+        {
+          "content": "Run the tests",
+          "status": "pending",
+          "priority": "low"
+        }
+      ]
+    },
+    {
+      "type": "edit",
+      "path": "src/ui/StationSearch.tsx",
+      "find": "  const hits = searchStations(stations, q);\n",
+      "replace": "  // debounced: searching on every keystroke re-filtered 214 stations\n  const hits = useDebounced(() => searchStations(stations, q), 250, [q]);\n"
+    },
+    {
+      "type": "execute",
+      "command": "npm test -- stations",
+      "output": ["", " ✓ test/stations.test.ts (2)", "", " Tests  2 passed (2)"],
+      "durationMs": 1500
+    },
+    {
+      "type": "text",
+      "text": "\n\nSearch is debounced and the tests pass."
+    }
+  ]
+}

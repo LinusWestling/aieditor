@@ -1,0 +1,40 @@
+{
+  "name": "verify-curve",
+  "title": "Verify curve",
+  "summary": "The ag-usage-api story (Gemini on an API key): fetch the table, compare, write a CSV report.",
+  "screens": ["ag-usage-api", "ag-spawned", "pv-csv", "pv-outputs"],
+  "steps": [
+    {
+      "type": "fetch",
+      "url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&interval=h&station=8454000",
+      "title": "tidesandcurrents · station 8454000 · Dec 8",
+      "result": "24 points"
+    },
+    {
+      "type": "read",
+      "path": "src/lib/interpolate.ts"
+    },
+    {
+      "type": "execute",
+      "command": "node scripts/compare.mjs 8454000",
+      "output": [
+        "station 8454000",
+        "hour   table   ours    diff",
+        "05:00  0.412   0.443   0.031",
+        "06:00  0.688   0.701   0.013",
+        "07:00  0.951   0.957   0.006"
+      ],
+      "durationMs": 12000
+    },
+    {
+      "type": "edit",
+      "path": "outputs/accuracy-report.csv",
+      "content": "hour,table,ours,diff\n05:00,0.412,0.443,0.031\n06:00,0.688,0.701,0.013\n07:00,0.951,0.957,0.006\n",
+      "title": "Write outputs/accuracy-report.csv"
+    },
+    {
+      "type": "text",
+      "text": "Largest error is 3.1 cm at 05:00, just after low water. Report in `outputs/accuracy-report.csv`."
+    }
+  ]
+}

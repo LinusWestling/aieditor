@@ -1,0 +1,38 @@
+{
+  "name": "usage-api",
+  "title": "Usage: API-key spend",
+  "summary": "API-key spend grows each step (Claude ACP persona; Gemini CLI reports tokens only and never a price, D35).",
+  "screens": ["ag-usage-api", "ag-usage"],
+  "steps": [
+    {
+      "type": "usage",
+      "costUsd": 4.18,
+      "contextUsed": 64000
+    },
+    {
+      "type": "fetch",
+      "url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8454000",
+      "title": "tidesandcurrents · station 8454000 · Dec 8",
+      "result": "24 points"
+    },
+    {
+      "type": "usage",
+      "costUsd": 4.31,
+      "contextUsed": 71000
+    },
+    {
+      "type": "execute",
+      "command": "node scripts/compare.mjs 8454000",
+      "output": [
+        "hour   table   ours    diff",
+        "05:00  0.412   0.443   0.031",
+        "06:00  0.688   0.701   0.013"
+      ],
+      "durationMs": 3000
+    },
+    {
+      "type": "text",
+      "text": "Largest error 3.1 cm."
+    }
+  ]
+}

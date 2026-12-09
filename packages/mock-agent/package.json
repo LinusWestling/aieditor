@@ -1,0 +1,16 @@
+{
+  "name": "@aieditor/mock-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dev/QA only: mock ACP agent personas, fake Claude TUI, scenarios and QA fixtures. Never packaged.",
+  "bin": {
+    "mock-agent": "./bin/mock-agent.mjs"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@aieditor/shared": "0.1.0"
+  }
+}
