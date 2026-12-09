@@ -78,12 +78,9 @@ export function OtherChips({
   usage: ProviderUsage[];
   warnPct: number;
 }) {
-  const ready = (p: ProviderId) => {
-    const w = primaryWindow(usage.find((x) => x.provider === p));
-    return w && w.usedPct !== null ? 0 : 1;
-  };
-  // Providers with a number to show come first, so the chips that survive are the useful ones.
-  const sorted = [...others].sort((x, y) => ready(x) - ready(y));
+  // A provider that reports nothing gets no chip (the all-providers panel still lists it as n/a, D35).
+  const sorted = others.filter((p) => otherChipText(usage.find((x) => x.provider === p)) !== 'n/a');
+  if (sorted.length === 0) return null;
   const all = sorted
     .map((p) => `${PROVIDERS[p].label}: ${otherChipText(usage.find((x) => x.provider === p))}`)
     .join(' · ');
@@ -276,6 +273,7 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
   const wk = weeklyWindow(u);
   const na = !u?.available || (!pw && !u?.spend);
   const api = !pw && !!u?.spend;
+  const hasRate = api || !(na || !pw);
   const samples = pw ? snap.samples[`${prov}:${pw.id}`] : undefined;
   const left = tone === 'warn' && samples ? minutesLeftAtPace(samples, pw?.resetsAt) : undefined;
   const hintId = pw ? `${prov}:${pw.id}:${pw.resetsAt ?? ''}` : '';
@@ -344,7 +342,11 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
           className={cls}
           role="button"
           tabIndex={0}
-          title="Usage · click for all providers"
+          title={
+            na && u?.unavailableReason
+              ? `Limits not reported: ${u.unavailableReason}`
+              : 'Usage · click for all providers'
+          }
           data-testid="usage-strip"
           data-tone={tone}
           data-na={na ? '1' : undefined}
@@ -374,114 +376,89 @@ export function UsageStrip({ sessionId, provider, steps }: Props) {
               </>
             )}
           </span>
-          <span className="div" />
-          <span className="sec" data-testid="usage-rate">
-            <Avatar provider={prov} size="s" />
-            {api && u?.spend ? (
-              <>
-                <Icon name="key" size="s" />
-                <b>
-                  {u.spend.session !== undefined
-                    ? fmtMoney(u.spend.session, u.spend.currency)
-                    : fmtMoney(u.spend.today ?? 0, u.spend.currency)}
-                </b>
-                <span className="t3 q-1">{u.spend.session !== undefined ? 'this session' : 'today'}</span>
-                {u.spend.month !== undefined && u.spend.budget ? (
-                  <>
-                    <span
-                      className="bar"
-                      style={{
-                        ['--v' as string]: `${Math.min(100, (u.spend.month / u.spend.budget) * 100)}%`,
-                        ['--bc' as string]: `var(--p-${PCOLOR[prov]})`,
-                      }}
-                    />
-                    <span className="t2">{fmtMoney(u.spend.month, u.spend.currency)}</span>
-                  </>
-                ) : (
-                  u.spend.month !== undefined && (
-                    <span className="t2 q-1">{fmtMoney(u.spend.month, u.spend.currency)} this month</span>
-                  )
-                )}
-              </>
-            ) : na || !pw ? (
-              <>
-                <span className="bars" style={{ ['--pc' as string]: `var(--p-${PCOLOR[prov]})` }}>
-                  <i className="meter na" style={{ ['--v' as string]: '0%' }} />
-                  <i style={{ ['--v' as string]: '0%' }} />
-                </span>
-                <b className="t2">n/a</b>
-                <span className="t3 q-1" title={u?.unavailableReason}>
-                  limits not reported
-                </span>
-              </>
-            ) : (
-              <>
-                <span
-                  className={`bars${tone === 'warn' ? ' warn' : ''}`}
-                  style={{ ['--pc' as string]: `var(--p-${PCOLOR[prov]})` }}
-                >
-                  <i
-                    style={{
-                      ['--v' as string]: `${pw.usedPct}%`,
-                      ['--bc' as string]: `var(--p-${PCOLOR[prov]})`,
-                    }}
-                  />
-                  <i style={{ ['--v' as string]: `${wk?.usedPct ?? 0}%` }} />
-                </span>
-                <b className={tone === 'warn' ? 'warn-t' : ''}>{roundPct(pw.usedPct as number)}%</b>
-                {wk?.usedPct != null && <span className="t3 q-2">· {roundPct(wk.usedPct)}% wk</span>}
-                {tone === 'warn' && left !== undefined ? (
-                  <span className="warn-t">· ~{fmtMinutes(left)} left</span>
-                ) : (
-                  pw.resetsAt && (
-                    <span className="t3 row q-2" style={{ gap: 3 }}>
-                      <Icon name="refresh" size="s" />
-                      {fmtReset(pw.resetsAt)}
-                    </span>
-                  )
-                )}
-              </>
-            )}
-          </span>
-          {/* Narrow screens keep state, window and the provider chips; the panel has the rest. */}
-          {
-            <>
-              <span className="div q-3" />
-              <span className="sec q-3" data-testid="usage-ctx">
-                {ctx ? (
-                  <>
-                    {
+          {/* No limits reported: nothing to show here (the panel explains why), not a row of n/a. */}
+          {hasRate && <span className="div" />}
+          {hasRate && (
+            <span className="sec" data-testid="usage-rate">
+              <Avatar provider={prov} size="s" />
+              {api && u?.spend ? (
+                <>
+                  <Icon name="key" size="s" />
+                  <b>
+                    {u.spend.session !== undefined
+                      ? fmtMoney(u.spend.session, u.spend.currency)
+                      : fmtMoney(u.spend.today ?? 0, u.spend.currency)}
+                  </b>
+                  <span className="t3 q-1">{u.spend.session !== undefined ? 'this session' : 'today'}</span>
+                  {u.spend.month !== undefined && u.spend.budget ? (
+                    <>
                       <span
                         className="bar"
                         style={{
-                          ['--v' as string]: `${ctx.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : 0}%`,
-                          ['--bc' as string]: '#7aa7ff',
+                          ['--v' as string]: `${Math.min(100, (u.spend.month / u.spend.budget) * 100)}%`,
+                          ['--bc' as string]: `var(--p-${PCOLOR[prov]})`,
                         }}
                       />
-                    }
-                    <b>{fmtTokens(ctx.usedTokens)}</b>
-                    <span className="t3 q-2">ctx</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="bar meter na" style={{ flex: 'none' }} />
-                    <span className="t3 q-2">ctx n/a</span>
-                  </>
-                )}
-              </span>
-              <span className="div q-3" />
-              <span className="sec q-3" data-testid="usage-cache">
-                {cache ? (
-                  <>
-                    <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} title={`cache ${cache}`} />
-                    <span className="t2 q-2">{cache}</span>
-                  </>
-                ) : (
-                  <span className="t3 q-2">cache —</span>
-                )}
-              </span>
-            </>
-          }
+                      <span className="t2">{fmtMoney(u.spend.month, u.spend.currency)}</span>
+                    </>
+                  ) : (
+                    u.spend.month !== undefined && (
+                      <span className="t2 q-1">{fmtMoney(u.spend.month, u.spend.currency)} this month</span>
+                    )
+                  )}
+                </>
+              ) : na || !pw ? null : (
+                <>
+                  <span
+                    className={`bars${tone === 'warn' ? ' warn' : ''}`}
+                    style={{ ['--pc' as string]: `var(--p-${PCOLOR[prov]})` }}
+                  >
+                    <i
+                      style={{
+                        ['--v' as string]: `${pw.usedPct}%`,
+                        ['--bc' as string]: `var(--p-${PCOLOR[prov]})`,
+                      }}
+                    />
+                    <i style={{ ['--v' as string]: `${wk?.usedPct ?? 0}%` }} />
+                  </span>
+                  <b className={tone === 'warn' ? 'warn-t' : ''}>{roundPct(pw.usedPct as number)}%</b>
+                  {wk?.usedPct != null && <span className="t3 q-2">· {roundPct(wk.usedPct)}% wk</span>}
+                  {tone === 'warn' && left !== undefined ? (
+                    <span className="warn-t">· ~{fmtMinutes(left)} left</span>
+                  ) : (
+                    pw.resetsAt && (
+                      <span className="t3 row q-2" style={{ gap: 3 }}>
+                        <Icon name="refresh" size="s" />
+                        {fmtReset(pw.resetsAt)}
+                      </span>
+                    )
+                  )}
+                </>
+              )}
+            </span>
+          )}
+          {/* Narrow screens keep state, window and the provider chips; the panel has the rest. */}
+          {ctx && <span className="div q-3" />}
+          {ctx && (
+            <span className="sec q-3" data-testid="usage-ctx">
+              <span
+                className="bar"
+                style={{
+                  ['--v' as string]: `${ctx.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : 0}%`,
+                  ['--bc' as string]: '#7aa7ff',
+                }}
+              />
+              <b>{fmtTokens(ctx.usedTokens)}</b>
+              <span className="t3 q-2">ctx</span>
+            </span>
+          )}
+          {cache && <span className="div q-3" />}
+          {cache && (
+            <span className="sec q-3" data-testid="usage-cache">
+              <span className={`dot ${cache === 'warm' ? 'ok' : 'cold'}`} title={`cache ${cache}`} />
+              <span className="t2 q-2">{cache}</span>
+            </span>
+          )}
           <span className="sp" />
           <span className="sec" style={{ gap: 4 }}>
             <OtherChips others={others} usage={snap.usage} warnPct={warnPct} />
