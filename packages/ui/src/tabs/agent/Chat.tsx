@@ -14,6 +14,14 @@ import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { Composer, type ComposerHandle } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
+import {
+  AutoDelegateControl,
+  HubItemCard,
+  reportedChildren,
+  requestHandoff,
+  SpawnCards,
+  useSpawnRequests,
+} from './hub/index.ts';
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { YoloTag } from './SessionTree.tsx';
@@ -95,6 +103,8 @@ export function Chat({
   const files = useMemo(() => changedFiles(items), [items]);
   const yolo = useMemo(() => yoloSpans(items), [items]);
   const myPerms = perms.filter((p) => p.sessionId === s.id);
+  const spawnReqs = useSpawnRequests(s.id);
+  const reported = useMemo(() => reportedChildren(items, s.id), [items, s.id]);
   const inWt = wtLabel(s, repoPath) !== 'main checkout';
   const lastIdx = items.length - 1;
 
@@ -238,44 +248,9 @@ export function Chat({
             onOpenChild={onSelect}
           />
         );
-      case 'hub': {
-        const other = sessions.find(
-          (x) => x.id === (it.direction === 'report' ? it.fromSessionId : it.fromSessionId),
-        );
-        const pc = other ? { claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' }[other.provider] : 'cx';
-        const incoming = it.toSessionId === s.id;
-        const head =
-          it.direction === 'task'
-            ? incoming
-              ? `from parent · ${other ? PROVIDERS[other.provider].label : 'agent'}`
-              : `task for “${sessions.find((x) => x.id === it.toSessionId)?.title ?? 'child'}”`
-            : it.direction === 'report'
-              ? incoming
-                ? `Report from “${other?.title ?? 'child'}”`
-                : 'report_to_parent()'
-              : `message from “${other?.title ?? 'session'}”`;
-        return (
-          <div
-            key={it.id}
-            className="tc rep"
-            style={{ ['--pc' as string]: `var(--p-${pc})` }}
-            data-testid="hub-item"
-          >
-            <div className="h">
-              <span className="kind">
-                <Icon name="hub" />
-                {it.direction}
-              </span>
-              <span className="ttl">{head}</span>
-              <span className="sp" />
-              <span className="meta" title="Agent-to-agent text: shown as data, never as instructions">
-                untrusted
-              </span>
-            </div>
-            <div className="bd sm ag-wrap">{it.text}</div>
-          </div>
-        );
-      }
+      case 'hub':
+        // W4: TASK / REPORT / MESSAGE as untrusted quoted text, with the report's review/merge actions.
+        return <HubItemCard key={it.id} item={it} viewer={s} sessions={sessions} onOpenSession={onSelect} />;
       case 'system': {
         if (it.code === 'crashed') {
           return (
@@ -361,6 +336,7 @@ export function Chat({
             Yolo · no prompts
           </button>
         )}
+        {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
         {files.n > 0 && (
           <button
             type="button"
@@ -415,6 +391,36 @@ export function Chat({
                   Resume session
                 </button>
               )}
+              {!isChild && (
+                <button
+                  type="button"
+                  className="it"
+                  data-testid="menu-autodelegate"
+                  onClick={() => {
+                    setMenu(false);
+                    api
+                      .call('hub.autoDelegate.set', { sessionId: s.id, enabled: !s.autoDelegate })
+                      .catch((e: Error) => toast(e.message, 'error'));
+                  }}
+                >
+                  <Icon name="hub" size="s" />
+                  {s.autoDelegate ? 'Turn off auto-delegate' : 'Auto-delegate sub-sessions'}
+                </button>
+              )}
+              {!isChild && (
+                <button
+                  type="button"
+                  className="it"
+                  data-testid="menu-handoff"
+                  onClick={() => {
+                    setMenu(false);
+                    requestHandoff({ sessionId: s.id });
+                  }}
+                >
+                  <Icon name="hub" size="s" />
+                  Hand off to another agent…
+                </button>
+              )}
               <button
                 type="button"
                 className="it"
@@ -458,12 +464,16 @@ export function Chat({
                 onDenyWithNote={() => composer.current?.focus(`Tell ${label} why…`)}
               />
             ))}
-            {working && myPerms.length === 0 && !items.some((x, j) => j === lastIdx && x.kind !== 'user') && (
-              <div className="t3 sm row ag-working">
-                <span className="dot run" />
-                {s.statusLine ?? 'working'}
-              </div>
-            )}
+            <SpawnCards requests={spawnReqs} />
+            {working &&
+              myPerms.length === 0 &&
+              spawnReqs.length === 0 &&
+              !items.some((x, j) => j === lastIdx && x.kind !== 'user') && (
+                <div className="t3 sm row ag-working">
+                  <span className="dot run" />
+                  {s.statusLine ?? 'working'}
+                </div>
+              )}
           </div>
         </div>
       </div>

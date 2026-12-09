@@ -12,6 +12,7 @@ import { useApp } from '../../state/app.tsx';
 import './agent.css';
 import { Chat } from './Chat.tsx';
 import { Composer } from './Composer.tsx';
+import { HandoffHost } from './hub/index.ts';
 import { YoloConfirm } from './Modes.tsx';
 import { NewSessionDialog, providerStatus } from './NewSession.tsx';
 import { NativeSessionView } from './native/NativeSessionView.tsx';
@@ -144,6 +145,7 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
           onCreated={(id) => select(id)}
         />
       )}
+      <HandoffHost sessions={list} onStarted={(n) => select(n.id)} />
       {closing && (
         <div className="veil" data-testid="close-modal">
           <div className="modal" style={{ width: 460 }} role="dialog" aria-modal="true">
