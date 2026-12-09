@@ -87,6 +87,7 @@ export class ClaudeNativeBackend implements AgentBackend {
       return {
         ...base,
         installed: true,
+        mock: true,
         version: 'mock',
         command: launch.command,
         login: { status: 'signed-in', method: 'native', plan: 'Mock' },

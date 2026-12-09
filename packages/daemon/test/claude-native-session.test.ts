@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 async function rig(
-  o: { env?: Record<string, string>; hub?: boolean; claudeEchoes?: boolean } = {},
+  o: { env?: Record<string, string>; hub?: boolean; claudeEchoes?: boolean; drawn?: boolean } = {},
 ): Promise<Rig> {
   const bus = new EventBus();
   const terminals = new TerminalService(bus, log);
@@ -75,7 +75,7 @@ async function rig(
     sink,
   );
   const session = backend.session('sess-1') as NativeSession;
-  pty.emit(tui());
+  if (o.drawn !== false) pty.emit(tui());
   // Claude echoes a submitted paste as UserPromptSubmit, like the real TUI.
   if (o.claudeEchoes !== false) {
     let pasted = '';
@@ -170,6 +170,17 @@ describe('prompt delivery through the gate', () => {
     expect(r.pty.written).toEqual([`${PASTE_START}fix the test${PASTE_END}`, ENTER]);
     // session.prompt already recorded it in the registry: no second user item.
     expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toHaveLength(0);
+  });
+
+  it('SessionStart before the input box is drawn: waits for the box, writes nothing meanwhile', async () => {
+    const r = await rig({ drawn: false });
+    await start(r.session);
+    const sent = r.session.prompt('fix the test', 'device');
+    await new Promise((res) => setTimeout(res, 250));
+    expect(r.pty.written).toEqual([]);
+    r.pty.emit(tui());
+    await sent;
+    expect(r.pty.written).toEqual([`${PASTE_START}fix the test${PASTE_END}`, ENTER]);
   });
 
   it('a leading ! reaches Claude with a space in front (rule 3)', async () => {
@@ -447,6 +458,15 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
     expect(await answer).toEqual({});
     expect(r.sinkLog.gone[0]?.[1]).toBe('cancelled');
+  });
+
+  it('a mode cycled in the terminal (⇧⇥) reaches the app through permission_mode', async () => {
+    const r = await rig();
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'Stop', permission_mode: 'plan' }, signal());
+    await r.session.onHook({ hook_event_name: 'Stop', permission_mode: 'plan' }, signal());
+    await r.session.onHook({ hook_event_name: 'Stop', permission_mode: 'auto' }, signal());
+    expect(r.sinkLog.info).toEqual([{ mode: 'plan' }]);
   });
 });
 

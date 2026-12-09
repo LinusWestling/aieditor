@@ -15,6 +15,7 @@ import type { BackendSession, BackendSink, BackendStartOptions, LaunchSpec } fro
 import {
   BLOCK_MESSAGES,
   DIALOG_TOOLS,
+  type GateBlock,
   GateError,
   GateState,
   isTerminalReport,
@@ -57,6 +58,10 @@ export const NATIVE_MODE_FLAG: Record<ApprovalMode, string> = {
   yolo: 'bypassPermissions',
 };
 
+const MODE_FROM_FLAG = new Map(
+  Object.entries(NATIVE_MODE_FLAG).map(([app, flag]) => [flag, app as ApprovalMode]),
+);
+
 export interface NativeTiming {
   /** Wait after the paste before re-checking the screen and pressing Enter. */
   settleMs: number;
@@ -64,6 +69,8 @@ export interface NativeTiming {
   confirmMs: number;
   /** How long a prompt waits for SessionStart and a readable input box after launch. */
   readyMs: number;
+  /** How long a prompt waits for the input box to be drawn when the screen is not readable yet. */
+  screenWaitMs: number;
   /** asyncRewake long-poll keep-alive. */
   rewakePollMs: number;
 }
@@ -72,6 +79,7 @@ export const DEFAULT_TIMING: NativeTiming = {
   settleMs: 120,
   confirmMs: 5000,
   readyMs: 30_000,
+  screenWaitMs: 3000,
   rewakePollMs: 50_000,
 };
 
@@ -299,7 +307,7 @@ export class NativeSession implements BackendSession, HookTarget {
       throw new RpcFailure('bad_request', (e as Error).message);
     }
     await this.#waitUntilReady();
-    const block = this.gate.check(await this.#screen.state(), Date.now());
+    const block = await this.#checkScreen();
     if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
     this.gate.injecting = true;
     let confirm: { text: string; from: 'desktop' | 'device'; resolve: () => void } | null = null;
@@ -335,6 +343,20 @@ export class NativeSession implements BackendSession, HookTarget {
     } finally {
       if (confirm) this.#confirms.delete(confirm);
       this.gate.injecting = false;
+    }
+  }
+
+  /**
+   * The gate's verdict before a write. SessionStart can come before Claude has drawn its input box
+   * (seen on a loaded machine), so "can't read the input box" alone is waited out briefly; nothing
+   * is written meanwhile, and every other block refuses at once (rules 1, 4).
+   */
+  async #checkScreen(): Promise<GateBlock | null> {
+    const deadline = Date.now() + this.#timing.screenWaitMs;
+    for (;;) {
+      const block = this.gate.check(await this.#screen.state(), Date.now());
+      if (block !== 'screen-unknown' || Date.now() >= deadline || this.gate.exited) return block;
+      await sleep(100);
     }
   }
 
@@ -438,9 +460,22 @@ export class NativeSession implements BackendSession, HookTarget {
 
   /* ------------------------------------------------------------------ hooks */
 
+  /**
+   * The user cycled Claude's mode in its own terminal (⇧⇥): every hook carries `permission_mode`,
+   * so the app's mode pill follows. Claude modes with no app equivalent (auto, dontAsk) are ignored.
+   */
+  #followMode(raw: unknown): void {
+    if (typeof raw !== 'string') return;
+    const mode = MODE_FROM_FLAG.get(raw);
+    if (!mode || mode === this.#mode) return;
+    this.#mode = mode;
+    this.#sink.info({ mode });
+  }
+
   async onHook(p: HookPayload, signal: AbortSignal): Promise<unknown> {
     if (this.#closed) return {};
     this.#hookSeq += 1;
+    this.#followMode(p.permission_mode);
     const ev = p.hook_event_name;
     switch (ev) {
       case 'SessionStart':

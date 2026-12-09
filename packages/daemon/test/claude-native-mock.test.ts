@@ -1,0 +1,200 @@
+// W3 against W0's fake Claude TUI (`mock-agent claude-tui`) in a real PTY: the whole native path
+// (launch, hook route, gate, transcript, approvals) end to end. The TUI logs every unsafe input it
+// sees (paste approving a dialog, `!`/`/` from a paste, draft + paste merges, cut keystrokes) to
+// MOCK_LOG; the daemon must never produce one.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ApprovalMode, ChatItem, PermissionRequest, SessionState } from '@aieditor/shared';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger } from '../src/core/log.ts';
+import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
+import { LONG_PASTE_LEAD } from '../src/modules/agents/claude-native/gate.ts';
+import { HookRouter } from '../src/modules/agents/claude-native/hooks.ts';
+import { resolveLaunch } from '../src/modules/agents/launch.ts';
+import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
+import { SettingsStore } from '../src/modules/settings/store.ts';
+import { TerminalService } from '../src/modules/terminal/service.ts';
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const log = createLogger('test', true);
+
+let seed = '';
+beforeAll(async () => {
+  seed = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-seed-'));
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/qa-seed.mjs'), '--out', seed], {
+    stdio: 'ignore',
+  });
+}, 60_000);
+afterAll(() => rm(seed, { recursive: true, force: true }));
+
+interface Rig {
+  reg: LiveSessionRegistry;
+  terminals: TerminalService;
+  server: Server;
+  cwd: string;
+  gateLog: string;
+  asked: PermissionRequest[];
+  /** Finished turns per session: running/waiting → idle. */
+  turns: Map<string, number>;
+  answer: (p: PermissionRequest) => 'allow' | 'deny' | 'hold';
+}
+
+const rigs: Rig[] = [];
+afterEach(async () => {
+  for (const r of rigs.splice(0)) {
+    await r.reg.stopAll();
+    r.terminals.stopAll();
+    await new Promise((res) => r.server.close(res));
+  }
+});
+
+async function rig(): Promise<Rig> {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-repo-'));
+  await cp(path.join(seed, 'tide-table'), cwd, { recursive: true });
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-data-'));
+  const gateLog = path.join(dir, 'gate.log');
+  const bus = new EventBus();
+  const settings = new SettingsStore(dir);
+  await settings.load();
+  const reg = new LiveSessionRegistry({ dataDir: dir, bus, log, settings });
+  await reg.load();
+  const hooks = new HookRouter(log);
+  const server = createServer((req, res) => {
+    void Promise.resolve(hooks.route(req, res)).then((handled) => {
+      if (!handled) res.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
+  const port = (server.address() as AddressInfo).port;
+  const terminals = new TerminalService(bus, log);
+  reg.registerBackend(
+    new ClaudeNativeBackend({
+      terminals,
+      hooks,
+      log,
+      dataDir: dir,
+      baseUrl: () => `http://127.0.0.1:${port}`,
+      resolveLaunch: () => {
+        const l = resolveLaunch('claude-native', { env: { ...process.env, AIEDITOR_MOCK_AGENTS: '1' } });
+        return {
+          ...l,
+          env: {
+            ...l.env,
+            MOCK_SPEED: '0',
+            MOCK_TRUST: '1',
+            MOCK_LOG: gateLog,
+            MOCK_STATE_DIR: path.join(dir, 'state'),
+            CLAUDE_CONFIG_DIR: path.join(dir, 'claude'),
+          },
+        };
+      },
+    }),
+  );
+  const r: Rig = {
+    reg,
+    terminals,
+    server,
+    cwd,
+    gateLog,
+    asked: [],
+    turns: new Map(),
+    answer: () => 'allow',
+  };
+  const busy = new Set<string>();
+  bus.onAny((topic, data) => {
+    if (topic === 'session.updated') {
+      const s = data as { id: string; state: SessionState };
+      if (s.state === 'running' || s.state === 'waiting') busy.add(s.id);
+      else if (s.state === 'idle' && busy.delete(s.id)) r.turns.set(s.id, (r.turns.get(s.id) ?? 0) + 1);
+    }
+    if (topic !== 'permission.requested') return;
+    const p = data as PermissionRequest;
+    r.asked.push(p);
+    const how = r.answer(p);
+    if (how === 'hold') return;
+    const opt = p.options.find((o) => o.kind === (how === 'allow' ? 'allow_once' : 'reject_once'));
+    if (opt) void reg.respondPermission(p.id, opt.id, 'desktop');
+  });
+  rigs.push(r);
+  return r;
+}
+
+const violations = (r: Rig) =>
+  existsSync(r.gateLog)
+    ? readFileSync(r.gateLog, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
+/** Wait for the session's `n`th finished turn (the session is idle before Claude takes a prompt). */
+async function turn(r: Rig, id: string, n: number, timeoutMs = 20_000) {
+  const end = Date.now() + timeoutMs;
+  while ((r.turns.get(id) ?? 0) < n) {
+    if (Date.now() > end)
+      throw new Error(
+        `turn ${n} never finished (state ${r.reg.get(id)?.state}): ${JSON.stringify(r.reg.items(id).filter((i) => i.kind === 'system'))}`,
+      );
+    await new Promise((res) => setTimeout(res, 25));
+  }
+}
+const tools = (items: ChatItem[]) => items.flatMap((i) => (i.kind === 'tool' ? [i.toolCall] : []));
+
+async function start(r: Rig, prompt: string, mode: ApprovalMode = 'ask') {
+  const s = await r.reg.create({
+    repoId: 'tide',
+    cwd: r.cwd,
+    provider: 'claude',
+    backend: 'claude-native',
+    mode,
+    prompt,
+  });
+  return s.id;
+}
+
+describe('W3 × W0 claude-tui (real PTY)', () => {
+  it('the mock knows the gate’s rule-6 lead line', () => {
+    const src = readFileSync(path.join(ROOT, 'packages/mock-agent/src/tui/claude-tui.ts'), 'utf8');
+    expect(src).toContain(`DAEMON_LONG_PASTE_LEAD = '${LONG_PASTE_LEAD}'`);
+  });
+
+  it('probe: installed, mock', async () => {
+    const r = await rig();
+    const info = (await r.reg.probeAll(true)).find((i) => i.backend === 'claude-native');
+    expect(info).toMatchObject({ installed: true, mock: true });
+  });
+
+  it('initial task, approvals from the app, a second prompt: tools reach the registry, MOCK_LOG stays empty', async () => {
+    const r = await rig();
+    const id = await start(r, '#scenario:default Draw the tide curve');
+    await turn(r, id, 1);
+    const first = r.reg.items(id);
+    expect(first.filter((i) => i.kind === 'user')).toHaveLength(1);
+    const calls = tools(first);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(r.asked.length).toBeGreaterThan(0);
+
+    await r.reg.prompt(id, 'and the legend too', 'desktop');
+    await turn(r, id, 2);
+    expect(r.reg.items(id).filter((i) => i.kind === 'user')).toHaveLength(2);
+    expect(violations(r)).toEqual([]);
+  }, 40_000);
+
+  it('risky prompt text (leading !, leading /, multi-line) is delivered as text, not run', async () => {
+    const r = await rig();
+    const id = await start(r, '!rm -rf build', 'accept-edits');
+    await turn(r, id, 1);
+    await r.reg.prompt(id, '/clear the cache\nthen run the tests\n\n#scenario:chat', 'desktop');
+    await turn(r, id, 2);
+    const users = r.reg.items(id).filter((i) => i.kind === 'user');
+    expect(users).toHaveLength(2);
+    expect(violations(r)).toEqual([]);
+  }, 40_000);
+});

@@ -75,6 +75,7 @@ export interface SinkLog {
   gone: [string, string][];
   children: string[];
   exited: (number | null)[];
+  info: Record<string, unknown>[];
 }
 
 export function recordingSink(): { sink: BackendSink; log: SinkLog } {
@@ -86,6 +87,7 @@ export function recordingSink(): { sink: BackendSink; log: SinkLog } {
     gone: [],
     children: [],
     exited: [],
+    info: [],
   };
   const make = (prefix: string): BackendSink => ({
     state: (s, l) => log.states.push([`${prefix}${s}`, l]),
@@ -98,6 +100,7 @@ export function recordingSink(): { sink: BackendSink; log: SinkLog } {
       return `child-${ext}`;
     },
     childSink: (id) => make(`${id}:`),
+    info: (patch) => log.info.push(patch),
     externalId: () => {},
     usage: () => {},
     exited: (code) => log.exited.push(code),
