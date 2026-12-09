@@ -1,0 +1,5 @@
+/* Markdown / document viewers: padding follows the available width, long code never leaves the page. */
+.paper.md,.paper{padding:clamp(18px,4vw,48px) clamp(16px,5vw,56px);overflow-wrap:anywhere}
+.paper .md-code{overflow-x:auto;max-width:100%;overflow-wrap:normal}
+.paper code{overflow-wrap:anywhere}
+.paper table{display:block;max-width:100%;overflow-x:auto}

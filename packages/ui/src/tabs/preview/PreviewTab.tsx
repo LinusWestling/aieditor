@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
+import { FileTree, indent, onTreeKeys } from '../review/FileTree.tsx';
+import './preview.css';
 import { DevServerPane } from './DevServerPane.tsx';
 import { FileViewer } from './FileViewer.tsx';
 import { OutputsFeed } from './OutputsFeed.tsx';
@@ -24,26 +26,6 @@ const KIND_ICON: Record<string, string> = {
 const KIND_TAG = (p: string) => (p.split('.').pop() ?? '').toUpperCase();
 
 /** Preview tab: file list + agent outputs feed + viewers + dev server (W6). */
-/** Arrow keys move through the file list and open each item; Enter/Space open the focused one. */
-function navRows(e: React.KeyboardEvent<HTMLElement>) {
-  const t = e.target as HTMLElement;
-  if (!t.matches('[data-navrow]')) return;
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    t.click();
-    return;
-  }
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-navrow]')];
-  const n = rows[rows.indexOf(t) + (e.key === 'ArrowDown' ? 1 : -1)];
-  if (n) {
-    e.preventDefault();
-    n.focus();
-    n.click();
-    n.focus();
-  }
-}
-
 export function PreviewTab() {
   const { repo } = useApp();
   const list = useRpc('preview.list', repo ? { repoId: repo.id } : null);
@@ -62,15 +44,10 @@ export function PreviewTab() {
     return [...byId.values()];
   }, [live, list.data]);
   const outputs = items.filter((i) => i.origin === 'agent-output').sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const files = items.filter((i) => !find || i.path.toLowerCase().includes(find.toLowerCase()));
-  const groups = useMemo(() => {
-    const g = new Map<string, PreviewItem[]>();
-    for (const i of files) {
-      const dir = i.path.includes('/') ? i.path.slice(0, i.path.lastIndexOf('/')) : 'root';
-      g.set(dir, [...(g.get(dir) ?? []), i]);
-    }
-    return [...g.entries()].sort(([a], [b]) => (a === 'root' ? 1 : b === 'root' ? -1 : a.localeCompare(b)));
-  }, [files]);
+  const files = useMemo(
+    () => items.filter((i) => !find || i.path.toLowerCase().includes(find.toLowerCase())),
+    [items, find],
+  );
   const running = states.data?.some((s) => s.status === 'running') ?? false;
   const crashed = states.data?.some((s) => s.status === 'crashed') ?? false;
 
@@ -96,14 +73,16 @@ export function PreviewTab() {
           </label>
         </div>
         <div className="fill" style={{ overflow: 'auto' }}>
-          <div className="list" onKeyDown={navRows}>
+          <div className="list" role="tree" onKeyDown={(e) => onTreeKeys(e, { follow: true })}>
             <div
               className={`frow${view.t === 'outputs' ? ' on' : ''}`}
               onClick={() => setView({ t: 'outputs' })}
               data-testid="nav-outputs"
-              role="button"
+              role="treeitem"
               tabIndex={0}
-              data-navrow
+              data-tree-row
+              data-tree-kind="file"
+              data-tree-id="@outputs"
             >
               <Icon name="agent" size="s" />
               <b className="nm">Agent outputs</b>
@@ -113,9 +92,11 @@ export function PreviewTab() {
               className={`frow${view.t === 'dev' ? ' on' : ''}`}
               onClick={() => setView({ t: 'dev' })}
               data-testid="nav-dev"
-              role="button"
-              tabIndex={0}
-              data-navrow
+              role="treeitem"
+              tabIndex={-1}
+              data-tree-row
+              data-tree-kind="file"
+              data-tree-id="@dev"
             >
               <Icon name="globe" size="s" />
               <b className="nm">Dev server</b>
@@ -126,29 +107,35 @@ export function PreviewTab() {
                 Loading files…
               </div>
             )}
-            {groups.map(([dir, its]) => (
-              <div key={dir}>
-                <div className="dirh">
-                  <Icon name="folder" size="s" />
-                  {dir}
+            <FileTree
+              scope="preview"
+              items={files}
+              cls={() => ''}
+              dots={false}
+              keys={false}
+              forceOpen={!!find}
+              selectedPath={view.t === 'file' ? view.item.path : null}
+              renderFile={(i, t) => (
+                <div
+                  className={`frow${view.t === 'file' && view.item.id === i.id ? ' on' : ''}`}
+                  style={{ paddingLeft: indent(t.depth) }}
+                  onClick={() => setView({ t: 'file', item: i })}
+                  title={i.path}
+                  data-testid="file-row"
+                  role="treeitem"
+                  tabIndex={t.tab ? 0 : -1}
+                  aria-current={view.t === 'file' && view.item.id === i.id ? 'true' : undefined}
+                  data-tree-row
+                  data-tree-kind="file"
+                  data-tree-id={i.path}
+                  data-tree-parent={t.parent ?? undefined}
+                >
+                  <Icon name={KIND_ICON[i.kind] ?? 'file'} size="s" />
+                  <span className="nm">{i.path.split('/').pop()}</span>
+                  <span className="t3 xs">{KIND_TAG(i.path)}</span>
                 </div>
-                {its.map((i) => (
-                  <div
-                    key={i.id}
-                    className={`frow${view.t === 'file' && view.item.id === i.id ? ' on' : ''}`}
-                    onClick={() => setView({ t: 'file', item: i })}
-                    data-testid="file-row"
-                    role="button"
-                    tabIndex={0}
-                    data-navrow
-                  >
-                    <Icon name={KIND_ICON[i.kind] ?? 'file'} size="s" />
-                    <span className="nm">{i.path.split('/').pop()}</span>
-                    <span className="t3 xs">{KIND_TAG(i.path)}</span>
-                  </div>
-                ))}
-              </div>
-            ))}
+              )}
+            />
             {!list.loading && files.length === 0 && (
               <div className="empty t3 sm" style={{ padding: 'var(--s4)' }}>
                 {find ? 'No files match.' : 'No previewable files in this repository yet.'}

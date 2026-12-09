@@ -49,3 +49,19 @@ button.frow:hover:not(:disabled) {
 .ffilter:focus{outline:none;border-color:var(--ac)}
 .grp .cap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .grp .btn.sm{padding:0 6px}
+
+/* --- file tree --- */
+.ftree{display:flex;flex-direction:column;gap:0}
+.ftree .trow{min-width:0}
+.ftree .frow:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+.frow .chev{width:14px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3)}
+.frow.dirrow{color:var(--text-2)}
+.frow.dirrow .nm{font-size:var(--t-sm)}
+.tbadge{display:inline-flex;align-items:center;gap:4px;flex:none;font:var(--t-xs) var(--mono);color:var(--text-3)}
+.tbadge i{width:6px;height:6px;border-radius:50%;background:var(--text-3);display:inline-block}
+.tbadge i.M{background:var(--warn)}.tbadge i.A{background:var(--add-mk)}.tbadge i.D{background:var(--del-mk)}
+.frow .dir-act{height:20px;padding:0 6px;flex:none;display:none}
+.frow.dirrow:hover .dir-act,.frow.dirrow:focus-within .dir-act{display:inline-flex;opacity:1}
+.ftoolbar{display:flex;align-items:center;gap:var(--s1);padding:0 0 var(--s2)}
+.dirh{min-width:0}
+.dirh .ell{min-width:0}

@@ -1,6 +1,7 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { GitDiffFile, GitStatus, GitStatusEntry } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
+import { FileTree, indent } from './FileTree.tsx';
 import { baseName, dirName, stateClass, stateLetter } from './util.ts';
 
 export type Side = 'staged' | 'unstaged' | 'base';
@@ -41,7 +42,9 @@ function Row({
   onSelect,
   onToggle,
   title,
+  tree,
 }: {
+  tree?: { depth: number; parent: string | null; tab: boolean } | undefined;
   path: string;
   side: Side;
   name: string;
@@ -58,10 +61,15 @@ function Row({
     <div
       className={`frow${on ? ' on' : ''}`}
       onClick={onSelect}
-      onKeyDown={(e) => e.key === 'Enter' && onSelect()}
-      role="button"
-      tabIndex={0}
+      onKeyDown={tree ? undefined : (e) => e.key === 'Enter' && onSelect()}
+      role={tree ? 'treeitem' : 'button'}
+      tabIndex={tree ? (tree.tab ? 0 : -1) : 0}
+      style={tree ? { paddingLeft: indent(tree.depth) } : undefined}
       title={title}
+      data-tree-row={tree ? '' : undefined}
+      data-tree-kind={tree ? 'file' : undefined}
+      data-tree-id={tree ? path : undefined}
+      data-tree-parent={tree?.parent ?? undefined}
       data-testid="file-row"
       data-path={path}
       data-side={side}
@@ -91,21 +99,22 @@ function Row({
 
 function Group({
   label,
-  entries,
+  count,
   actionLabel,
   onAction,
+  children,
 }: {
   label: string;
-  entries: Array<{ path: string; el: (dirHeading: boolean) => React.ReactNode }>;
+  count: number;
   actionLabel?: string;
   onAction?: () => void;
+  children: React.ReactNode;
 }) {
-  let last: string | null = null;
   return (
     <>
       <div className="grp">
         <span className="cap">
-          {label} · {entries.length}
+          {label} · {count}
         </span>
         <span className="sp" />
         {actionLabel && (
@@ -114,19 +123,37 @@ function Group({
           </button>
         )}
       </div>
-      {entries.map((e) => {
-        const d = dirName(e.path);
+      {children}
+    </>
+  );
+}
+
+/** The flat view: files under a small heading per folder. */
+function FlatRows<T extends { path: string }>({
+  items,
+  row,
+}: {
+  items: T[];
+  row: (item: T) => React.ReactNode;
+}) {
+  let last: string | null = null;
+  return (
+    <>
+      {items.map((it) => {
+        const d = dirName(it.path);
         const heading = d !== last;
         last = d;
         return (
-          <div key={e.path} className="stack" style={{ gap: 0 }}>
+          <div key={it.path} className="stack" style={{ gap: 0 }}>
             {heading && (
               <div className="dirh">
                 <Icon name="folder" size="s" />
-                {d === '.' ? 'root' : d}
+                <span className="ell" title={d === '.' ? undefined : d}>
+                  {d === '.' ? 'root' : d}
+                </span>
               </div>
             )}
-            {e.el(heading)}
+            {row(it)}
           </div>
         );
       })}
@@ -134,8 +161,22 @@ function Group({
   );
 }
 
-/** The changed-files list: Staged / Changes groups with per-file stage checkboxes (cr-diff). */
+interface ChangeItem {
+  path: string;
+  entry: GitStatusEntry;
+  letter: string;
+  cls: string;
+}
+
+const entryPaths = (e: GitStatusEntry) => (e.origPath ? [e.path, e.origPath] : [e.path]);
+
+/**
+ * The changed-files list: Staged / Changes groups with per-file stage checkboxes (cr-diff). As a
+ * tree (default) folders fold, compact single-folder chains and roll up their changes; as a list
+ * it is the flat, folder-headed view.
+ */
 export function ChangesList({
+  tree = true,
   filter = '',
   status,
   staged,
@@ -147,6 +188,7 @@ export function ChangesList({
   onStageAll,
   onUnstageAll,
 }: {
+  tree?: boolean;
   filter?: string;
   status: GitStatus;
   staged: GitDiffFile[] | undefined;
@@ -167,61 +209,93 @@ export function ChangesList({
     .sort((a, b) => a.path.localeCompare(b.path));
   const sd = new Map(staged?.map((f) => [f.path, f]));
   const ud = new Map(unstaged?.map((f) => [f.path, f]));
-  const paths = (e: GitStatusEntry) => (e.origPath ? [e.path, e.origPath] : [e.path]);
+  const stagedItems: ChangeItem[] = stg.map((e) => ({
+    path: e.path,
+    entry: e,
+    letter: stateLetter(e.index),
+    cls: stateClass(e.index),
+  }));
+  const unstagedItems: ChangeItem[] = uns.map((e) => {
+    const st = e.index === 'untracked' ? 'untracked' : e.worktree;
+    return { path: e.path, entry: e, letter: stateLetter(st), cls: stateClass(st) };
+  });
+
+  const stagedRow = (it: ChangeItem, t?: { depth: number; parent: string | null; tab: boolean }) => (
+    <Row
+      path={it.path}
+      side="staged"
+      name={baseName(it.path)}
+      letter={it.letter}
+      cls={it.cls}
+      diff={sd.get(it.path)}
+      on={sel?.path === it.path && sel.side === 'staged'}
+      check
+      title={it.entry.origPath ? `${it.entry.origPath} → ${it.path}` : it.path}
+      tree={t}
+      onSelect={() => onSelect({ path: it.path, side: 'staged' })}
+      onToggle={() => onUnstage(entryPaths(it.entry))}
+    />
+  );
+  const unstagedRow = (it: ChangeItem, t?: { depth: number; parent: string | null; tab: boolean }) => (
+    <Row
+      path={it.path}
+      side="unstaged"
+      name={baseName(it.path)}
+      letter={it.letter}
+      cls={it.cls}
+      diff={ud.get(it.path)}
+      on={sel?.path === it.path && sel.side === 'unstaged'}
+      check={false}
+      title={it.path}
+      tree={t}
+      onSelect={() => onSelect({ path: it.path, side: 'unstaged' })}
+      onToggle={() => onStage([it.path])}
+    />
+  );
+
   return (
     <>
-      {stg.length > 0 && (
-        <Group
-          label="Staged"
-          actionLabel="Unstage all"
-          onAction={onUnstageAll}
-          entries={stg.map((e) => ({
-            path: e.path,
-            el: () => (
-              <Row
-                path={e.path}
-                side="staged"
-                name={baseName(e.path)}
-                letter={stateLetter(e.index)}
-                cls={stateClass(e.index)}
-                diff={sd.get(e.path)}
-                on={sel?.path === e.path && sel.side === 'staged'}
-                check
-                title={e.origPath ? `${e.origPath} → ${e.path}` : e.path}
-                onSelect={() => onSelect({ path: e.path, side: 'staged' })}
-                onToggle={() => onUnstage(paths(e))}
-              />
-            ),
-          }))}
-        />
+      {stagedItems.length > 0 && (
+        <Group label="Staged" actionLabel="Unstage all" onAction={onUnstageAll} count={stagedItems.length}>
+          {tree ? (
+            <FileTree
+              scope="staged"
+              items={stagedItems}
+              cls={(i) => i.cls}
+              selectedPath={sel?.side === 'staged' ? sel.path : null}
+              forceOpen={!!filter}
+              renderFile={(it, t) => stagedRow(it, t)}
+              folderAction={{
+                label: 'Unstage',
+                title: 'Unstage folder',
+                run: (files) => onUnstage(files.flatMap((f) => entryPaths(f.entry))),
+              }}
+            />
+          ) : (
+            <FlatRows items={stagedItems} row={(it) => stagedRow(it)} />
+          )}
+        </Group>
       )}
-      {uns.length > 0 && (
-        <Group
-          label="Changes"
-          actionLabel="Stage all"
-          onAction={onStageAll}
-          entries={uns.map((e) => {
-            const st = e.index === 'untracked' ? 'untracked' : e.worktree;
-            return {
-              path: e.path,
-              el: () => (
-                <Row
-                  path={e.path}
-                  side="unstaged"
-                  name={baseName(e.path)}
-                  letter={stateLetter(st)}
-                  cls={stateClass(st)}
-                  diff={ud.get(e.path)}
-                  on={sel?.path === e.path && sel.side === 'unstaged'}
-                  check={false}
-                  title={e.path}
-                  onSelect={() => onSelect({ path: e.path, side: 'unstaged' })}
-                  onToggle={() => onStage([e.path])}
-                />
-              ),
-            };
-          })}
-        />
+      {unstagedItems.length > 0 && (
+        <Group label="Changes" actionLabel="Stage all" onAction={onStageAll} count={unstagedItems.length}>
+          {tree ? (
+            <FileTree
+              scope="changes"
+              items={unstagedItems}
+              cls={(i) => i.cls}
+              selectedPath={sel?.side === 'unstaged' ? sel.path : null}
+              forceOpen={!!filter}
+              renderFile={(it, t) => unstagedRow(it, t)}
+              folderAction={{
+                label: 'Stage',
+                title: 'Stage folder',
+                run: (files) => onStage(files.map((f) => f.path)),
+              }}
+            />
+          ) : (
+            <FlatRows items={unstagedItems} row={(it) => unstagedRow(it)} />
+          )}
+        </Group>
       )}
     </>
   );
@@ -229,36 +303,51 @@ export function ChangesList({
 
 /** "Changed since <base>" (cr-vsbase): read-only list, no staging. */
 export function BaseList({
+  tree = true,
+  filter = '',
   base,
   files,
   sel,
   onSelect,
 }: {
+  tree?: boolean;
+  filter?: string;
   base: string;
   files: GitDiffFile[] | undefined;
   sel: Selection | null;
   onSelect: (s: Selection) => void;
 }) {
-  const sorted = [...(files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
-  return (
-    <Group
-      label={`Changed since ${base}`}
-      entries={sorted.map((f) => ({
-        path: f.path,
-        el: () => (
-          <Row
-            path={f.path}
-            side="base"
-            name={baseName(f.path)}
-            letter={stateLetter(f.status)}
-            cls={stateClass(f.status)}
-            diff={f}
-            on={sel?.path === f.path && sel.side === 'base'}
-            title={f.path}
-            onSelect={() => onSelect({ path: f.path, side: 'base' })}
-          />
-        ),
-      }))}
+  const sorted = [...(files ?? [])]
+    .filter((f) => !filter || f.path.toLowerCase().includes(filter))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const row = (f: GitDiffFile, t?: { depth: number; parent: string | null; tab: boolean }) => (
+    <Row
+      path={f.path}
+      side="base"
+      name={baseName(f.path)}
+      letter={stateLetter(f.status)}
+      cls={stateClass(f.status)}
+      diff={f}
+      on={sel?.path === f.path && sel.side === 'base'}
+      title={f.path}
+      tree={t}
+      onSelect={() => onSelect({ path: f.path, side: 'base' })}
     />
+  );
+  return (
+    <Group label={`Changed since ${base}`} count={sorted.length}>
+      {tree ? (
+        <FileTree
+          scope="base"
+          items={sorted}
+          cls={(f) => stateClass(f.status)}
+          selectedPath={sel?.side === 'base' ? sel.path : null}
+          forceOpen={!!filter}
+          renderFile={(f, t) => row(f, t)}
+        />
+      ) : (
+        <FlatRows items={sorted} row={row} />
+      )}
+    </Group>
   );
 }

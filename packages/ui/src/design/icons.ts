@@ -64,5 +64,7 @@ wt:'<path d="M6 3v18M6 8h6a4 4 0 0 1 4 4v9M16 3v5"/>',
 skill:'<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>',
 cmd:'<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
 send:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+expandall:'<path d="m7 7 5 5 5-5M7 13l5 5 5-5"/>',
+collapseall:'<path d="m7 11 5-5 5 5M7 17l5-5 5 5"/>',
 mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'
 };

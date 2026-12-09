@@ -14,6 +14,7 @@ import { EditorPane } from './EditorPane.tsx';
 import { EmptyState } from './EmptyState.tsx';
 import { FileBrowser } from './FileBrowser.tsx';
 import { BaseList, ChangesList, type Selection, stagedEntries, unstagedEntries } from './FileList.tsx';
+import { sendTreeCmd } from './FileTree.tsx';
 import { pushToast } from './gitToast.tsx';
 import { LogView } from './LogView.tsx';
 import { MergeModal } from './MergeModal.tsx';
@@ -21,6 +22,7 @@ import { PromptModal } from './PromptModal.tsx';
 import { ReviewBar, type View } from './ReviewBar.tsx';
 import { ShortcutsModal } from './ShortcutsModal.tsx';
 import { StashModal } from './StashModal.tsx';
+import { treeOrder } from './tree.ts';
 import { useDiffSet, useNarrow } from './useDiffSet.ts';
 import { useGit } from './useGit.ts';
 import {
@@ -56,6 +58,14 @@ const readWrap = (): boolean => {
     return localStorage.getItem(WRAP_KEY) === '1';
   } catch {
     return false;
+  }
+};
+const FILEVIEW_KEY = `${APP_NAME}.fileView`;
+const readFileView = (): 'tree' | 'list' => {
+  try {
+    return localStorage.getItem(FILEVIEW_KEY) === 'list' ? 'list' : 'tree';
+  } catch {
+    return 'tree';
   }
 };
 const baseKey = (repoId: string, branch: string | null) =>
@@ -138,6 +148,15 @@ export function ReviewTab({
   const [view, setViewState] = useState<View>(readView);
   const [wrap, setWrapState] = useState<boolean>(readWrap);
   const [filter, setFilter] = useState('');
+  const [fileView, setFileViewState] = useState<'tree' | 'list'>(readFileView);
+  const setFileView = (v: 'tree' | 'list') => {
+    setFileViewState(v);
+    try {
+      localStorage.setItem(FILEVIEW_KEY, v);
+    } catch {
+      /* not remembered */
+    }
+  };
   const [sel, setSel] = useState<Selection | null>(null);
   // A request from another tab to open files on a side (see openInReview).
   const [want, setWant] = useState<ReviewOpen | null>(takeReviewOpen);
@@ -216,11 +235,14 @@ export function ReviewTab({
 
   const stagedList = useMemo(() => (status ? stagedEntries(status) : []), [status]);
   const unstagedList = useMemo(() => (status ? unstagedEntries(status) : []), [status]);
-  const fq = filter.trim().toLowerCase();
+  const fq = sidebar === 'changes' ? filter.trim().toLowerCase() : '';
+  // The order J/K walk: exactly the order the list shows (tree order, or flat A→Z).
   const items = useMemo(() => {
     const keep = (x: { path: string }) => !fq || x.path.toLowerCase().includes(fq);
+    const order = <T extends { path: string }>(l: T[]): T[] =>
+      fileView === 'tree' ? treeOrder(l) : [...l].sort((a, b) => a.path.localeCompare(b.path));
     if (sidebar === 'base') {
-      return (baseDiff.files ?? []).filter(keep).map((f) => ({
+      return order((baseDiff.files ?? []).filter(keep)).map((f) => ({
         path: f.path,
         side: 'base' as const,
         letter: stateLetter(f.status),
@@ -228,18 +250,18 @@ export function ReviewTab({
       }));
     }
     return [
-      ...stagedList.filter(keep).map((e) => ({
+      ...order(stagedList.filter(keep)).map((e) => ({
         path: e.path,
         side: 'staged' as const,
         letter: stateLetter(e.index),
         cls: stateClass(e.index),
       })),
-      ...unstagedList.filter(keep).map((e) => {
+      ...order(unstagedList.filter(keep)).map((e) => {
         const st = e.index === 'untracked' ? 'untracked' : e.worktree;
         return { path: e.path, side: 'unstaged' as const, letter: stateLetter(st), cls: stateClass(st) };
       }),
     ];
-  }, [sidebar, baseDiff.files, stagedList, unstagedList, fq]);
+  }, [sidebar, baseDiff.files, stagedList, unstagedList, fq, fileView]);
 
   // Keep a valid selection: same file on the other side after staging, else the first file.
   useEffect(() => {
@@ -801,6 +823,61 @@ export function ReviewTab({
             <div className="scroll">
               <div className="list flist">
                 {error && <div className="bad-t sm">{error.message}</div>}
+                {(sidebar === 'files' ||
+                  (sidebar === 'changes' && changedCount > 0) ||
+                  sidebar === 'base') && (
+                  <div className="ftoolbar" data-testid="tree-toolbar">
+                    {sidebar !== 'files' && (
+                      <span className="seg">
+                        <button
+                          type="button"
+                          className={fileView === 'tree' ? 'on' : ''}
+                          onClick={() => setFileView('tree')}
+                          title="Folders as a tree"
+                          data-testid="view-tree"
+                        >
+                          Tree
+                        </button>
+                        <button
+                          type="button"
+                          className={fileView === 'list' ? 'on' : ''}
+                          onClick={() => setFileView('list')}
+                          title="Flat list"
+                          data-testid="view-list"
+                        >
+                          List
+                        </button>
+                      </span>
+                    )}
+                    <span className="sp" />
+                    {(sidebar === 'files' || fileView === 'tree') && (
+                      <>
+                        {sidebar !== 'files' && (
+                          <button
+                            type="button"
+                            className="btn icon sm ghost"
+                            title="Expand all folders"
+                            aria-label="Expand all folders"
+                            onClick={() => sendTreeCmd('expand')}
+                            data-testid="expand-all"
+                          >
+                            <Icon name="expandall" size="s" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn icon sm ghost"
+                          title="Collapse all folders"
+                          aria-label="Collapse all folders"
+                          onClick={() => sendTreeCmd('collapse')}
+                          data-testid="collapse-all"
+                        >
+                          <Icon name="collapseall" size="s" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
                 {sidebar === 'changes' && (
                   <>
                     {status.clean && (
@@ -819,7 +896,11 @@ export function ReviewTab({
                         onKeyDown={(e) => {
                           if (e.key === 'ArrowDown' || e.key === 'Enter') {
                             e.preventDefault();
-                            (document.querySelector('[data-testid=file-row]') as HTMLElement | null)?.focus();
+                            (
+                              document.querySelector(
+                                '[data-tree-row],[data-testid=file-row]',
+                              ) as HTMLElement | null
+                            )?.focus();
                           }
                         }}
                       />
@@ -830,6 +911,7 @@ export function ReviewTab({
                       </div>
                     )}
                     <ChangesList
+                      tree={fileView === 'tree'}
                       filter={fq}
                       status={status}
                       staged={staged.files}
@@ -844,7 +926,14 @@ export function ReviewTab({
                   </>
                 )}
                 {sidebar === 'base' && baseRef && (
-                  <BaseList base={baseRef} files={baseDiff.files} sel={sel} onSelect={setSel} />
+                  <BaseList
+                    tree={fileView === 'tree'}
+                    filter={fq}
+                    base={baseRef}
+                    files={baseDiff.files}
+                    sel={sel}
+                    onSelect={setSel}
+                  />
                 )}
                 {sidebar === 'files' && <FileBrowser selected={browsePath} onOpen={setBrowsePath} />}
               </div>
