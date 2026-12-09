@@ -5,6 +5,23 @@ import { isNotImplemented, useEvent, useRpc } from '../../api/hooks.ts';
 import { useApp } from '../../state/app.tsx';
 import { mergeBack } from './mergeBack.ts';
 
+/** git's own wording is accurate but doesn't say what to do: translate the two common stops. */
+function mergeStoppedMessage(wt: WorktreeInfo, raw: string): string {
+  const base = wt.baseBranch ?? 'the base branch';
+  if (/would be overwritten by merge/i.test(raw)) {
+    const files = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^\S+\.\w+$/.test(l) && !l.endsWith(':'));
+    const list = files.length ? ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? ', …' : ''})` : '';
+    return `Not merged: ${base} has uncommitted changes to the same files${list}. Commit or stash them in Code review, then merge ${wt.branch} again.`;
+  }
+  if (/CONFLICT|Automatic merge failed/i.test(raw)) {
+    return `Merge of ${wt.branch} into ${base} has conflicts: resolve them in Code review.`;
+  }
+  return `Merge stopped: ${raw}`;
+}
+
 /** Worktrees of the current repo (main checkout first), refreshed on git and session changes. */
 export function useWorktrees(repoId: string | undefined) {
   const rpc = useRpc('worktree.list', repoId ? { repoId } : null);
@@ -60,7 +77,7 @@ export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
         toast(
           r.merge.ok
             ? `Merged ${wt.branch} into ${wt.baseBranch}${r.committed ? ' (committed its changes first)' : ''}`
-            : `Merge stopped: ${r.merge.stderr.trim() || r.merge.stdout.trim() || r.merge.command}`,
+            : mergeStoppedMessage(wt, r.merge.stderr.trim() || r.merge.stdout.trim() || r.merge.command),
           r.merge.ok ? 'info' : 'error',
         );
         reload?.();

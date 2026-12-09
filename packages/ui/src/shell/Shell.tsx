@@ -99,7 +99,7 @@ export function Shell() {
       <UpdatePrompt />
       <QuitModal />
       {toastMsg && (
-        <div className={`toast app ${toastMsg.level}`} role="status">
+        <div className={`toast app ${toastMsg.level}`} role={toastMsg.level === 'error' ? 'alert' : 'status'}>
           {toastMsg.text}
         </div>
       )}

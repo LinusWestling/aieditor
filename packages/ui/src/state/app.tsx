@@ -67,7 +67,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const toast = useCallback((text: string, level: 'info' | 'error' = 'info') => {
     setToast({ text, level });
-    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 5000);
+    // Long messages (a git error with advice) need longer than one glance; errors stay a bit longer than news.
+    const ms = Math.min(15000, Math.max(level === 'error' ? 7000 : 4500, text.length * 60));
+    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), ms);
   }, []);
 
   const value: AppState = { api, conn, repo, setRepo, tab, setTab, theme, setTheme, toast, toastMsg };
