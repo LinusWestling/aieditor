@@ -517,3 +517,26 @@ describe('hub.handoff (D35)', () => {
     expect(first.text).toContain('Summary from the user:\nFix the two typecheck errors.');
   });
 });
+
+describe('hub in the real daemon', () => {
+  it('mounts the endpoint and launches the shim with the listening port', async () => {
+    const { startDaemon } = await import('../src/daemon.ts');
+    const { hubRuntimeFor } = await import('../src/modules/hub/index.ts');
+    const d = await startDaemon({
+      ...configFromEnv([], {}),
+      port: 0,
+      dataDir: await tempDir(),
+      uiDir: null,
+      quiet: true,
+    });
+    cleanups.push(() => d.stop());
+    const rt = hubRuntimeFor(d.ctx)!;
+    const launch = rt.launchFor({ id: 'probe', origin: 'user' } as SessionSummary)!;
+    expect(launch.args).toContain(`http://127.0.0.1:${d.port}${HUB_HTTP_PATH}`);
+    const mcp = connect(launch);
+    // The probe session isn't in the registry, so tools refuse it, but MCP itself answers.
+    const init = await mcp.req('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    expect(init.result).toMatchObject({ serverInfo: { name: expect.stringMatching(/-hub$/) } });
+    expect((await mcp.tool('list_sessions', {})).isError).toBe(true);
+  });
+});
