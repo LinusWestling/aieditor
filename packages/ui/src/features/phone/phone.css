@@ -1,0 +1,32 @@
+/* W5: the companion PWA (D6). The wireframe .phone frame becomes the whole screen. */
+html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
+.phone.app{width:100%;height:100dvh;border-radius:0;box-shadow:none!important;padding-top:env(safe-area-inset-top)}
+.phone.app .ptabs{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.phone.app .ptabs>button{all:unset;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;font-weight:600;color:var(--text-3);width:76px;cursor:pointer;position:relative}
+.phone.app .ptabs>button.on{color:var(--ac-text)}
+.phone.app .ptabs>button .badge{position:absolute;top:-4px;right:18px;height:15px;min-width:15px;font-size:9px}
+.phone.app button.btn,.phone.app button.opt,.phone.app button.prow,.phone.app button.mi,.phone.app button.pus,.phone.app button.pmode,.phone.app button.card{font:inherit;color:inherit;text-align:left;border:0}
+.phone.app button.btn{border:var(--btn-bd)}
+.phone.app button.btn.ghost{border-color:transparent}
+.phone.app button.opt{border:1px solid var(--line);width:100%}
+.phone.app button.opt.on{border-color:var(--ac-line)}
+.phone.app button.prow,.phone.app button.card{width:100%;background:none}
+.phone.app button.card{background:var(--card,var(--sunk))}
+.pcenter{position:absolute;inset:0;padding:var(--s6) var(--s5);display:flex;flex-direction:column;justify-content:center;gap:var(--s4);text-align:center;overflow:auto}
+.pscroll{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+.pscroll.pad{padding:var(--s2) var(--s4) var(--s4);display:flex;flex-direction:column;gap:var(--s3)}
+.pstream.scroll{justify-content:flex-start;overflow:auto}
+.pstream.scroll>:first-child{margin-top:auto}
+.codein{font:600 22px var(--mono);letter-spacing:.08em;height:52px;justify-content:center;text-align:center}
+.codein input{text-align:center;letter-spacing:.08em}
+.pcmp textarea{all:unset;flex:1;min-width:0;min-height:20px;max-height:120px;padding:9px 14px;border-radius:19px;background:var(--sunk);border:var(--sunk-bd);font-size:var(--t-md);color:var(--text);white-space:pre-wrap;overflow:auto}
+.pcmp textarea::placeholder{color:var(--text-3)}
+.pdiff .ln>span{white-space:pre-wrap;word-break:break-word}
+.pdiff{font-size:12px}
+.ptoast{position:absolute;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));width:auto;z-index:25}
+.phone .sheet{padding-bottom:max(var(--s6),env(safe-area-inset-bottom))}
+.phone .veil{z-index:19}
+.pdev{flex:1;min-height:0;border-radius:var(--r3);overflow:hidden;background:#fff;border:1px solid var(--line)}
+.pdev iframe{width:100%;height:100%;border:0;display:block}
+.plog{height:116px;overflow:auto;padding:var(--s2) var(--s3);font:11px/1.5 var(--mono);white-space:pre-wrap;color:var(--text-2)}
+.pviewer{position:absolute;inset:0;overflow:auto;touch-action:pan-x pan-y pinch-zoom}

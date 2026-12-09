@@ -24,25 +24,32 @@ const MIME: Record<string, string> = {
  * CSP for the app origin. Dev-server previews are NOT served from this origin (they get their
  * own port/origin, see ARCHITECTURE "Remote origin isolation"), so 'self' never includes them.
  */
-const CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "media-src 'self' blob:",
-  "connect-src 'self'",
-  "frame-ancestors 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  // Dev-server previews live on their own loopback origins (one port each); remote origins come from W5.
-  'frame-src http://127.0.0.1:* http://localhost:*',
-].join('; ');
+const cspFor = (frameExtra: string | null): string =>
+  [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    // Dev-server previews live on their own loopback origins (one port each); remote origins come from W5.
+    `frame-src http://127.0.0.1:* http://localhost:*${frameExtra ? ` ${frameExtra}` : ''}`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+  ].join('; ');
+/** Files a browser must re-check on every load (the app shell, the service worker, the manifest). */
+const NO_STORE = new Set(['index.html', 'sw.js']);
 
 export interface HttpDeps {
   uiDir: string | null;
   policy: OriginPolicy;
   /** Extension point for modules (hooks, files, install page). Return true if handled. */
   routes: Array<(req: IncomingMessage, res: ServerResponse) => Promise<boolean> | boolean>;
+  /** Remote preview origin (W5), allowed as an iframe source for the phone's dev-server view. */
+  previewOrigin?: () => string | null;
 }
 
 export function createHttpHandler(deps: HttpDeps) {
@@ -64,11 +71,16 @@ export function createHttpHandler(deps: HttpDeps) {
       res.writeHead(405).end();
       return;
     }
-    await serveStatic(deps.uiDir, url.pathname, res);
+    await serveStatic(deps.uiDir, url.pathname, res, deps.previewOrigin?.() ?? null);
   };
 }
 
-async function serveStatic(uiDir: string | null, pathname: string, res: ServerResponse): Promise<void> {
+async function serveStatic(
+  uiDir: string | null,
+  pathname: string,
+  res: ServerResponse,
+  frameExtra: string | null,
+): Promise<void> {
   if (!uiDir) {
     res
       .writeHead(404, { 'content-type': 'text/plain' })
@@ -96,10 +108,14 @@ async function serveStatic(uiDir: string | null, pathname: string, res: ServerRe
   const headers: Record<string, string> = {
     'content-type': MIME[ext] ?? 'application/octet-stream',
     'content-length': String(st.size),
-    'cache-control': rel === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
+    'cache-control': NO_STORE.has(rel)
+      ? 'no-store'
+      : rel.startsWith('assets/')
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=3600',
   };
   if (ext === '.html') {
-    headers['content-security-policy'] = CSP;
+    headers['content-security-policy'] = cspFor(frameExtra);
     headers['x-frame-options'] = 'DENY';
   }
   res.writeHead(200, headers);

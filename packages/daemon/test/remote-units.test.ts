@@ -238,7 +238,7 @@ describe('push notifier', () => {
     expect(text).not.toContain('npm');
     expect(JSON.parse(text)).toMatchObject({
       web_push: 8030,
-      notification: { navigate: 'https://studio-mac.tail1234.ts.net/?session=s1' },
+      notification: { navigate: `https://studio-mac.tail1234.ts.net/?session=s1&req=${req.id}` },
     });
 
     live.add(paired?.deviceId as string);

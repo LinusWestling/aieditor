@@ -77,7 +77,12 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     appInfo,
   });
   const server: Server = createServer(
-    createHttpHandler({ uiDir: config.uiDir, policy, routes: ctx.httpRoutes }),
+    createHttpHandler({
+      uiDir: config.uiDir,
+      policy,
+      routes: ctx.httpRoutes,
+      previewOrigin: () => ctx.remote.previewOrigin,
+    }),
   );
   server.on('upgrade', (req, socket, head) => ws.handleUpgrade(req, socket, head));
 

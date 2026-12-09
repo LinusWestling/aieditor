@@ -46,7 +46,8 @@ export function approvalNote(req: PermissionRequest, s: SessionSummary | undefin
   return {
     title: `Approval needed · ${repo}`,
     body: `${label(s?.provider)} wants to ${WHAT[req.kind] ?? WHAT.other}${s ? ` in “${clip(s.title)}”` : ''}.`,
-    path: `/?session=${encodeURIComponent(req.sessionId)}`,
+    // `req` lets the phone say "already handled" when it was answered elsewhere (ph-stale).
+    path: `/?session=${encodeURIComponent(req.sessionId)}&req=${encodeURIComponent(req.id)}`,
     topic: req.id,
     ttl: 600, // an old approval push is stale anyway (ph-stale)
   };

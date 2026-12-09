@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import './design/tokens.css';
 import './design/components.css';
 import './design/app.css';
+import { hasDesktopToken } from './api/client.ts';
+import { PhoneApp } from './features/phone/PhoneApp.tsx';
 import { Shell } from './shell/Shell.tsx';
 import { AppProvider } from './state/app.tsx';
 import { desktop } from './state/desktop.ts';
@@ -12,12 +14,13 @@ import { applyTheme, getThemePref, watchSystemTheme } from './state/theme.ts';
 document.title = APP_NAME;
 if (desktop?.platform === 'darwin') document.documentElement.dataset.shell = 'mac';
 applyTheme(getThemePref());
+// A window with a desktop token (Electron, `npm run dev`) is the desktop UI; everything else is the
+// companion phone app (W5), which pairs and keeps its own device token.
+const desktopUi = hasDesktopToken();
 watchSystemTheme();
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
-    <AppProvider>
-      <Shell />
-    </AppProvider>
+    <AppProvider>{desktopUi ? <Shell /> : <PhoneApp />}</AppProvider>
   </StrictMode>,
 );
