@@ -20,7 +20,17 @@ import { ReviewBar, type View } from './ReviewBar.tsx';
 import { StashModal } from './StashModal.tsx';
 import { useDiffSet, useNarrow } from './useDiffSet.ts';
 import { useGit } from './useGit.ts';
-import { baseName, REVIEW_CMD, type ReviewCmd, sendReviewCmd, stateClass, stateLetter } from './util.ts';
+import {
+  baseName,
+  REVIEW_CMD,
+  REVIEW_OPEN,
+  type ReviewCmd,
+  type ReviewOpen,
+  sendReviewCmd,
+  stateClass,
+  stateLetter,
+  takeReviewOpen,
+} from './util.ts';
 import './review.css';
 import { WorktreeBanner } from '../../features/worktrees/WorktreeBanner.tsx';
 
@@ -114,6 +124,8 @@ export function ReviewTab({
   const [sidebar, setSidebar] = useState<Sidebar>('changes');
   const [view, setViewState] = useState<View>(readView);
   const [sel, setSel] = useState<Selection | null>(null);
+  // A request from another tab to open files on a side (see openInReview).
+  const [want, setWant] = useState<ReviewOpen | null>(takeReviewOpen);
   const [browsePath, setBrowsePath] = useState<string | null>(null);
   const [baseRef, setBaseRef] = useState<string | null>(null);
   const [modal, setModal] = useState<Modal>(null);
@@ -215,6 +227,29 @@ export function ReviewTab({
     const pick = sameFile ?? items[0];
     if (pick) setSel({ path: pick.path, side: pick.side });
   }, [items, sel, sidebar]);
+
+  // Open what another tab asked for: the first of its files on the requested side, else on the other side.
+  useEffect(() => {
+    const on = () => setWant(takeReviewOpen());
+    window.addEventListener(REVIEW_OPEN, on);
+    return () => window.removeEventListener(REVIEW_OPEN, on);
+  }, []);
+  useEffect(() => {
+    if (!want) return;
+    setScreen('review');
+    if (sidebar !== 'changes') {
+      setSidebar('changes');
+      return;
+    }
+    if (items.length === 0) return; // status not loaded yet
+    const find = (side?: string) =>
+      want.paths
+        .map((p) => items.find((x) => x.path === p && (side === undefined || x.side === side)))
+        .find((x) => x !== undefined);
+    const pick = find(want.side) ?? find();
+    if (pick) setSel({ path: pick.path, side: pick.side });
+    setWant(null);
+  }, [want, sidebar, items]);
 
   const file: GitDiffFile | undefined =
     sel === null

@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
+import { openInReview } from '../review/util.ts';
 import { Composer, type ComposerHandle } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import {
@@ -50,7 +51,7 @@ function changedFiles(items: ChatItem[]) {
     a += f.a;
     d += f.d;
   }
-  return { n: files.size, a, d };
+  return { n: files.size, a, d, paths: [...files.keys()] };
 }
 
 /** Tool calls that ran while the session was in Yolo (ag-yolo marks them "ran without asking"). */
@@ -101,6 +102,11 @@ export function Chat({
   const composer = useRef<ComposerHandle>(null);
   const label = PROVIDERS[s.provider].label;
   const files = useMemo(() => changedFiles(items), [items]);
+  // The agent's own change is in the working tree: open that side, not a staged change of the same file.
+  const review = (paths: string[]) => {
+    openInReview({ paths, side: 'unstaged' });
+    setTab('review');
+  };
   const yolo = useMemo(() => yoloSpans(items), [items]);
   const myPerms = perms.filter((p) => p.sessionId === s.id);
   const spawnReqs = useSpawnRequests(s.id);
@@ -244,7 +250,7 @@ export function Chat({
             ranUnasked={yolo.has(it.toolCall.id)}
             inWorktree={inWt}
             onRevert={(call, change) => setRevert({ call, change })}
-            onOpenReview={() => setTab('review')}
+            onOpenReview={() => review((it.toolCall.changes ?? []).map((c) => c.path))}
             onOpenChild={onSelect}
           />
         );
@@ -341,7 +347,7 @@ export function Chat({
           <button
             type="button"
             className="chip ag-chipbtn"
-            onClick={() => setTab('review')}
+            onClick={() => review(files.paths)}
             data-testid="files-pill"
           >
             <Icon name="file" size="s" />
