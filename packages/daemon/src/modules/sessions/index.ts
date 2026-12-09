@@ -5,9 +5,9 @@ import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
 import { AcpBackend } from '../agents/acp/backend.ts';
-import { fallbackLaunch } from '../agents/acp/launchFallback.ts';
 import { ACP_PROFILES } from '../agents/acp/profiles.ts';
 import type { LaunchSpec } from '../agents/backend.ts';
+import { launcherFor } from '../agents/launch.ts';
 import { runGit } from '../git/runner.ts';
 import { titleFrom } from './live.ts';
 
@@ -33,7 +33,7 @@ async function worktreePaths(repoPath: string): Promise<string[]> {
  */
 export function registerSessions(router: Router, ctx: DaemonContext, opts: SessionsModuleOptions = {}): void {
   const reg = ctx.sessions;
-  const resolveLaunch = opts.resolveLaunch ?? fallbackLaunch(ctx.settings);
+  const resolveLaunch = opts.resolveLaunch ?? launcherFor(ctx.settings);
   for (const profile of Object.values(ACP_PROFILES)) {
     reg.registerBackend(
       new AcpBackend(profile, {

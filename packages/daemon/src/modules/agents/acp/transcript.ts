@@ -52,7 +52,11 @@ export class Transcript {
   }
 
   /** End streaming items (turn ended or a user message arrives). */
+  /** Set by the session between session/cancel and the end of the turn. */
+  cancelling = false;
+
   endTurn(): void {
+    this.cancelling = false;
     if (this.#agentMsg) {
       const m = this.#agentMsg;
       this.sink.item('replace', { kind: 'agent', id: m.id, at: m.at, text: m.text });
@@ -195,7 +199,11 @@ export class Transcript {
     const call = { ...existing.call };
     if (f.title) call.title = f.title;
     if (f.kind) call.kind = mapKind(f);
-    if (f.status) call.status = STATUS[f.status] ?? call.status;
+    if (f.status) {
+      const next = STATUS[f.status] ?? call.status;
+      // After the user pressed Stop, CLIs report the interrupted call as failed: it was cancelled.
+      call.status = this.cancelling && next === 'failed' ? 'cancelled' : next;
+    }
     this.#applyFields(call, f);
     if (call.status === 'completed' || call.status === 'failed') call.endedAt ??= new Date().toISOString();
     existing.call = call;

@@ -44,6 +44,8 @@ export interface AcpDeps {
   appVersion: string;
   /** ms; tests shorten it. */
   timeouts?: { initialize?: number; kill?: number };
+  /** Env for probe / list processes (sessions get theirs from the registry). Default: ours minus CLAUDE*. */
+  env?: () => Record<string, string>;
 }
 
 const STDERR_TAIL = 8 * 1024;
@@ -185,6 +187,8 @@ export class AcpBackend implements AgentBackend {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
         subagents: {},
+        // We run terminal sign-in methods ourselves (ag-login-term: W3's drawer, or copy the command).
+        auth: { terminal: true },
       },
       // Honest client identity: Codex forwards it to OpenAI (research). The name comes only from APP_NAME.
       clientInfo: { name: APP_NAME, title: APP_NAME, version: this.#deps.appVersion },
@@ -211,7 +215,10 @@ export class AcpBackend implements AgentBackend {
       return base;
     }
     base.command = [launch.command, ...launch.args].join(' ');
-    const proc = this.#spawn(launch, os.tmpdir(), { ...processEnv(), ...(launch.env ?? {}) });
+    const proc = this.#spawn(launch, os.tmpdir(), {
+      ...(this.#deps.env?.() ?? processEnv()),
+      ...(launch.env ?? {}),
+    });
     try {
       const init = await withTimeout(
         proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
@@ -259,7 +266,7 @@ export class AcpBackend implements AgentBackend {
 
   async listExternal(cwd: string): Promise<ExternalSession[]> {
     const launch = await this.launch();
-    const proc = this.#spawn(launch, cwd, { ...processEnv(), ...(launch.env ?? {}) });
+    const proc = this.#spawn(launch, cwd, { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) });
     try {
       const init = await withTimeout(
         proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
@@ -314,6 +321,7 @@ export class AcpBackend implements AgentBackend {
     try {
       await session.open(this.#initParams(), this.#deps.timeouts?.initialize ?? 30_000);
     } catch (e) {
+      session.abandon();
       await proc.kill();
       throw classifyStartError(e, proc);
     }
@@ -323,7 +331,10 @@ export class AcpBackend implements AgentBackend {
 
 function processEnv(): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) out[k] = v;
+  for (const [k, v] of Object.entries(process.env)) {
+    // Same rule as session children: a parent Claude session's vars never reach a CLI.
+    if (v !== undefined && !k.startsWith('CLAUDE')) out[k] = v;
+  }
   return out;
 }
 
@@ -357,6 +368,7 @@ export function classify(e: unknown): ErrorClass {
   }
   const retry = Number(data?.retryAfter ?? data?.retry_after ?? data?.retryAfterSec);
   if (
+    code === -32003 ||
     kind === 'quota' ||
     kind === 'usage_limit' ||
     /usage limit|quota (exceeded|reached)|limit reached/i.test(msg)
@@ -405,6 +417,13 @@ function permDetail(call: AcpPermissionParams['toolCall'], cwd: string): Permiss
 type Turn = { text: string; resolve: () => void; reject: (e: unknown) => void };
 
 /** One live ACP session: the parent plus any sub-agent children the CLI starts. */
+interface RateMeta {
+  status?: number | string;
+  retryAfterSec?: number;
+  attempt?: number;
+  maxAttempts?: number;
+}
+
 export class AcpSession implements BackendSession {
   #backend: AcpBackend;
   #proc: AgentProcess;
@@ -427,6 +446,8 @@ export class AcpSession implements BackendSession {
   #busy = false;
   #closing = false;
   #replaying = false;
+  /** auth/status_update said "unauthenticated" during the current turn. */
+  #authLost = false;
 
   constructor(
     backend: AcpBackend,
@@ -564,7 +585,8 @@ export class AcpSession implements BackendSession {
       this.#root.endTurn();
       this.#resolvePending('cancelled');
       if (this.#proc.running && !this.#closing) {
-        const c = classify(e);
+        const c = this.#authLost ? { code: 'auth-expired' as const } : classify(e);
+        this.#authLost = false;
         const msg = e instanceof Error ? e.message : String(e);
         const failure = Object.assign(new Error(msg), { failure: c });
         turn.reject(failure);
@@ -578,6 +600,7 @@ export class AcpSession implements BackendSession {
   async cancel(): Promise<void> {
     for (const t of this.#queue.splice(0))
       t.reject(Object.assign(new Error('cancelled'), { cancelled: true }));
+    if (this.#busy && this.#root) this.#root.cancelling = true;
     this.#proc.peer.notify('session/cancel', { sessionId: this.#acpId });
     this.#resolvePending('cancelled');
   }
@@ -634,6 +657,11 @@ export class AcpSession implements BackendSession {
     void this.prompt(text).catch(() => {});
   }
 
+  /** open() failed: the registry reports the start error, so the kill that follows is not a crash. */
+  abandon(): void {
+    this.#closing = true;
+  }
+
   async close(): Promise<void> {
     this.#closing = true;
     this.#resolvePending('cancelled');
@@ -661,7 +689,9 @@ export class AcpSession implements BackendSession {
     if (method === 'auth/status_update') {
       const s = params as AcpAuthStatus;
       if (s?.state === 'unauthenticated') {
-        this.#sink.item('append', sys('warn', 'The CLI reports it is signed out.', 'auth-expired'));
+        // Mid-turn the failing prompt brings the sign-in card; only an idle sign-out needs its own line.
+        if (this.#busy) this.#authLost = true;
+        else this.#sink.item('append', sys('warn', 'The CLI reports it is signed out.', 'auth-expired'));
       }
     }
   }
@@ -706,10 +736,48 @@ export class AcpSession implements BackendSession {
       case 'usage_update':
         t.sink.usage(u);
         return;
+      case 'session_info_update': {
+        const title = (u as { title?: string | null }).title;
+        if (title && t === this.#root) t.sink.info({ title });
+        return;
+      }
+      case 'current_mode_update': {
+        const native = (u as { currentModeId?: string }).currentModeId;
+        const row = this.#backend.profile.modes.find((m) => m.native === native);
+        if (row && t === this.#root) t.sink.info({ mode: row.mode });
+        return;
+      }
+      case 'agent_message_chunk': {
+        // A CLI retrying a 429 on its own says so on a message chunk (_meta.rateLimit); show ag-rate.
+        const rl = (u as { _meta?: { rateLimit?: RateMeta } })._meta?.rateLimit;
+        if (rl) {
+          this.#rateNotice(t, u, rl);
+          return;
+        }
+        if (this.#replaying && t === this.#root && !this.#opts.replayHistory) return;
+        t.apply(u);
+        return;
+      }
       default:
         if (this.#replaying && t === this.#root && !this.#opts.replayHistory) return;
         t.apply(u);
     }
+  }
+
+  #rateNotice(t: Transcript, u: AcpSessionUpdate, rl: RateMeta): void {
+    if (this.#replaying) return;
+    if (rl.status !== 429) {
+      // "retrying now": the card stops counting down.
+      t.sink.state('running');
+      return;
+    }
+    const raw = (u as { content?: { text?: string } }).content?.text?.trim() || '429 Too Many Requests';
+    const msg = raw.split('\n')[0] ?? raw;
+    const sec = Math.max(1, Number(rl.retryAfterSec) || 15);
+    const at = new Date(Date.now() + sec * 1000).toISOString();
+    const attempt = rl.attempt && rl.maxAttempts ? ` · attempt ${rl.attempt} of ${rl.maxAttempts}` : '';
+    t.sink.item('append', sys('warn', `${msg}\nretrying at ${at}${attempt} · cli retries`, 'rate-limited'));
+    t.sink.state('waiting', `retrying in ${sec} s`);
   }
 
   async #onRequest(method: string, params: unknown): Promise<unknown> {

@@ -241,6 +241,8 @@ export function RateCard({ s, text, active }: { s: SessionSummary; text: string;
   const info = rest.join(' ');
   const at = /retrying at (\S+)/.exec(info)?.[1];
   const attempt = /attempt (\d+ of \d+)/.exec(info)?.[1];
+  // The CLI retries on its own schedule; only Stop makes sense then.
+  const cliRetries = /cli retries/.test(info);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!active) return;
@@ -270,15 +272,19 @@ export function RateCard({ s, text, active }: { s: SessionSummary; text: string;
       </div>
       {active && (
         <div className="bd acts">
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              api.call('session.retry', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'))
-            }
-          >
-            Retry now
-          </button>
+          {cliRetries ? (
+            <span className="t2 sm">{label} retries on its own.</span>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                api.call('session.retry', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'))
+              }
+            >
+              Retry now
+            </button>
+          )}
           <button
             type="button"
             className="btn ghost"

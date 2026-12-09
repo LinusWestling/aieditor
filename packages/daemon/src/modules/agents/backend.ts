@@ -95,6 +95,11 @@ export interface BackendSink {
   /** Sink for a child created by `subSession`. */
   childSink(childSessionId: string): BackendSink;
   externalId(id: string): void;
+  /**
+   * The CLI renamed the session (ACP session_info_update) or switched its own mode (current_mode_update,
+   * e.g. after plan approval). The registry keeps a title the user typed.
+   */
+  info(patch: { title?: string; mode?: ApprovalMode }): void;
   usage(raw: unknown): void;
   exited(code: number | null, error?: string): void;
 }

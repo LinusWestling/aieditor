@@ -45,6 +45,8 @@ interface Persisted {
   pendingPrompt?: string;
   /** Notes for the agent, prepended to the next prompt (e.g. "your edit was reverted"). */
   notes?: string[];
+  /** The user named this session; the CLI's own title (session_info_update) does not replace it. */
+  userTitle?: boolean;
 }
 
 interface Entry extends Persisted {
@@ -161,6 +163,7 @@ export class LiveSessionRegistry implements SessionRegistry {
       const p: Persisted = { summary: e.summary, items: e.items };
       if (e.pendingPrompt) p.pendingPrompt = e.pendingPrompt;
       if (e.notes?.length) p.notes = e.notes;
+      if (e.userTitle) p.userTitle = true;
       await writeJson(path.join(this.#dir, `${id}.json`), p).catch((err) =>
         this.#deps.log.error('saving session failed', { id, error: String(err) }),
       );
@@ -339,6 +342,15 @@ export class LiveSessionRegistry implements SessionRegistry {
         if (e.summary.externalId !== id) this.#update(e, { externalId: id });
       },
       usage: (raw) => this.#usage?.(e.summary, raw),
+      info: ({ title, mode }) => {
+        if (e.closing) return;
+        const patch: Partial<SessionSummary> = {};
+        if (title?.trim() && !e.userTitle && title.trim() !== e.summary.title)
+          patch.title = title.trim().slice(0, 120);
+        // The CLI switched itself (plan approved, …). Yolo only ever comes from the user's confirm.
+        if (mode && mode !== e.summary.mode && mode !== 'yolo') patch.mode = mode;
+        if (Object.keys(patch).length) this.#update(e, patch);
+      },
       exited: (code, error) => this.#exited(e, code, error),
     };
   }
@@ -433,7 +445,12 @@ export class LiveSessionRegistry implements SessionRegistry {
       createdAt: t,
       updatedAt: t,
     };
-    const e: Entry = { summary, items: [], index: new Map() };
+    const e: Entry = {
+      summary,
+      items: [],
+      index: new Map(),
+      ...(req.title?.trim() ? { userTitle: true } : {}),
+    };
     this.#entries.set(summary.id, e);
     this.#deps.bus.emit('session.created', summary);
     if (mode === 'yolo')
