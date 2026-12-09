@@ -8,11 +8,22 @@ import { useUsage } from '../usage/useUsage.ts';
 /** What the person should do next for one backend. */
 export type ConnectState = 'ok' | 'missing' | 'signed-out' | 'expired' | 'unknown' | 'no-cli-login';
 
+/** What to run (or where to go) to get each backend. The ACP adapters are separate packages (research/acp-agents.md). */
+export const INSTALL_BACKEND: Record<BackendId, string> = {
+  'claude-native': 'npm install -g @anthropic-ai/claude-code',
+  'claude-acp': 'npm install -g @agentclientprotocol/claude-agent-acp',
+  'codex-acp': 'npm install -g @agentclientprotocol/codex-acp',
+  'antigravity-acp': 'https://antigravity.google (download Antigravity CLI)',
+  'gemini-cli-acp': 'npm install -g @google/gemini-cli',
+  'kimi-acp': 'npm install -g @moonshot-ai/kimi-code',
+};
+
+/** The provider's usual install (the Agent picker shows it). */
 export const INSTALL: Record<ProviderId, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  codex: 'npm install -g @openai/codex',
-  gemini: 'npm install -g @google/gemini-cli',
-  kimi: 'npm install -g @moonshot-ai/kimi-code',
+  claude: INSTALL_BACKEND['claude-native'],
+  codex: INSTALL_BACKEND['codex-acp'],
+  gemini: INSTALL_BACKEND['gemini-cli-acp'],
+  kimi: INSTALL_BACKEND['kimi-acp'],
 };
 
 /** Short backend names for the lists. */
@@ -155,8 +166,8 @@ export function ConnectButtons({
         <button
           type="button"
           className="btn sm"
-          title={INSTALL[info.provider]}
-          onClick={() => connect.copy(INSTALL[info.provider], 'Install command')}
+          title={INSTALL_BACKEND[info.backend]}
+          onClick={() => connect.copy(INSTALL_BACKEND[info.backend], 'Install command')}
         >
           <Icon name="copy" size="s" />
           Install
