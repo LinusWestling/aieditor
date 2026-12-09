@@ -118,10 +118,12 @@ describe('daemon over WebSocket', () => {
       error: { code: 'not_found' },
     });
     expect(await c.call('git.nope')).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    expect(await c.call('hub.spawn.list', {})).toMatchObject({
+    // Any method whose module hasn't landed yet (W7 owns usage).
+    expect(await c.call('usage.snapshot', {})).toMatchObject({
       ok: false,
       error: { code: 'not_implemented' },
     });
+    expect(await c.call('hub.spawn.list', {})).toMatchObject({ ok: true, result: [] });
     expect(await c.call('repo.open', { path: dataDir })).toMatchObject({
       ok: false,
       error: { code: 'not_found' },
