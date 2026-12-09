@@ -1,0 +1,343 @@
+# {{APP_NAME}} architecture
+
+Phase 2a, 2026-12-08. The code lives in `aieditor/app` (git, branch `main`); since 2026-12-09 these docs live in its `docs/` folder. Decisions D1–D36 are in [DECISIONS.md](DECISIONS.md), research in [research/](research/), and the approved screens in [archive/wireframes/](archive/wireframes/). The parallel build plan is in [archive/WORKSTREAMS.md](archive/WORKSTREAMS.md).
+
+## 1. Process model
+
+```
+┌──────────────── Electron main (apps/desktop) ────────────────┐
+│ owns no product logic. Starts the daemon, shows the window.  │
+│ per-launch desktop token ──► daemon env + window URL #token  │
+└───────┬─────────────────────────────────────┬────────────────┘
+        │ utilityProcess.fork                 │ BrowserWindow (sandbox, contextIsolation)
+        ▼                                     ▼
+┌──────────── daemon (packages/daemon, Node) ──┐     ┌──── UI (packages/ui, React) ────┐
+│ 127.0.0.1:<random>                           │◄────┤ same bundle on desktop + phone  │
+│  HTTP: built UI, /api/health, /api/files/,   │ WS  │ talks only to /ws (+ signed     │
+│        /hooks/claude/, /install              │     │ file URLs)                      │
+│  WS /ws: RPC + events (one API, D8)          │     └─────────────────────────────────┘
+│  children: agent CLIs (ACP stdio / PTY),     │
+│  git, dev servers, tailscale serve /         │◄── phone PWA via tailscale serve or
+│  cloudflared, hub MCP shim                   │    cloudflared → 127.0.0.1 (D17, D21)
+└──────────────────────────────────────────────┘
+```
+
+- **One daemon per app launch.** Electron forks it as a utility process and passes `AIEDITOR_DESKTOP_TOKEN`, `AIEDITOR_DATA_DIR` (Electron `userData`), `AIEDITOR_UI_DIR` and `AIEDITOR_PORT=0`. The env names come from `APP_ENV_PREFIX` (D20). The daemon posts `{type:'ready', port}` and the window loads `http://127.0.0.1:<port>/#token=…`.
+- **Lifecycle (D14).** Quitting the app sends `shutdown` to the daemon and kills it. Everything the daemon started (agent CLIs, dev servers, the tunnel, PTYs) is its child process and must be stopped in the module's `stop()`. Nothing runs after quit (verified: one SIGTERM ends Electron and the daemon).
+- **Bind address.** The daemon always binds `127.0.0.1`. Remote access never binds a public interface. `tailscale serve` (foreground child, never `--bg`, never Funnel) or `cloudflared` proxies to loopback.
+- **Mock agents (dev/QA only).** With `AIEDITOR_MOCK_AGENTS=1`, every backend launches `packages/mock-agent` instead of the real CLI, through the same code path (§7).
+- **Development.** `npm run dev` runs the daemon from TS source (`node --conditions=development --watch`, Node 24 type stripping, port 4870) and Vite on 5173 with `/ws` and `/api` proxied. Vite injects that run's desktop token as `<meta name="dev-token">` in dev only. `npm run serve` runs the built daemon on 4871 and prints a `#token=` URL.
+- **Builds.** `tsc` emits JS for shared, daemon and desktop (incremental, `.tsbuildinfo`). Vite builds the UI. The packaged app will bundle the daemon in W7, and `node-pty` gets its one native rebuild for Electron's ABI in W3.
+
+## 2. Module map
+
+```
+packages/shared/src/            (no runtime deps besides zod; imported by every other package)
+  app.ts            APP_NAME, APP_ID, APP_ENV_PREFIX, REPO_CONFIG_DIR, HUB_MCP_NAME  (D20)
+  domain/git.ts     RepoInfo, GitStatus, GitDiffFile, GitOpResult, WorktreeInfo, FileContent …
+  domain/agents.ts  ProviderId, BackendId, PROVIDERS, ApprovalMode, ModeMapping, SessionSummary,
+                    ToolCall, ChatItem (incl. hub TASK/REPORT items marked untrusted)
+  domain/approvals.ts PermissionRequest/Resolution, SpawnRequest/Resolution, HubMessage, HUB_LIMITS
+  domain/usage.ts   ProviderUsage, UsageWindow (null = n/a, never estimated)
+  domain/system.ts  Preview, DevServer, Terminal, Remote/Pairing/Device, Push, Skills, Settings, AppInfo
+  methods.ts        METHODS: every RPC method → zod params + access ('device'|'desktop') + result type
+  events.ts         EventMap (topic → payload), DESKTOP_ONLY_TOPICS
+  protocol.ts       frames (hello/welcome/req/res/event), close codes, HTTP routes, PROTOCOL_VERSION
+
+packages/daemon/src/
+  main.ts           entry (Electron utility process or CLI)
+  daemon.ts         wires config → services → router → HTTP + WS
+  core/             config, router (access + validation), events bus, errors, log, paths (confinement), jsonFile
+  server/           http.ts (static UI + CSP + host check), ws.ts (hello/auth/RPC/fan-out), auth.ts (OriginPolicy, DeviceAuthority)
+  modules/index.ts  registers every module once (workstreams never edit it)
+  modules/repos     repo registry (ids, recent list)                         scaffold, done
+  modules/git       runner (argv only, no prompts, no optional locks), status  W1
+  modules/fs        light-editor file access                                W1
+  modules/worktrees worktree create/list/remove                             W4
+  modules/sessions  session registry, chat items, approval queue            W2
+  modules/agents    backend.ts contract; launch.ts resolveLaunch, real vs mock (W0); acp/ (W2); claude-native/ (W3)
+  modules/hub       hub MCP server + stdio shim, spawn approval             W4
+  modules/usage     per-provider usage readers                              W7
+  modules/preview   outputs + signed file URLs                              W6
+  modules/devserver run configs, processes, isolated preview proxy        W6
+  modules/terminal  node-pty drawer (desktop only)                          W3
+  modules/remote    tailscale/cloudflare, pairing, device tokens, web push  W5
+  modules/skills    shared skills                                           W7
+  modules/settings  settings.json                                           scaffold → W7
+
+packages/ui/src/
+  main.tsx, state/  AppProvider (api client, repo, tab, theme), theme.ts (D29), desktop.ts (preload bridge)
+  api/              ApiClient (typed call/on, reconnect, token sourcing), hooks (useRpc, useEvent)
+  design/           tokens.css + components.css + icons.ts copied verbatim from wireframes v2.1; Icon/Avatar; app.css (app frame + phone)
+  shell/            TopBar (repo/branch, 3 tabs, palette, terminal, remote, profile), RepoSwitcher, ProfileMenu
+  tabs/agent        W2   tabs/review  W1 (incl. BranchPill)   tabs/preview  W6
+  features/         terminal (W3) · remote, phone (W5) · palette, usage, settings, onboarding (W7)
+                    mount points already exist in TopBar/Shell, so workstreams don't edit the shell
+
+packages/mock-agent/ (W0) mock ACP agent + fake Claude TUI + scenarios + QA fixtures (dev/QA only, §7)
+apps/desktop/src/   main.ts (window, daemon, IPC: pickFolder, quit), preload.cts (sandboxed bridge)
+apps/desktop/electron-builder.yml   packaging placeholder (W7)
+```
+
+**Boundary rules.**
+- Modules talk through `DaemonContext` (config, bus, log, repos, settings) and the event bus. A module never imports another module's internals. The exceptions are the declared contracts: `agents/backend.ts`, the git runner (`modules/git/runner.ts`), and `core/paths.ts`.
+- New shared services go on `DaemonContext` in a small PR to `core/context.ts`. Only W2 (session registry) and W5 (device authority) are expected to add one.
+- Every client-visible type lives in `packages/shared`. The UI never imports from the daemon.
+
+## 3. Daemon API contract
+
+The whole API is typed in [`packages/shared/src/methods.ts`](../app/packages/shared/src/methods.ts) and [`events.ts`](../app/packages/shared/src/events.ts).
+
+**Transport.** There is one WebSocket at `/ws`, the same for the desktop and the phone (D8).
+1. The client sends `{type:'hello', protocol:1, token}` within 5 s. The token is never in the URL. A phone can send `pairing:{code, deviceName, kind}` instead.
+2. The daemon answers `{type:'welcome', role:'desktop'|'device', app}`, or closes with 4401 (unauthorized), 4400 (protocol) or 4410 (revoked).
+3. Requests are `{type:'req', id, method, params}`. Responses are `{type:'res', id, ok, result|error}`.
+4. Events are `{type:'event', topic, data, seq}`, sent only for topics the client subscribed to with `events.subscribe`.
+
+**Dispatch order** (`core/router.ts`), fixed and security-relevant:
+1. Is the method known?
+2. Does `access` allow this role?
+3. Do the params pass the zod schema? (`strict()`, so unknown keys are refused.)
+4. Run the handler.
+
+A method without a handler answers `not_implemented`, so the UI can ship ahead of a module.
+
+**Errors** are `{code, message, data?}` with these codes: `unauthorized`, `forbidden`, `bad_request`, `not_found`, `not_implemented`, `conflict`, `unsupported`, `git_failed`, `agent_failed`, `rate_limited` and `internal`. A handler throws `RpcFailure`. Any other exception becomes `internal`, and its details are only logged.
+
+**Method groups** (each method's access is in `methods.ts`):
+
+| Group | Methods | Phone (device) |
+|---|---|---|
+| app | `app.info`, `events.subscribe` | yes |
+| repos | `repo.recent/open/get/forget` | read only (`open`/`forget` desktop) |
+| git | `git.status/diff/log/show/branches/stash.list` · `git.commit/fetch/push` · `git.stage/unstage/discard/pull/checkout/branch.create/stash.*/merge/merge.abort/conflicts/resolve` | read + commit/fetch/push (D6); staging and history-changing ops desktop |
+| worktrees | `worktree.list/create/remove` | list |
+| fs | `fs.list/read/write` | read (no editor on phone, D6) |
+| agents | `agents.list`, `session.list/get/create/prompt/cancel/close/setMode/revertEdit/external.list/resume` | yes except revert/resume |
+| approvals | `permission.list/respond` | yes (D7) |
+| hub | `hub.spawn.list/respond`, `hub.autoDelegate.set`, `hub.handoff` | yes |
+| usage | `usage.snapshot/refresh` | yes |
+| preview | `preview.list/url`, `devserver.configs/saveConfigs/state/start/stop/logs` | yes except `saveConfigs` |
+| terminal | `terminal.list/open/write/resize/close` | **never** (D15) |
+| remote | `remote.status/enable/disable`, `pairing.start`, `devices.list/revoke`, `push.vapidKey/subscribe/unsubscribe` | status + own push only |
+| settings | `settings.get/set`, `skills.list` | read only |
+
+**Events:**
+- `repo.updated`, `git.changed`, `fs.changed`
+- `session.created/updated/removed/item`, `toolcall.updated`
+- `permission.requested/resolved`
+- `hub.spawnRequested/spawnResolved/message`
+- `usage.updated`
+- `preview.output`, `devserver.state/log`
+- `terminal.opened/data/exit` (desktop only)
+- `remote.status`, `settings.changed`
+
+**HTTP routes** (`protocol.ts`): `/api/health` (no auth, no data), `/api/files/` (signed, short-lived, path-scoped URLs, W6), `/hooks/claude/` (loopback only plus a per-session token, W3), `/install` (the PWA install page from the QR, W5). Modules add routes through the `routes` hook in `server/http.ts`.
+
+**Versioning.** `PROTOCOL_VERSION = 1`. A breaking change bumps it, and the daemon refuses a mismatched hello. This matters because an installed phone PWA can be older than the desktop.
+
+## 4. Security model
+
+Threats: the remote route is internet- or tailnet-facing (D1, D17). Agent CLIs run arbitrary code. Agents can message each other (D23). A dev server runs untrusted app code. A malicious web page in the user's own browser can try to reach loopback.
+
+### 4.1 Clients, tokens and device pairing (D2, D17)
+- **Desktop token.** Electron makes 32 random bytes per launch. The token exists only in Electron's memory, the daemon env and the renderer's `sessionStorage`. It reaches the UI in the URL *fragment*, which is never sent over HTTP, and the UI removes it with `history.replaceState`. Role `desktop`.
+- **Device tokens** (W5).
+  - On the desktop, `pairing.start` (desktop-only) creates a one-time code: about 8 characters, valid for 5 minutes, single use, with at most 5 failed attempts per code.
+  - The QR opens `/install`, which carries **no token**: the iOS Home Screen app has its own storage, so the code is entered or scanned *inside* the installed PWA.
+  - On success the daemon returns a 256-bit device token once in `welcome.deviceToken`. It stores only its SHA-256 hash in `<dataDir>/devices.json` (mode 0600, written atomically). Role `device`.
+  - `devices.revoke` deletes the hash and closes live sockets with 4410 (`WsServer.dropDevice`).
+- **Comparison.** `secretEquals` (SHA-256, then `timingSafeEqual`).
+- **Remote provider auth is a second layer, not the only one.** Cloudflare Access (owner's email) or Tailscale identity sits in front, and the device token is still required (D2: defence in depth). `Tailscale-User-Login` headers may be logged but are never trusted on their own.
+- **Brute force.** The daemon counts failed hellos per remote client and backs off. Behind a proxy every peer is 127.0.0.1, so the limiter keys on pairing code plus forwarded identity. Owner: W5.
+
+### 4.2 Loopback hardening (done in the scaffold)
+- **Host header allow-list** on every HTTP request and WS upgrade: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and configured remote origins. This stops DNS rebinding. Anything else gets 421 or 403.
+- **Origin allow-list** on the WS upgrade. A browser page on any other origin cannot open `/ws`, even with a stolen token (test: `daemon.test.ts` "rejects a cross-site Origin"). Dev adds `http://localhost:5173` through `AIEDITOR_ALLOWED_ORIGINS`.
+- **App-origin CSP:**
+  - `default-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+  - Also `nosniff`, `no-referrer` and `X-Frame-Options: DENY`.
+- **Path confinement.** Every client-supplied path goes through `resolveInside()`. It refuses absolute paths, `..`, NUL and symlinks that escape the checkout. Clients name repos only by id, so a phone can never point the daemon at an arbitrary folder (`repo.open` is desktop-only).
+- **Git** always runs with an argv array, never a shell, and with:
+  - `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `core.fsmonitor=false`, `LC_ALL=C`
+  - ref params validated: no leading `-`, so no option injection.
+- **Electron:**
+  - `sandbox`, `contextIsolation`, no `nodeIntegration`
+  - the preload exposes only `platform`, `pickFolder` and `quit`
+  - navigation away from the daemon origin is blocked; external links open in the OS browser
+  - single-instance lock.
+
+### 4.3 PTY input gate (Claude native mode, D22; W3)
+From [research/claude-native-mode.md](research/claude-native-mode.md#3-injecting-a-prompt). The daemon is the only writer of a phone or UI prompt into the PTY, and it must:
+1. **Never write while a dialog may be open.** That covers a pending `PermissionRequest` or `Elicitation`, `AskUserQuestion`, plan approval, trust or startup dialogs, and slash-command panels. Hooks don't announce all of these, so W3 also keeps a screen-state check from a headless terminal emulator (xterm-headless) and refuses when unsure. Pasted text plus Enter with a dialog open was observed to **approve the pending command**.
+2. **Strip control characters**, including ESC, which could end the bracketed paste early. Keep `\n` and tab.
+3. **Prefix a space** if the text starts with `!` or `/`. `!` ran as a shell command with no prompt. Exception: the desktop user typing in the terminal drawer itself.
+4. **Stash or refuse** if the input box isn't empty (draft and paste merge).
+5. **Confirm delivery** by the matching `UserPromptSubmit` hook within a few seconds. Otherwise report the failure and don't retry blindly.
+6. **Deliver** with bracketed paste (`ESC[200~ … ESC[201~` + `\r`), never as plain keystrokes, which truncate. For long text, first type one short plain line so the model doesn't treat it as reference paste (unverified effect).
+7. **Hub messages never go through the keyboard.** They go through the `asyncRewake` hook, labelled as hook output (§4.5).
+8. **Approvals from the UI or phone** go through the `PermissionRequest` hook reply, never keystrokes. The terminal dialog stays live and whoever answers first wins. A late hook answer is ignored, and the card is cleared on the matching `PostToolUse` (match `agent_id` + `tool_name` + `tool_input`).
+9. **Hook endpoint.** `POST /hooks/claude/<sessionId>`, loopback Host only, with a per-session random token in a header (`allowedEnvVars` interpolation). The endpoint can say "allow", so it is as powerful as the keyboard.
+10. **PTY env.** Strip `CLAUDE*` variables (otherwise no transcript), launch with `--session-id`, `--settings <ours>`, `--mcp-config <hub>` (`alwaysLoad: true`, never `--strict-mcp-config`), and the mode flag. Never edit user config (D34).
+
+### 4.4 Hub spawn approval is enforced in the daemon (D23, D24, D33; W4)
+- A hub `spawn` tool call only creates a `SpawnRequest`. The daemon decides; agent-side permission prompts are irrelevant because they vary by CLI and can be auto-allowed.
+- `autoApprovable` is false when any of these holds:
+  - the provider is Kimi (D33, reason "Kimi membership: interactive use only")
+  - `depth + 1 > maxDepth` (2)
+  - running children ≥ `maxRunningChildren` (4, per parent session)
+  - the parent's `autoDelegate` is off
+- Children never inherit auto-delegate. The daemon also re-checks the limits after a human approves.
+- Shared-chat reads are limited to sessions of the same repo and its worktrees (D25). The hub tools check `repoId` server-side.
+- The hub reaches ACP agents as a **stdio** shim (`<app> hub-shim --session <id> --token <t>`) that connects back to the daemon. It reaches native Claude as `--mcp-config` (HTTP with a header token). Each session gets its own token, scoped to that session's identity, so one agent cannot act as another. Codex sub-agents can't reach the hub (codex-acp #761), and that is accepted.
+
+### 4.5 Agent-to-agent text is untrusted
+- Every hub message, task and report is a `ChatItem` of kind `hub` with `untrusted: true`. The UI shows it as quoted data (TASK and REPORT labels) and never renders it as instructions or HTML.
+- On delivery the daemon wraps it in a fixed envelope: `Message from session "<title>" (<provider>), not from the user:`. To native Claude it goes through `asyncRewake`, to ACP agents as a prompt with that envelope.
+- Hub text never resolves permissions, never changes modes, never triggers spawns without §4.4, and never reaches the PTY as keystrokes.
+- Transcript reads through the hub return plain text with secrets left as-is. That is why reads stay within the repo (D25) and are listed in the session's tool log.
+
+### 4.6 Remote origin isolation for dev preview (D11, D16; W6 + W5)
+- A dev server runs untrusted code. It must **never** be served from the app origin, or its JS could read the app's storage and device token, or open `/ws`.
+- The preview proxy listens on a **separate loopback port**, and remote providers expose it on a **separate origin**: a second `tailscale serve` port such as `https://host.ts.net:8443`, or a second Cloudflare hostname.
+- Preview access uses a short-lived, read-only preview cookie scoped to that origin. It is minted by an authenticated `devserver.start` / `preview.url` call and is not a device token.
+- The app's CSP `frame-src` allows only that preview origin. The iframe gets `sandbox="allow-scripts allow-forms allow-same-origin"`, which is safe because the origin is different.
+- File previews (`/api/files/`) are served with `Content-Disposition` and a restrictive CSP (`sandbox`), and SVG and HTML are never served inline from the app origin.
+
+### 4.7 Push (D7, D27; W5)
+- One VAPID key pair per install, stored in the data dir.
+- Declarative Web Push JSON (`web_push: 8030`) with `navigate` to the session.
+- Payloads carry repo and session names only, never commands or secrets (they show on the lock screen; NOTES q18).
+- A short `TTL` and a `Topic` per request id. Delete the subscription on 410.
+- The UI re-checks `getSubscription()` on every launch.
+
+## 5. Approval-mode mapping per agent (D9, D34)
+
+The app modes are **Ask all · Accept edits (default) · Plan · Yolo**. They are applied only at launch (flag or env) or with ACP `session/set_mode` / config options. CLI config files are never edited. Switching to yolo needs `confirmYolo: true`, which the daemon checks.
+
+| Backend | Ask all | Accept edits (default) | Plan | Yolo | Honest gap shown in UI |
+|---|---|---|---|---|---|
+| claude-native | `--permission-mode default` | `--permission-mode acceptEdits` | `--permission-mode plan` | `--permission-mode bypassPermissions` | also auto-runs in-scope `mkdir rm mv cp sed` |
+| claude-acp | mode `default` | `acceptEdits` | `plan` | `bypassPermissions` | same; adapter defaults to `auto`, so always set it |
+| codex-acp | `read-only` (asks for writes) | `workspace-write` | n/a: greyed out, "no plan mode over ACP" | `agent-full-access` | sandboxed shell runs unasked |
+| gemini-cli-acp | `default` | `autoEdit` | `plan` | `yolo` | `web_fetch` unasked; privileged modes refused in untrusted folders |
+| antigravity-acp | Allow/Deny default † | `accept-edits` † | † | † | sandboxed shell unasked; open deny-rule bug (#2339) |
+| kimi-acp | n/a (no stricter mode than `default`) | `default` | `plan` | `yolo` | web fetch/search and `Agent` unasked; Windows edits prompt (daemon may auto-answer `allow_once` for in-repo edits) |
+
+† = unverified over ACP; read modes from config options at runtime and fall back to the greyed state. The table lives in code as `ModeMapping[]` per backend in `agents.list` (W2), shown in `st-approvals` and `ag-mode`.
+
+## 6. Usage data sources per agent (D30, D35; W7)
+
+Only what a CLI reports is shown. A missing value is `null`, which shows as "n/a", and nothing is estimated.
+
+| Backend | Rate windows (session %, weekly %, reset) | Context | Spend | Source / note |
+|---|---|---|---|---|
+| claude-native | yes | yes | API-key only | Status-line JSON has 5-h and 7-day limits and context %. Our `--settings` statusLine would replace the user's own, so W7 chains to the user's status line command (run it, then pass its output through) or uses hooks + transcript `usage` and `cost-state` records. Spike first. |
+| claude-acp | via adapter usage updates if present | yes (`usage` in turn results) | yes (API key) | ACP `quota/status` is Draft, so use it when advertised |
+| codex-acp | yes (Codex reports rate-limit windows) | yes | API-key only | app-server rate-limit notifications forwarded by the adapter; verify field names |
+| gemini-cli-acp | no | yes (token counts) | API key: from usage metadata × price table → **no**, D35 forbids estimating; show tokens only | |
+| antigravity-acp | unknown | unknown | n/a | show n/a until verified |
+| kimi-acp | no | unknown | n/a | `ag-usage-na` |
+
+`limitHit` drives `ag-limit` (countdown) and the one-click `hub.handoff` offer (D35, never automatic). The warn threshold defaults to 90% (`settings.usageWarnPct`).
+
+## 7. Mock agents and QA seed (owner requirement, 2026-12-08)
+
+The owner cannot sign in to any provider yet, and the definition of done includes the lead **booting the app and clicking through it extensively**. So every agent screen must be reachable with no account. Real-provider paths are still implemented per the research; they are verified later with real logins.
+
+### 7.1 Mock ACP agent (`packages/mock-agent`, W0)
+- **A real ACP v1 agent process over stdio.** The daemon launches it exactly like `codex-acp` or `kimi acp`, through the same backend code. Only the command differs.
+  - It answers `initialize` (incl. `auth/status`), `session/new|load|list|resume`, `session/prompt`, `session/cancel` and `session/set_mode` / config options.
+  - It speaks to the client only through ACP: `session/update`, `session/request_permission`, sub-agent sessions.
+- **Personas.** `mock-agent acp --as claude|codex|gemini|kimi [--backend <BackendId>]` copies that CLI's quirks from the research, so the per-agent UI differences show up. Each persona has:
+  - its mode ids and the gaps from §5: Codex has no plan mode, Kimi has no stricter mode than default, Antigravity's modes are marked †
+  - its auth methods
+  - nested sub-agents only as Claude and Codex; flat as Gemini and Kimi
+  - its usage channel from §6: rate windows as Codex, nothing as Kimi (n/a), token-only as Gemini CLI
+- **Scenarios** are data files (`packages/mock-agent/scenarios/*.json`): scripted, realistic sessions following the wireframes' `tide-table` story.
+  - The default scenario runs when a prompt has no tag. `#scenario:<name>` anywhere in a prompt picks another, and the tag is stripped before the turn is echoed.
+  - The full list is in `scenarios/README.md`, and each scenario names the wireframe ids it reaches.
+  - **Streaming text and thoughts** in chunks, with realistic timing (a speed factor: `MOCK_SPEED=0` for tests, 1 for clicking).
+  - **Tool calls** (read, search, edit, execute, fetch) with **live output** streamed into the execute card.
+  - **Real file edits** in the session's cwd (main checkout or worktree), so `git.status`, diff cards, revert and Code review all show real changes. Edits only touch files inside cwd.
+  - **Permission requests that follow the active mode** (all four app modes):
+    - Ask all: asks before every edit and command.
+    - Accept edits: asks only for shell, network and outside-repo actions.
+    - Plan: makes no edits and ends with a plan approval.
+    - Yolo: asks nothing.
+    
+    It honours `allow_once`, `allow_always`, `reject_*` and `cancelled`.
+  - **Nested sub-agents**: child sessions with their own tool calls and permissions.
+  - **Hub calls.** The mock is an MCP client of the hub stdio server passed in `session/new.mcpServers`, and really calls `list_sessions`, `read_session`, `spawn_session`, `send_message`, `wait` and `report_to_parent`. This exercises W4's daemon-side approval and limits end to end, Kimi's always-ask included.
+  - **Usage and limits:** normal, near-limit (≥ 90%), limit-hit with reset time (drives `ag-limit` and `ag-handoff`), n/a, and API-key spend.
+  - **Failures:** crash mid-turn (exit 1), expired login (auth error on new or prompt, which drives `ag-login`), rate limit with retry-after (`ag-rate`), quota limit.
+- **Hub tool names and input schemas** live in `packages/shared/src/hubTools.ts` so the mock and the hub (W4) agree. W0 adds it first; W4 owns it afterwards.
+
+### 7.2 Mock Claude native (`mock-agent claude-tui`, W0)
+- A fake interactive `claude` for the PTY. It accepts the same flags the daemon passes: `--session-id`, `--settings`, `--mcp-config`, `--permission-mode`, `--resume`, `--`.
+- It draws a TUI-like screen: input box, streaming reply, tool lines, a permission dialog ("1. Yes / 2. Yes, don't ask again / 3. No"), a trust dialog at first start, a slash-command panel, plan approval and `AskUserQuestion`.
+- **It fires the same hook events** to the `http` hooks in the `--settings` file, with the documented payloads:
+  - `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest` (waits for the answer; the first of hook or keyboard wins), `PostToolUse`, `SubagentStart/Stop`, `Notification`, `Stop`, `SessionEnd`
+  - `asyncRewake` for hub delivery
+  
+  It also writes transcript JSONL under a temp `CLAUDE_CONFIG_DIR` and emits status line JSON for usage.
+- **It reproduces the dangerous behaviours from the research, so the PTY input gate (§4.3) can be clicked and tested:**
+  - paste + Enter with a dialog open approves the dialog
+  - leading `!` runs as shell
+  - leading `/` runs a command
+  - a draft merges with a paste
+  - plain keystrokes truncate
+  
+  It never executes anything for real. Every "would have run shell" or "approved by stray input" event goes to a **gate-violation log** (`$MOCK_LOG`). Tests and the clicking QA assert that log stays empty.
+- It uses the same scenario files as the ACP mock, so a story looks the same in both modes.
+
+### 7.3 Selecting mocks (dev and QA builds only)
+- Mock mode is on when `AIEDITOR_MOCK_AGENTS=1` (set by the `qa:*` scripts) and the app is not a packaged release build. Packaged builds do not include `packages/mock-agent`, and the daemon refuses the flag when packaged.
+- Launch commands are resolved in one place: `modules/agents/launch.ts`, `resolveLaunch(backendId)`, owned by W0. Real mode uses the settings override, else PATH. Mock mode maps every backend to `node <mock-agent> acp --as <provider> --backend <id>`, and `claude-native` to `… claude-tui`.
+- W2 and W3 always launch through `resolveLaunch`, so mock and real share every other line of code.
+- `agents.list` reports mock backends as installed and signed in, with `plan: 'Mock'`. The UI shows a **MOCK** chip next to the provider so screenshots are never mistaken for real.
+
+### 7.4 QA seed (`npm run qa:seed`, W0)
+`scripts/qa-seed.mjs [--out <dir>]` (default: a fresh temp dir) creates the wireframes' `tide-table` repo with no network and no new dependencies:
+- **Bare `origin`:**
+  - `main` with about 15 commits of history and tags, for `cr-log`
+  - `feat/tide-chart` 2 ahead and 1 behind its upstream
+  - a branch whose push is rejected (`cr-push-err`)
+- **Work tree state:**
+  - staged, unstaged and untracked files
+  - a rename, a deletion and a binary change
+  - a multi-hunk diff for hunk staging
+- **History states:**
+  - `feat/conflict` that conflicts with the current branch, plus a second clone `tide-table-merging` already stopped in a merge, for `cr-merge` and `cr-conflict`
+  - 2 stash entries
+  - a linked worktree `../tide-table.wt/interpolation-tests` with its own change (`cr-worktree`)
+- **Preview files** in `docs/` and `outputs/`:
+  - PDF, PNG, JPEG, SVG, Markdown, CSV
+  - DOCX, XLSX
+  - MP4, MP3, WAV
+  
+  Tiny valid fixtures (under 2 MB in total) are committed in `packages/mock-agent/fixtures/qa/`, or generated where cheap (PNG, PDF, SVG, CSV, WAV).
+- **`.aieditor/run.json`** (via `REPO_CONFIG_DIR`) with a zero-dependency Node static server as the dev server `web` on a free port, plus a second config that crashes (`pv-dev-stopped`).
+- **Shared instructions:** `AGENTS.md`, `.agents/skills/` with one skill that declares `allowed-tools` (`st-skills`).
+- **`npm run qa:serve`** = build if needed, seed, then start the built daemon with mock agents, a temp data dir and the seed repo pre-opened. It prints the URL. **`npm run qa:desktop`** does the same in Electron.
+
+## 8. Testing strategy
+
+- **Unit and integration (Vitest, one runner):** `npm test`. Daemon modules are tested against **temporary git repos** (`packages/daemon/test/helpers.ts: tempRepo()`, isolated from the user's git config) and a real daemon on port 0 with a real WebSocket client (`daemon.test.ts`). The scaffold has 9 tests: the porcelain v2 parser, status against a real repo, auth, Origin rejection, param validation, `not_implemented`, and path confinement.
+- **Agents without accounts:** the mock agents from §7 are the test agents too. Daemon tests launch `mock-agent` with `MOCK_SPEED=0` and a scenario. Native-mode tests drive `mock-agent claude-tui` in a real PTY and assert the gate-violation log is empty. Real-CLI checks are opt-in (`AIEDITOR_REAL_AGENTS=1`), never run in CI, and are done later once the owner can sign in.
+- **Security tests are required for:** the input-gate rules (§4.3, one test per rule), spawn limits and Kimi (§4.4), device token revoke, preview origin separation (§4.6), and `desktop`-only methods refused for the device role.
+- **UI:** component tests with Vitest + jsdom where logic is non-trivial (diff parsing, usage strip states).
+- **QA against wireframes (Phase 3):** Playwright against the **built** UI served by the daemon (`npm run build && npm run serve`) with a seeded temp repo and fake agents. One spec per wireframe id group. Screenshots in both themes and at 1280×800, 1000×760 and 375×812. Playwright is added by the QA workstream and is not part of the scaffold install.
+- **Click-through for every workstream (required, not optional):** before a stream calls itself done, it runs `npm run qa:serve`, or `qa:desktop` for desktop-only parts. It then clicks **each of its wireframe screens** in the running app against the mocks and the seed repo, in both themes (phone screens at 375×812). The hand-over note lists every screen id clicked, with a ✓/✗ and screenshots of any ✗. Tests alone don't count.
+- **Hands-on QA (Phase 4) and the definition of done:** the lead boots the app (`qa:desktop`) and clicks through all 104 screens' flows extensively against the mocks. Real providers are verified later, when the owner can sign in (Claude first).
+- **Commands:** `npm run typecheck` (tsc per workspace), `npm run lint` (Biome), `npm test`, `npm run build`.
+
+## 9. Assumptions and open points
+
+- **Package manager.** pnpm is not installed and installing global tools was ruled out, so this uses **npm workspaces**. Node ≥ 24 is required for running TS directly in dev.
+- **Toolchain** (latest on 2026-12-08): TypeScript 7.0, Vite 8, Vitest 5, React 19.3, Electron 45, zod 4, Biome 2.6 (lint + format instead of ESLint, one binary).
+- **Phone commit (NOTES q5).** The API supports both "what's staged" and `all: true`. The UI choice is W5's.
+- **Pull on the phone (q10)** is desktop-only for now (`git.pull` access `desktop`). Flip it to `device` if the owner allows fast-forward pulls.
+- **Worktree location (q12):** sibling `../<repo>.wt/<branch>` (setting `worktreeRoot`).
+- **Spawn limit scope (q14):** per parent session, as the wireframes show.
+- **`electron-builder.yml`** has `appId`/`productName` as literals. W7 must generate them from `APP_NAME` (D20) in a build script.

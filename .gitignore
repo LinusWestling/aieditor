@@ -12,3 +12,6 @@ playwright-report/
 .env.*
 # local dev data (daemon data dir in dev)
 .dev-data/
+
+# phase-build history (handovers, old wireframes, screenshots): kept on disk, not in git
+docs/archive/
