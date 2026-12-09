@@ -1,6 +1,6 @@
 {
   "name": "@aieditor/desktop",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "main": "./dist/main.js",
@@ -13,8 +13,8 @@
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "@aieditor/daemon": "0.1.0",
-    "@aieditor/shared": "0.1.0",
+    "@aieditor/daemon": "*",
+    "@aieditor/shared": "*",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0"
   }

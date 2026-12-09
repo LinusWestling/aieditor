@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { envVar } from '@aieditor/shared';
+import { versionFromGit } from '@aieditor/shared/version';
 
 export interface DaemonConfig {
   /** Always loopback. Remote access goes through tailscale serve / cloudflared (D17), never a public bind. */
@@ -35,7 +36,7 @@ export function configFromEnv(argv: string[], env: NodeJS.ProcessEnv = process.e
     uiDir: env[envVar('UI_DIR')] ?? path.join(appRoot, 'packages/ui/dist'),
     dev,
     allowedOrigins: (env[envVar('ALLOWED_ORIGINS')] ?? '').split(',').filter(Boolean),
-    version: env[envVar('VERSION')] ?? '0.1.0',
+    version: env[envVar('VERSION')] ?? versionFromGit(appRoot) ?? '0.0.0',
     quiet: env[envVar('QUIET')] === '1',
   };
 }

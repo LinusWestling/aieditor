@@ -1,6 +1,6 @@
 {
   "name": "@aieditor/shared",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,6 +8,11 @@
       "types": "./src/index.ts",
       "development": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./version": {
+      "types": "./src/version.ts",
+      "development": "./src/version.ts",
+      "default": "./dist/version.js"
     }
   },
   "scripts": {
