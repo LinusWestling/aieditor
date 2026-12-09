@@ -695,7 +695,7 @@ export class HubService {
       repoId: from.repoId,
       cwd,
       provider: opts.provider,
-      title: from.title,
+      title: `${from.title} (continued in ${PROVIDERS[opts.provider].label})`,
       origin: 'user',
       mode: from.mode === 'yolo' ? 'accept-edits' : from.mode,
       prompt: lines.join('\n'),

@@ -547,7 +547,7 @@ describe('hub.handoff (D35)', () => {
     expect(n).toMatchObject({
       provider: 'claude',
       worktreePath: r.repoPath,
-      title: 'Tide chart view',
+      title: 'Tide chart view (continued in Claude Code)',
       origin: 'user',
     });
     const first = r.sessions.items(n.id)[0] as { text: string };
