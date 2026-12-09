@@ -1,4 +1,4 @@
-import type { GitFileState } from '@aieditor/shared';
+import { APP_NAME, type GitFileState } from '@aieditor/shared';
 
 export const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 export const dirName = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.');
@@ -41,7 +41,7 @@ export type ReviewCmd =
   | 'changes'
   | 'discard-all'
   | 'new-branch';
-export const REVIEW_CMD = 'aieditor:review-cmd';
+export const REVIEW_CMD = `${APP_NAME}:review-cmd`;
 export const sendReviewCmd = (cmd: ReviewCmd): void => {
   window.dispatchEvent(new CustomEvent(REVIEW_CMD, { detail: cmd }));
 };
