@@ -160,6 +160,12 @@ export class NativeSession implements BackendSession, HookTarget {
   /** The message held until Claude's input box is free (a dialog or startup in the way). */
   #queued: { text: string; dropped: boolean } | null = null;
   #attention = 'null';
+  /**
+   * Turns in a row whose reply never reached us through the transcript, even after the turn
+   * (Claude often writes the line just after Stop, so Stop's text comes first; that is normal).
+   */
+  #missedTurns = 0;
+  #tailBroken = false;
   #attentionTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #transcript: TranscriptTail;
   #agentTextThisTurn = false;
@@ -196,7 +202,11 @@ export class NativeSession implements BackendSession, HookTarget {
       if (e.kind === 'agent') {
         this.#agentTextThisTurn = true;
         // Already shown from Stop's last_assistant_message (the transcript lagged behind the hook).
-        if (this.#fallbackTexts.delete(e.text.trim())) return;
+        if (this.#fallbackTexts.delete(e.text.trim())) {
+          this.#missedTurns = 0;
+          this.#checkTranscript();
+          return;
+        }
       }
       this.#sink.item('append', e);
     });
@@ -430,7 +440,7 @@ export class NativeSession implements BackendSession, HookTarget {
   #emitAttention(): void {
     if (!this.#deps.onAttention || this.#closed) return;
     void this.#readAttention().then((a) => {
-      const key = JSON.stringify([a.dialog, a.queued]);
+      const key = JSON.stringify([a.dialog, a.queued, a.transcript]);
       if (key === this.#attention || this.#closed) return;
       this.#attention = key;
       this.#deps.onAttention?.(a);
@@ -449,6 +459,7 @@ export class NativeSession implements BackendSession, HookTarget {
       terminalId: this.#pty ? this.#terminalId : null,
       dialog,
       queued: this.#queued?.text ?? null,
+      transcript: this.#tailBroken ? 'broken' : 'ok',
     };
   }
 
@@ -659,8 +670,11 @@ export class NativeSession implements BackendSession, HookTarget {
     const prompt = str(p.prompt) ?? '';
     const tp = str(p.transcript_path);
     if (tp) this.#transcript.follow(tp);
+    // The last turn's reply never showed up in the transcript, even late.
+    if (this.#fallbackTexts.size) this.#missedTurns += 1;
     this.#agentTextThisTurn = false;
     this.#fallbackTexts.clear();
+    this.#checkTranscript();
     this.#setState('running', 'thinking');
     if (isSyntheticPrompt(prompt)) return {};
     let source: 'desktop' | 'device' = 'desktop';
@@ -844,7 +858,8 @@ export class NativeSession implements BackendSession, HookTarget {
       const item: ChatItem = { kind: 'agent', id: randomUUID(), at: now(), text: last };
       this.#fallbackTexts.add(last.trim());
       this.#sink.item('append', item);
-    }
+    } else if (this.#agentTextThisTurn) this.#missedTurns = 0;
+    this.#checkTranscript();
     this.#endTurn();
     this.#setState('idle', undefined);
     return {};
@@ -919,6 +934,15 @@ export class NativeSession implements BackendSession, HookTarget {
   #setState(state: SessionState, statusLine?: string): void {
     this.#state = state;
     this.#sink.state(state, statusLine);
+  }
+
+  /** The chat view is built from the transcript: when it cannot be followed, the view shows the TUI. */
+  #checkTranscript(): void {
+    const broken = !this.#transcript.path || this.#transcript.failing || this.#missedTurns >= 2;
+    if (broken === this.#tailBroken) return;
+    this.#tailBroken = broken;
+    if (broken) this.#log.warn('native: transcript not readable, chat view falls back to the terminal');
+    this.#emitAttention();
   }
 
   #requirePty(): Pty {

@@ -1,0 +1,79 @@
+import type { SessionSummary } from '@aieditor/shared';
+import { type ReactNode, useState } from 'react';
+import { Icon } from '../../../design/Icon.tsx';
+import { useApp } from '../../../state/app.tsx';
+import { NativeAsk, useAttention } from './NativeAttention.tsx';
+
+export type NativeView = 'chat' | 'terminal';
+const KEY = 'native-view:';
+
+/**
+ * Claude native mode, chat by default (W3). The real `claude` keeps running in its PTY; the chat
+ * is W2's timeline fed from Claude's transcript + hooks. The header toggle shows the raw TUI at any
+ * time; the view falls back to it by itself only when the transcript cannot be followed.
+ */
+export function NativeSwitch({
+  s,
+  chat,
+  terminal,
+}: {
+  s: SessionSummary;
+  chat: (x: {
+    headerExtra: ReactNode;
+    aboveComposer: ReactNode;
+    onSent: (text: string) => void;
+  }) => ReactNode;
+  terminal: (x: { headerExtra: ReactNode }) => ReactNode;
+}) {
+  const { api, toast } = useApp();
+  const attention = useAttention(s.id);
+  const [picked, setPicked] = useState<NativeView>(
+    () => (localStorage.getItem(KEY + s.id) as NativeView | null) ?? 'chat',
+  );
+  const pick = (v: NativeView) => {
+    setPicked(v);
+    localStorage.setItem(KEY + s.id, v);
+  };
+  const broken = attention?.transcript === 'broken';
+  // The phone has no raw terminal (D15): it always gets the chat.
+  const desktop = api.role === 'desktop';
+  const view: NativeView = !desktop ? 'chat' : broken ? 'terminal' : picked;
+  const stop = () =>
+    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+
+  const toggle = desktop && (
+    <button
+      type="button"
+      className={`chip ag-chipbtn${view === 'terminal' ? ' on' : ''}`}
+      data-testid="native-view-toggle"
+      disabled={broken}
+      title={
+        broken
+          ? 'Claude’s transcript can’t be read, so only its terminal is shown'
+          : view === 'chat'
+            ? 'Show Claude’s own terminal'
+            : 'Back to the chat'
+      }
+      onClick={() => pick(view === 'chat' ? 'terminal' : 'chat')}
+    >
+      <Icon name={view === 'chat' ? 'term' : 'agent'} size="s" />
+      {view === 'chat' ? 'Terminal' : 'Chat'}
+    </button>
+  );
+
+  if (view === 'terminal') return <>{terminal({ headerExtra: toggle })}</>;
+  return (
+    <>
+      {chat({
+        headerExtra: toggle,
+        aboveComposer: (
+          <NativeAsk attention={attention} onTerminal={() => pick('terminal')} onCancelQueued={stop} />
+        ),
+        // Slash commands answer in Claude's own UI (menus, /cost, /mcp …): show it.
+        onSent: (text) => {
+          if (desktop && text.trimStart().startsWith('/')) pick('terminal');
+        },
+      })}
+    </>
+  );
+}

@@ -86,6 +86,9 @@ export function Chat({
   reloadAgents,
   onSelect,
   onClose,
+  headerExtra,
+  aboveComposer,
+  onSent,
 }: {
   s: SessionSummary;
   parent: SessionSummary | undefined;
@@ -97,6 +100,12 @@ export function Chat({
   reloadAgents: (refresh: boolean) => Promise<AgentBackendInfo[]>;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  /** Claude native (W3): the Terminal toggle in the header. */
+  headerExtra?: ReactNode;
+  /** Claude native (W3): "Claude is asking you something" + the queued-message banner. */
+  aboveComposer?: ReactNode;
+  /** Claude native (W3): a slash command opens the TUI, where its output is. */
+  onSent?: (text: string) => void;
 }) {
   const { api, toast, setTab } = useApp();
   const { items } = useTranscript(s.id);
@@ -162,6 +171,7 @@ export function Chat({
     try {
       await api.call('session.prompt', { sessionId: s.id, text });
       stick.current = true;
+      onSent?.(text);
       return true;
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -276,6 +286,7 @@ export function Chat({
             </button>
           )}
           {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
+          {headerExtra}
           {files.n > 0 && (
             <button
               type="button"
@@ -427,6 +438,7 @@ export function Chat({
           </div>
         </div>
       </div>
+      {aboveComposer}
       <UsageStrip sessionId={s.id} provider={s.provider} />
       <Composer
         ref={composer}

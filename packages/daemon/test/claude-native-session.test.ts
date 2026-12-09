@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { NativeAttention } from '@aieditor/shared';
 import { HUB_MCP_NAME } from '@aieditor/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -517,6 +519,46 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
     expect(await answer).toEqual({});
     expect(r.sinkLog.gone[0]?.[1]).toBe('cancelled');
+  });
+
+  it('the transcript line landing just after Stop is normal; a transcript that never delivers falls back to the TUI', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'w3-tail-'));
+    const file = path.join(dir, 't.jsonl');
+    writeFileSync(file, '');
+    const seen: NativeAttention[] = [];
+    const r = await rig({ onAttention: (a) => seen.push(a) });
+    await start(r.session);
+    const line = (uuid: string, text: string) =>
+      `${JSON.stringify({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text }] } })}\n`;
+    const turn = async (text: string, write: boolean) => {
+      await r.session.onHook(
+        { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+        signal(),
+      );
+      await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: text }, signal());
+      if (write) appendFileSync(file, line(`u-${text}`, text));
+      await new Promise((res) => setTimeout(res, 600));
+    };
+    const agentTexts = () => r.sinkLog.items.filter((i) => i.item.kind === 'agent').map((i) => i.item.text);
+    // Claude 2.1.337: Stop first, the transcript a moment later, three turns running.
+    await turn('one', true);
+    await turn('two', true);
+    await turn('three', true);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+      signal(),
+    );
+    expect(agentTexts()).toEqual(['one', 'two', 'three']);
+    expect(seen.some((a) => a.transcript === 'broken')).toBe(false);
+    // Now the transcript stops carrying replies: two turns later the view falls back.
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'four' }, signal());
+    await turn('five', false);
+    await r.session.onHook(
+      { hook_event_name: 'UserPromptSubmit', prompt: 'x', transcript_path: file },
+      signal(),
+    );
+    await until(() => seen.at(-1)?.transcript === 'broken');
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it('a mode cycled in the terminal (⇧⇥) reaches the app through permission_mode', async () => {

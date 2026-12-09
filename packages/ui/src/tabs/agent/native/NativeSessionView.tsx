@@ -3,7 +3,6 @@ import {
   APP_NAME,
   type ApprovalMode,
   type ChatItem,
-  type NativeAttention,
   type PermissionRequest,
   type SessionState,
   type SessionSummary,
@@ -19,6 +18,7 @@ import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { Composer, type ComposerHandle } from '../Composer.tsx';
 import { YoloConfirm } from '../Modes.tsx';
+import { NativeAsk, useAttention } from './NativeAttention.tsx';
 import './native.css';
 
 /**
@@ -32,6 +32,7 @@ export function NativeSessionView({
   sessions,
   modeControl,
   info,
+  headerExtra,
   onSelect,
 }: {
   s: SessionSummary;
@@ -39,6 +40,8 @@ export function NativeSessionView({
   sessions: SessionSummary[];
   /** W2's mode pill + picker; a static pill when absent. */
   modeControl?: ReactNode;
+  /** The Chat toggle (W3). */
+  headerExtra?: ReactNode;
   /** agents.list entry for claude-native (the composer's agent pill). */
   info?: AgentBackendInfo | undefined;
   onSelect?: (sessionId: string) => void;
@@ -76,17 +79,6 @@ export function NativeSessionView({
       toast((e as Error).message, 'error');
     }
   };
-  /** The user's own click on a dialog option: arrow keys to it, then Enter, like typing them. */
-  const choose = (n: number) => {
-    const d = attention?.dialog;
-    const tid = attention?.terminalId;
-    if (!d || !tid) return;
-    const from = d.options.find((o) => o.selected)?.n ?? 1;
-    const step = n > from ? '\x1b[B' : '\x1b[A';
-    const data = `${step.repeat(Math.abs(n - from))}\r`;
-    api.call('terminal.write', { terminalId: tid, data }).catch((e: Error) => toast(e.message, 'error'));
-    focusTerminal();
-  };
   const children = useMemo(() => sessions.filter((x) => x.parentId === s.id), [sessions, s.id]);
   const perms = usePerms(useMemo(() => new Set([s.id, ...children.map((c) => c.id)]), [s.id, children]));
   const terminal = useSessionTerminal(desktop ? s : null);
@@ -119,6 +111,7 @@ export function NativeSessionView({
           <span className="ttl ell">{s.title}</span>
           <span className="t3 sm ell">{meta}</span>
           <span className="sp" />
+          {headerExtra}
           {modeControl}
           {desktop && (
             <button
@@ -162,53 +155,12 @@ export function NativeSessionView({
             </button>
           </div>
         )}
-        {attention?.dialog && (
-          <div className="native-ask" role="alert" data-testid="native-ask">
-            <div className="row native-ask-hd">
-              <span className="glyph warn">
-                <Icon name="warn" />
-              </span>
-              <div className="native-ask-txt">
-                <div className="b">Claude is asking you something</div>
-                <div className="t2 sm ell">{attention.dialog.title ?? 'See its terminal below.'}</div>
-              </div>
-            </div>
-            {desktop ? (
-              <div className="row native-ask-opts">
-                {attention.dialog.options.map((o) => (
-                  <button
-                    key={o.n}
-                    type="button"
-                    // The highlight is Claude's cursor, not a recommendation: same weight for every option.
-                    className={`btn sm${o.selected ? ' native-ask-cur' : ''}`}
-                    title={o.selected ? 'Highlighted in Claude’s terminal' : undefined}
-                    onClick={() => choose(o.n)}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-                <button type="button" className="btn sm ghost" onClick={focusTerminal}>
-                  <Icon name="term" size="s" />
-                  Answer in the terminal
-                </button>
-              </div>
-            ) : (
-              <div className="t3 sm">Answer it in Claude’s terminal on your desktop.</div>
-            )}
-          </div>
-        )}
-        {attention?.queued && (
-          <div className="banner native-queued" data-testid="native-queued">
-            <Icon name="history" size="s" />
-            <span className="ell" style={{ flex: 1 }}>
-              Queued: <span className="b">{attention.queued}</span>
-              <span className="t3"> · sends when Claude’s input box is free</span>
-            </span>
-            <button type="button" className="btn sm ghost" onClick={stop}>
-              Cancel
-            </button>
-          </div>
-        )}
+        <NativeAsk
+          attention={attention}
+          onTerminal={focusTerminal}
+          onCancelQueued={stop}
+          afterChoose={focusTerminal}
+        />
         <div className="fill native-term" ref={termHost}>
           {!desktop ? (
             <div className="empty t3 sm">
@@ -523,27 +475,6 @@ function ToolRow({ t }: { t: ToolCall }) {
 }
 
 /* ---------------- data ---------------- */
-
-/** `native.attention`: a terminal dialog to answer and/or a queued message (W3). */
-function useAttention(sessionId: string): NativeAttention | null {
-  const { api, conn } = useApp();
-  const [a, setA] = useState<NativeAttention | null>(null);
-  useEffect(() => {
-    if (conn !== 'open') return;
-    let live = true;
-    api.call('native.attention', { sessionId }).then(
-      (r) => live && setA(r),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn, sessionId]);
-  useEvent('native.attention', (ev) => {
-    if (ev.sessionId === sessionId) setA(ev);
-  });
-  return a;
-}
 
 function useItems(sessionId: string): ChatItem[] {
   const { api, conn } = useApp();

@@ -80,6 +80,8 @@ export interface NativeAttention {
   dialog: NativeDialog | null;
   /** A message waiting for Claude's input box (sent by itself once it is free). */
   queued: string | null;
+  /** The chat view is built from Claude's transcript; 'broken' = it cannot be followed, show the TUI. */
+  transcript: 'ok' | 'broken';
 }
 
 /* ---------------- remote + pairing + push (D2, D7, D17, D27) ---------------- */

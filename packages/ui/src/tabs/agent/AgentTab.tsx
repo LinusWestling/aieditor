@@ -17,6 +17,7 @@ import { HandoffHost } from './hub/index.ts';
 import { YoloConfirm } from './Modes.tsx';
 import { NewSessionDialog, providerStatus } from './NewSession.tsx';
 import { NativeSessionView } from './native/NativeSessionView.tsx';
+import { NativeSwitch } from './native/NativeSwitch.tsx';
 import { SessionRail, SessionTree } from './SessionTree.tsx';
 import {
   useAgents,
@@ -121,13 +122,36 @@ export function AgentTab({ status }: { status: GitStatus | undefined }) {
     <>
       {tree}
       {cur && cur.backend === 'claude-native' && !cur.parentId ? (
-        // Claude native mode: Claude's own TUI in a terminal plus the activity rail (W3).
-        <NativeSessionView
+        // Claude native mode (W3): a chat from Claude's transcript + hooks by default; its TUI on a toggle.
+        <NativeSwitch
           key={cur.id}
           s={cur}
-          sessions={list}
-          info={byBackend.get(cur.backend)}
-          onSelect={select}
+          chat={(x) => (
+            <Chat
+              s={cur}
+              parent={parent}
+              sessions={list}
+              info={byBackend.get(cur.backend)}
+              perms={perms}
+              repoPath={repo?.path}
+              narrow={narrow}
+              reloadAgents={reload}
+              onSelect={select}
+              onClose={close}
+              headerExtra={x.headerExtra}
+              aboveComposer={x.aboveComposer}
+              onSent={x.onSent}
+            />
+          )}
+          terminal={(x) => (
+            <NativeSessionView
+              s={cur}
+              sessions={list}
+              info={byBackend.get(cur.backend)}
+              headerExtra={x.headerExtra}
+              onSelect={select}
+            />
+          )}
         />
       ) : cur ? (
         <Chat

@@ -133,7 +133,13 @@ export class ClaudeNativeBackend implements AgentBackend {
       repoId: this.#o.repoOf?.(opts.sessionId),
       onClosed: () => {
         this.#sessions.delete(opts.sessionId);
-        this.#o.onAttention?.({ sessionId: opts.sessionId, terminalId: null, dialog: null, queued: null });
+        this.#o.onAttention?.({
+          sessionId: opts.sessionId,
+          terminalId: null,
+          dialog: null,
+          queued: null,
+          transcript: 'ok',
+        });
       },
       ...(this.#o.onAttention ? { onAttention: this.#o.onAttention } : {}),
     });

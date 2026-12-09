@@ -57,6 +57,7 @@ export class TranscriptTail {
   #offset = 0;
   #timer: NodeJS.Timeout | null = null;
   #inFlight: Promise<void> | null = null;
+  #failingSince = 0;
   readonly #seen = new Set<string>();
   readonly #onEntry: (e: TranscriptEntry) => void;
   readonly #intervalMs: number;
@@ -68,6 +69,11 @@ export class TranscriptTail {
 
   get path(): string | null {
     return this.#path;
+  }
+
+  /** Reads of the followed file have failed for over 10 s (the chat view falls back to the terminal). */
+  get failing(): boolean {
+    return this.#failingSince > 0 && Date.now() - this.#failingSince > 10_000;
   }
 
   /** Follow `file` (from a hook's `transcript_path`). A new path (e.g. after /clear) restarts at 0. */
@@ -98,6 +104,7 @@ export class TranscriptTail {
     const file = this.#path;
     try {
       const fh = await open(file, 'r');
+      this.#failingSince = 0;
       try {
         const { size } = await fh.stat();
         if (size < this.#offset) this.#offset = 0;
@@ -125,6 +132,7 @@ export class TranscriptTail {
       }
     } catch {
       // Not there yet, rotated, or unreadable: best-effort, try again next tick.
+      this.#failingSince ||= Date.now();
     }
   }
 
