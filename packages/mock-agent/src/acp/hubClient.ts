@@ -156,17 +156,21 @@ export function findHubSpec(servers: McpServerSpec[]): McpServerSpec | undefined
 
 /**
  * Resolve `{{name.path.0.field}}` placeholders in scenario args against saved hub results.
- * A string that is only one placeholder keeps the value's type.
+ * A string that is only one placeholder keeps the value's type. With `only`, placeholders whose first
+ * segment is not `only` are left as written (filled later).
  */
-export function fillArgs(value: unknown, saved: Record<string, unknown>): unknown {
+export function fillArgs(value: unknown, saved: Record<string, unknown>, only?: string): unknown {
+  const skip = (p: string) => only !== undefined && p.trim().split('.')[0] !== only;
   if (typeof value === 'string') {
     const whole = value.match(/^\{\{([^}]+)\}\}$/);
-    if (whole) return lookup(saved, whole[1] as string);
-    return value.replace(/\{\{([^}]+)\}\}/g, (_, p: string) => String(lookup(saved, p) ?? ''));
+    if (whole) return skip(whole[1] as string) ? value : lookup(saved, whole[1] as string);
+    return value.replace(/\{\{([^}]+)\}\}/g, (m, p: string) =>
+      skip(p) ? m : String(lookup(saved, p) ?? ''),
+    );
   }
-  if (Array.isArray(value)) return value.map((v) => fillArgs(v, saved));
+  if (Array.isArray(value)) return value.map((v) => fillArgs(v, saved, only));
   if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillArgs(v, saved)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillArgs(v, saved, only)]));
   return value;
 }
 

@@ -94,10 +94,25 @@ describe('hub calls over MCP (fake hub)', () => {
     });
   });
 
-  it('denied spawn ends the follow loop', async () => {
-    const { calls, done } = await run('codex', '#scenario:hub-spawn-kimi', { FAKE_HUB_DENY: '1' });
-    expect(calls).toHaveLength(1);
+  it('denied spawn: no wait, the denied branch quotes the reason', async () => {
+    const { c, sessionId, calls, done } = await run('codex', '#scenario:hub-spawn', { FAKE_HUB_DENY: '1' });
+    expect(calls.map((t) => t.title)).toEqual(['Spawn: Verify curve (Gemini)']);
     expect(done(calls[0]?.toolCallId as string)?.rawOutput).toMatchObject({ status: 'denied' });
+    const said = c
+      .of(sessionId, 'agent_message_chunk')
+      .map((u) => (u.content as { text: string }).text)
+      .join('');
+    expect(said).toContain('The spawn was turned down: Not now, finish the chart first.');
+    expect(said).not.toContain('Child session started');
+  });
+
+  it('refused spawn (isError) takes the denied branch with the hub text', async () => {
+    const { c, sessionId } = await run('codex', '#scenario:hub-deep-child', { FAKE_HUB_DEPTH: '2' });
+    const said = c
+      .of(sessionId, 'agent_message_chunk')
+      .map((u) => (u.content as { text: string }).text)
+      .join('');
+    expect(said).toContain("Parsing wasn't delegated (Refused: depth limit reached");
   });
 
   it.each([

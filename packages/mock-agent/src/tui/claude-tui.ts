@@ -16,6 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { hubBranch } from '../acp/extensions.ts';
 import { fillArgs, type McpCallResult, McpClient } from '../acp/hubClient.ts';
 import type { McpServerSpec } from '../acp/session.ts';
 import { CONTEXT_SIZE, initialUsage, type UsageState } from '../acp/usage.ts';
@@ -1409,7 +1410,7 @@ export class ClaudeTui {
       last = result;
       if (!res?.ok || !step.follow) break;
       const d = (result.data ?? {}) as { status?: string; request_id?: string; timed_out?: boolean };
-      if (d.status === 'pending' && d.request_id) {
+      if ((d.status === 'pending' || d.status === 'queued') && d.request_id) {
         tool = 'wait';
         args = { request_id: d.request_id };
         continue;
@@ -1423,6 +1424,8 @@ export class ClaudeTui {
         ? { ...d, others: d.sessions.filter((s) => !s.you) }
         : last.data;
     }
+    const branch = hubBranch(step, last);
+    if (branch) for (const s of branch) await this.#step(s, signal, agent);
   }
 
   async #fail(step: Extract<Step, { type: 'fail' }>, signal: AbortSignal): Promise<undefined> {

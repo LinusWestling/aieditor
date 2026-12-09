@@ -66,6 +66,12 @@ export type Step =
       save?: string;
       /** Follow up like an agent would: `pending` → wait({request_id}), `timed_out` → wait again. */
       follow?: boolean;
+      /**
+       * Branches on the outcome. `denied` runs when the hub says `denied` or refuses the call (isError);
+       * `then` runs otherwise. Inside them `{{result.…}}` is this call's result (e.g. `{{result.reason}}`).
+       */
+      then?: Step[];
+      denied?: Step[];
     }
   | {
       /** AskUserQuestion (claude-tui dialog). Over ACP it is plain text and the first option is taken. */

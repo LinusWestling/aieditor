@@ -19,11 +19,19 @@
         "title": "Remove legacy chart",
         "worktree": "new",
         "task": "Delete src/legacy/linearChart.ts and every import of it, then report. #scenario:hub-report"
-      }
-    },
-    {
-      "type": "text",
-      "text": "Done asking. If it was approved, the Kimi session is working in its own worktree."
+      },
+      "then": [
+        {
+          "type": "text",
+          "text": "The Kimi session is working in its own worktree."
+        }
+      ],
+      "denied": [
+        {
+          "type": "text",
+          "text": "No Kimi session: {{result.reason}}"
+        }
+      ]
     }
   ]
 }

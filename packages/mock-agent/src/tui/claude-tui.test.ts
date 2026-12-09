@@ -442,6 +442,31 @@ describe('claude-tui', () => {
     await r.tui.quit('other');
   });
 
+  it('hub spawn denied: the denied branch, no wait', async () => {
+    const hub = fakeHubServer({ FAKE_HUB_DENY: '1' });
+    const mcp = {
+      mcpServers: {
+        [hub.name]: { type: 'stdio', command: hub.command, args: hub.args, env: { FAKE_HUB_DENY: '1' } },
+      },
+    };
+    const r = await start([
+      '--session-id',
+      's-hub-deny',
+      '--permission-mode',
+      'bypassPermissions',
+      '--mcp-config',
+      JSON.stringify(mcp),
+    ]);
+    r.send(`${PASTE('#scenario:hub-spawn')}\r`);
+    await until(() => eventsFor('s-hub-deny').includes('Stop'), 8000);
+    expect(r.screen()).toContain('The spawn was turned down: Not now, finish the chart first.');
+    const tools = calls
+      .filter((c) => c.body.session_id === 's-hub-deny' && c.event === 'PostToolUse')
+      .map((c) => c.body.tool_name);
+    expect(tools).toEqual([`mcp__${hub.name}__spawn_session`]);
+    await r.tui.quit('other');
+  });
+
   it('--resume replays the chat and starts with source resume', async () => {
     const r = await start(['--session-id', 's-res', '--permission-mode', 'acceptEdits']);
     r.send(`${PASTE('#scenario:chat remember me')}\r`);

@@ -26,10 +26,14 @@ describe('scenario files', () => {
 
   it('load, have the default and chat scenarios, and only known step types', () => {
     expect(all.map((s) => s.name)).toEqual(expect.arrayContaining(['default', 'chat']));
-    const walk = (steps: { type: string; steps?: unknown[] }[]): void => {
+    const walk = (
+      steps: { type: string; steps?: unknown[]; then?: unknown[]; denied?: unknown[] }[],
+    ): void => {
       for (const s of steps) {
         expect(STEP_TYPES.has(s.type), `${s.type}`).toBe(true);
         if (s.steps) walk(s.steps as never);
+        if (s.then) walk(s.then as never);
+        if (s.denied) walk(s.denied as never);
       }
     };
     for (const s of all) {

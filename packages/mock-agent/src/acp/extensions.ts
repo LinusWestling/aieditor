@@ -154,7 +154,7 @@ async function hub(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type: 
     last = result;
     if (!ok || !step.follow) break;
     const d = (result.data ?? {}) as { status?: string; request_id?: string; timed_out?: boolean };
-    if (d.status === 'pending' && d.request_id) {
+    if ((d.status === 'pending' || d.status === 'queued') && d.request_id) {
       tool = 'wait';
       args = { request_id: d.request_id };
       title = 'wait for approval';
@@ -164,6 +164,31 @@ async function hub(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type: 
     break;
   }
   if (step.save && last?.data !== undefined) saved[step.save] = withOthers(last.data);
+  const branch = hubBranch(step, last);
+  if (branch) await turn.runSteps(branch, t);
+}
+
+/** The `then` / `denied` steps for this outcome, with `{{result.…}}` filled in. */
+export function hubBranch(
+  step: Extract<Step, { type: 'hub' }>,
+  last: McpCallResult | undefined,
+): Step[] | null {
+  if (!last) return null;
+  const data = (last.data ?? {}) as { status?: string; reason?: string };
+  const denied = last.isError || data.status === 'denied';
+  const steps = denied ? step.denied : step.then;
+  if (!steps) return null;
+  const result = { ...data, reason: data.reason ?? last.text, text: last.text };
+  // Nested hub branches keep their own {{result}} for their own call.
+  return steps.map((s) => {
+    if (s.type !== 'hub') return fillArgs(s, { result }, 'result') as Step;
+    const { then, denied, ...rest } = s;
+    return {
+      ...(fillArgs(rest, { result }, 'result') as typeof rest),
+      ...(then ? { then } : {}),
+      ...(denied ? { denied } : {}),
+    };
+  });
 }
 
 /** list_sessions results also get `others` (everyone but the caller) for templates. */
