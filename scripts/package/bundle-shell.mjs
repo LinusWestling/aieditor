@@ -24,7 +24,15 @@ export async function bundleShell({
     input: mainEntry,
     platform: 'node',
     external: ['electron', 'electron-updater', /^node:/],
-    resolve: { alias: { '@aieditor/shared': sharedEntry }, conditionNames: ['node', 'import', 'default'] },
+    resolve: {
+      // Every shared import comes from source (`development` export condition), never from a possibly
+      // missing or stale packages/shared/dist; `/version` follows `sharedEntry` like the main entry.
+      alias: {
+        '@aieditor/shared/version': path.join(path.dirname(sharedEntry), 'version.ts'),
+        '@aieditor/shared': sharedEntry,
+      },
+      conditionNames: ['development', 'node', 'import', 'default'],
+    },
     logLevel: 'warn',
   });
   const { output } = await build.generate({ format: 'esm', sourcemap: false, codeSplitting: false, minify });

@@ -22,6 +22,7 @@ import { ACP_PROFILES } from '../src/modules/agents/acp/profiles.ts';
 import { MOCK_AGENT_ENTRY, resolveLaunch } from '../src/modules/agents/launch.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
+import { eventually } from './support/eventually.ts';
 import { tempDir } from './support/tmp.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -280,15 +281,23 @@ describe('W2 × W0 mock personas', () => {
   it('Stop on a CLI that ignores the cancel: shut down after the grace period, the next message restarts it', async () => {
     const r = await rig({ speed: '1', env: { MOCK_IGNORE_CANCEL: '1' } });
     const id = await start(r, 'codex-acp', '#scenario:long-output', 'accept-edits');
-    await until(r.reg, id, ['running']);
+    // `running` is shown before the CLI is attached; wait until it is actually streaming the command.
+    await eventually(() => tools(r.reg.items(id)).some((c) => c.status === 'running' && c.output), {
+      timeoutMs: 15_000,
+      what: 'streaming command output',
+    });
     await r.reg.cancel(id);
     expect(r.reg.get(id)?.statusLine).toBe('stopping');
     await r.reg.cancel(id);
     await until(r.reg, id, ['idle']);
     expect(systems(r.reg.items(id), 'stopped')).toHaveLength(1);
     expect(systems(r.reg.items(id), 'stop-forced')).toHaveLength(1);
+    const before = agentText(r.reg.items(id));
     await r.reg.prompt(id, '#scenario:chat hello again', 'desktop');
-    await until(r.reg, id, ['idle']);
+    await eventually(() => r.reg.get(id)?.state === 'idle' && agentText(r.reg.items(id)) !== before, {
+      timeoutMs: 15_000,
+      what: 'a reply from the restarted CLI',
+    });
   }, 40_000);
 
   it('claude + codex: nested sub-agent gets its own child session and transcript', async () => {
