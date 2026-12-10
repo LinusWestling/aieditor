@@ -5,12 +5,15 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Segmented } from '../../design/controls.tsx';
+import { useEscape } from '../../design/hooks/useEscape.ts';
+import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { ProviderDot } from '../../design/ProviderDot.tsx';
 import { INSTALL } from '../../features/agents/AgentConnect.tsx';
 import { useApp } from '../../state/app.tsx';
 import { effortLabel } from './effort.ts';
-import { ProviderDot } from './ProviderDot.tsx';
 import { providerStatus } from './providerStatus.ts';
 import { agentParts } from './sidebar.ts';
 import { useModels } from './useSessions.ts';
@@ -97,15 +100,16 @@ export function ModelPicker({
   ariaLabel?: string;
   title?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  // Outside click closes it; Escape closes it and gives the focus back to the chip.
+  const { open, setOpen, ref } = usePopover<HTMLSpanElement>();
   const [query, setQuery] = useState('');
-  const ref = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ bottom?: string; right?: number; maxHeight?: number }>({});
 
   // Open above the whole composer, not over its text, and stay inside the window.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `ref` is usePopover's stable ref; run on open only
   useLayoutEffect(() => {
     if (!open) return;
     const me = ref.current?.getBoundingClientRect();
@@ -124,30 +128,7 @@ export function ModelPicker({
     trigger.current?.focus();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (
-        e.key !== 'Escape' ||
-        e.isComposing ||
-        e.keyCode === 229 ||
-        !ref.current?.contains(document.activeElement)
-      )
-        return;
-      e.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
+  useEscape(close, open);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -183,7 +164,6 @@ export function ModelPicker({
         ref={trigger}
         type="button"
         className={`pill ghost sm ag-cmp-agent ${chipClass}`}
-        style={{ height: 26 }}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={ariaLabel}
@@ -377,21 +357,18 @@ export function EffortControl({
   if (levels.length === 0) return null;
   const unverified = info?.effortsUnverified ? ' (list not verified with the CLI)' : '';
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a segmented control, not a form fieldset
-    <div className="seg ag-effort" role="group" aria-label="Effort" data-testid="effort-control">
-      {levels.map((l) => (
-        <button
-          key={l}
-          type="button"
-          className={value === l ? 'on' : ''}
-          aria-pressed={value === l}
-          title={`Effort: ${l}${unverified}`}
-          onClick={() => onChange(l)}
-          data-testid={`effort-${l}`}
-        >
-          {effortLabel(l)}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      ariaLabel="Effort"
+      className="ag-effort"
+      testId="effort-control"
+      value={value ?? ''}
+      onChange={onChange}
+      options={levels.map((l) => ({
+        value: l,
+        label: effortLabel(l),
+        title: `Effort: ${l}${unverified}`,
+        testid: `effort-${l}`,
+      }))}
+    />
   );
 }

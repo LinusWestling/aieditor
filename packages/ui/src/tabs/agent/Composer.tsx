@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import { IconButton } from '../../design/controls.tsx';
+import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
 import { ProviderDot } from './ProviderDot.tsx';
@@ -112,7 +114,8 @@ export const Composer = forwardRef<
   useEffect(() => onText?.(text), [text]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: save on text changes only
   useEffect(() => writeDraft(p.draftKey, text), [text]);
-  const [menu, setMenu] = useState(false);
+  // Mode menu: outside click and Escape close it; the pill and the menu share the wrapper.
+  const modeMenu = usePopover<HTMLSpanElement>();
   // A `/word` at the caret (start of the box or after a space) lists the skills this agent can use
   // (esc hides it until the text changes). Picked skills show as chips drawn behind the textarea.
   const skills = useSkills();
@@ -222,8 +225,7 @@ export const Composer = forwardRef<
   };
   return (
     <div
-      className="cmp ag-cmp"
-      style={{ position: 'relative' }}
+      className="cmp ag-cmp rel"
       data-testid="composer"
       onDragOver={(e) => p.attach && e.dataTransfer.types.includes('Files') && e.preventDefault()}
       onDrop={(e) => {
@@ -233,33 +235,16 @@ export const Composer = forwardRef<
       }}
     >
       {imgs.length > 0 && (
-        <div
-          style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px 0' }}
-          data-testid="attachments"
-        >
+        <div className="ag-attach" data-testid="attachments">
           {imgs.map((im, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: attachments have no id
-            <span key={i} style={{ position: 'relative' }}>
-              <img
-                alt="attachment"
-                src={`data:${im.mimeType};base64,${im.data}`}
-                style={{ height: 48, borderRadius: 6, display: 'block' }}
-              />
+            <span key={i} className="rel">
+              <img alt="attachment" src={`data:${im.mimeType};base64,${im.data}`} />
               <button
                 type="button"
                 title="Remove"
                 aria-label="Remove image"
                 onClick={() => setImgs((c) => c.filter((_, j) => j !== i))}
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  right: -4,
-                  width: 16,
-                  height: 16,
-                  borderRadius: 8,
-                  lineHeight: '14px',
-                  padding: 0,
-                }}
               >
                 ×
               </button>
@@ -267,23 +252,7 @@ export const Composer = forwardRef<
           ))}
         </div>
       )}
-      {imgErr && (
-        <div className="xs t2" style={{ padding: '4px 8px 0' }}>
-          {imgErr}
-        </div>
-      )}
-      {menu && (
-        <ModeMenu
-          cur={p.mode}
-          info={p.info}
-          provider={p.provider}
-          onPick={(m) => {
-            setMenu(false);
-            p.onMode(m);
-          }}
-          onClose={() => setMenu(false)}
-        />
-      )}
+      {imgErr && <div className="xs t2 ag-attach-err">{imgErr}</div>}
       {slashItems && (
         <SlashMenu
           id={slashListId}
@@ -386,26 +355,26 @@ export const Composer = forwardRef<
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title="Attach image"
+            <IconButton
+              icon="clip"
+              label="Attach image"
+              size="s"
+              ghost
               data-testid="attach"
               onClick={() => fileIn.current?.click()}
-            >
-              <Icon name="clip" size="s" />
-            </button>
+            />
           </>
         ) : (
-          <span className="btn icon sm ghost" title="Attach file" style={{ opacity: 0.4 }}>
+          <span className="btn icon sm ghost ag-attach-off" title="Attach file">
             <Icon name="clip" size="s" />
           </span>
         )}
-        <button
-          type="button"
-          className="btn icon sm ghost"
+        <IconButton
+          icon="slash"
+          label="Skills"
           title="Skills (type / in the box)"
-          aria-label="Skills"
+          size="s"
+          ghost
           data-testid="slash-btn"
           // Keep the text: a `/` goes in at the caret (as its own word) and the menu opens there.
           onMouseDown={(e) => e.preventDefault()}
@@ -416,10 +385,22 @@ export const Composer = forwardRef<
             const to = el ? el.selectionEnd : text.length;
             edit(insertSlash(text, from, to));
           }}
-        >
-          <Icon name="slash" size="s" />
-        </button>
-        <ModePill mode={p.mode} pending={p.modePending} onClick={() => setMenu((m) => !m)} />
+        />
+        <span ref={modeMenu.ref} className="row">
+          <ModePill mode={p.mode} pending={p.modePending} onClick={modeMenu.toggle} />
+          {modeMenu.open && (
+            <ModeMenu
+              cur={p.mode}
+              info={p.info}
+              provider={p.provider}
+              onPick={(m) => {
+                modeMenu.setOpen(false);
+                p.onMode(m);
+              }}
+              onClose={() => modeMenu.setOpen(false)}
+            />
+          )}
+        </span>
         {sending && (
           <span className="xs t3" role="status">
             Sending…
@@ -428,7 +409,7 @@ export const Composer = forwardRef<
         {p.extra}
         <span className="sp" />
         {p.picker ?? (
-          <span className="pill ghost sm ag-cmp-agent" style={{ height: 26 }}>
+          <span className="pill ghost sm ag-cmp-agent">
             <ProviderDot provider={p.provider} />
             <span className="xs t2 ell" title={p.model || 'CLI default model'}>
               {p.model || p.info?.backend.replace(/-acp$/, '') || 'default'}

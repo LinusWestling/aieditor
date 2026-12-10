@@ -1,6 +1,9 @@
 import { type AgentBackendInfo, PROVIDERS, type SessionSummary } from '@aieditor/shared';
 import { useEffect, useRef, useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { useSessionActions } from '../../domains/sessions/data.ts';
 import { useApp } from '../../state/app.tsx';
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -19,19 +22,17 @@ export function CrashCard({
   changedFiles: number;
   active: boolean;
 }) {
-  const { api, toast } = useApp();
+  const { api } = useApp();
   const [head, ...rest] = text.split('\n');
   const exit = /exit (\d+)/.exec(head ?? '')?.[1];
   const stderr = rest.join('\n').trim();
   const label = PROVIDERS[s.provider].label;
-  const [busy, setBusy] = useState(false);
+  const [retry, busy] = useAction(() => api.call('session.retry', { sessionId: s.id }));
   return (
     <div className="tc bad" data-testid="crash-card">
       <div className="h">
         <span className="dot err" />
-        <span className="ttl" style={{ fontFamily: 'var(--font)', fontWeight: 600 }}>
-          {label} stopped unexpectedly
-        </span>
+        <span className="ttl plain ag-ttl-b">{label} stopped unexpectedly</span>
         <span className="sp" />
         <span className="meta">
           {exit ? `exit ${exit} · ` : ''}
@@ -46,7 +47,7 @@ export function CrashCard({
         </div>
       )}
       {active && (
-        <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+        <div className="bd stack gap-3">
           <div className="t2 sm">
             {changedFiles > 0
               ? `Its ${changedFiles} file change${changedFiles === 1 ? ' is' : 's are'} kept. `
@@ -54,18 +55,7 @@ export function CrashCard({
             Resuming reloads the conversation where {label} supports it.
           </div>
           <div className="acts">
-            <button
-              type="button"
-              className="btn pri"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                api
-                  .call('session.retry', { sessionId: s.id })
-                  .catch((e: Error) => toast(e.message, 'error'))
-                  .finally(() => setBusy(false));
-              }}
-            >
+            <button type="button" className="btn pri" disabled={busy} onClick={() => void retry()}>
               <Icon name="refresh" size="s" />
               Resume session
             </button>
@@ -115,6 +105,7 @@ export function LoginCard({
   active: boolean;
 }) {
   const { api, toast } = useApp();
+  const actions = useSessionActions(s.id);
   const label = PROVIDERS[s.provider].label;
   // waiting: the CLI's sign-in runs in the drawer; manual: no drawer, copy the command; sending: signed in, retrying.
   const [phase, setPhase] = useState<'idle' | 'waiting' | 'manual' | 'sending'>('idle');
@@ -155,7 +146,7 @@ export function LoginCard({
       <div className="tc warn" data-testid="login-wait">
         <div className="h">
           <span className="dot run" />
-          <span className="ttl" style={{ fontFamily: 'var(--font)', fontWeight: 600 }}>
+          <span className="ttl plain ag-ttl-b">
             {phase === 'sending'
               ? `Signed in. Sending your message to ${label}…`
               : `Waiting for ${label} to report signed in…`}
@@ -200,9 +191,7 @@ export function LoginCard({
     <div className="tc warn" data-testid="login-card">
       <div className="h">
         <Icon name="lock" size="s" />
-        <span className="ttl" style={{ fontFamily: 'var(--font)', fontWeight: 600 }}>
-          {label} needs you to sign in again
-        </span>
+        <span className="ttl plain ag-ttl-b">{label} needs you to sign in again</span>
         <span className="sp" />
         <span className="meta">from {s.backend.replace(/-acp$/, '')}</span>
       </div>
@@ -210,7 +199,7 @@ export function LoginCard({
         <u>{text}</u>
       </div>
       {active && (
-        <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+        <div className="bd stack gap-3">
           <div className="t2 sm">
             {cmd
               ? `Sign in with ${label} itself. When it reports signed in, your queued message is sent.`
@@ -223,15 +212,7 @@ export function LoginCard({
                 Sign in in terminal
               </button>
             ) : (
-              <button
-                type="button"
-                className="btn pri"
-                onClick={() =>
-                  api
-                    .call('session.retry', { sessionId: s.id })
-                    .catch((e: Error) => toast(e.message, 'error'))
-                }
-              >
+              <button type="button" className="btn pri" onClick={() => void actions.retry()}>
                 <Icon name="refresh" size="s" />
                 Resume
               </button>
@@ -245,28 +226,21 @@ export function LoginCard({
 
 /** Rate limited, retrying (ag-rate): counts down to the retry; Retry now / Stop session. */
 export function RateCard({ s, text, active }: { s: SessionSummary; text: string; active: boolean }) {
-  const { api, toast } = useApp();
+  const actions = useSessionActions(s.id);
   const [msg, ...rest] = text.split('\n');
   const info = rest.join(' ');
   const at = /retrying at (\S+)/.exec(info)?.[1];
   const attempt = /attempt (\d+ of \d+)/.exec(info)?.[1];
   // The CLI retries on its own schedule; only Stop makes sense then.
   const cliRetries = /cli retries/.test(info);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [active]);
+  const now = useNow(500, active);
   const left = at ? Math.max(0, Math.ceil((Date.parse(at) - now) / 1000)) : 0;
   const label = PROVIDERS[s.provider].label;
   return (
     <div className="tc warn" data-testid="rate-card">
       <div className="h">
         <Icon name="history" size="s" />
-        <span className="ttl" style={{ fontFamily: 'var(--font)', fontWeight: 600 }}>
-          Rate limited by the {label} API
-        </span>
+        <span className="ttl plain ag-ttl-b">Rate limited by the {label} API</span>
         <span className="sp" />
         {attempt && <span className="meta">attempt {attempt}</span>}
       </div>
@@ -284,23 +258,11 @@ export function RateCard({ s, text, active }: { s: SessionSummary; text: string;
           {cliRetries ? (
             <span className="t2 sm">{label} retries on its own.</span>
           ) : (
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                api.call('session.retry', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'))
-              }
-            >
+            <button type="button" className="btn" onClick={() => void actions.retry()}>
               Retry now
             </button>
           )}
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() =>
-              api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'))
-            }
-          >
+          <button type="button" className="btn ghost" onClick={() => void actions.cancel()}>
             Stop session
           </button>
         </div>

@@ -1,0 +1,12 @@
+/* Hub dialogs and cards (ag-handoff, ag-spawn, ag-auto). Imported by the components: the phone mounts SpawnCard without agent.css. */
+.hub-lbl{padding-top:5px}
+.hub-lbl.at-chk{padding-top:3px}
+.pill.hub-pill{height:28px}
+label.hub-chk-row{cursor:pointer}
+.field.one{grid-template-columns:1fr}
+.in.hub-in{height:28px}
+.in.hub-model{width:150px}
+.row.hub-auto{padding:var(--s2) var(--s3);border-radius:var(--r2);background:var(--hover)}
+.in.ta.hub-quote{white-space:pre-wrap;min-height:0;word-break:break-word}
+.pop.hub-auto-pop{padding:var(--s4);gap:var(--s3)}
+.hub-auto-pop .hub-auto-kimi{align-items:flex-start}

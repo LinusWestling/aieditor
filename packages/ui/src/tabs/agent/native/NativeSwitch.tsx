@@ -1,6 +1,8 @@
 import type { SessionSummary } from '@aieditor/shared';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { usePref } from '../../../design/hooks/usePref.ts';
 import { Icon } from '../../../design/Icon.tsx';
+import { useSessionActions } from '../../../domains/sessions/data.ts';
 import { useApp } from '../../../state/app.tsx';
 import { NativeAsk, useAttention } from './NativeAttention.tsx';
 
@@ -21,21 +23,17 @@ export function NativeSwitch({
   chat: (x: { headerExtra: ReactNode; aboveComposer: ReactNode }) => ReactNode;
   terminal: (x: { headerExtra: ReactNode }) => ReactNode;
 }) {
-  const { api, toast } = useApp();
+  const { api } = useApp();
+  const actions = useSessionActions(s.id);
   const attention = useAttention(s.id);
-  const [picked, setPicked] = useState<NativeView>(
-    () => (localStorage.getItem(KEY + s.id) as NativeView | null) ?? 'chat',
+  const [picked, pick] = usePref<NativeView>(KEY + s.id, 'chat', (raw) =>
+    raw === 'terminal' ? 'terminal' : 'chat',
   );
-  const pick = (v: NativeView) => {
-    setPicked(v);
-    localStorage.setItem(KEY + s.id, v);
-  };
   const broken = attention?.transcript === 'broken';
   // The phone has no raw terminal (D15): it always gets the chat.
   const desktop = api.role === 'desktop';
   const view: NativeView = !desktop ? 'chat' : broken ? 'terminal' : picked;
-  const stop = () =>
-    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+  const stop = () => void actions.cancel();
 
   const toggle = desktop && (
     <button

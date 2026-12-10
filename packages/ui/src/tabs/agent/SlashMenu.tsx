@@ -39,13 +39,13 @@ export function SlashMenu({
   }, [active]);
   return (
     <div id={id} className="pop ag-slash-pop" role="listbox" aria-label="Skills" data-testid="slash-menu">
-      <div className="row" style={{ padding: 'var(--s1) var(--s2)' }}>
+      <div className="row ag-slash-hd">
         <span className="cap grow">Skills</span>
         <span className="t3 xs">↑↓ · ⏎ or ⇥ insert · esc close</span>
       </div>
       <div ref={list} className="ag-slash-list">
         {items.length === 0 && (
-          <div className="t3 sm" style={{ padding: 'var(--s2)' }}>
+          <div className="t3 sm ag-slash-none">
             No skill matches. Skills live in .agents/skills (every agent) or .claude/skills (Claude only).
           </div>
         )}
@@ -63,11 +63,11 @@ export function SlashMenu({
             onClick={() => onPick(s)}
             data-testid="slash-item"
           >
-            <span className="mono sm" style={{ flex: 'none' }}>
+            <span className="mono sm ag-nogrow">
               {provider === 'claude' ? skillInsert(s, provider).trim() : s.name}
             </span>
             <span className="t3 xs ell grow">{s.description}</span>
-            <span className="t3 xs" style={{ flex: 'none' }}>
+            <span className="t3 xs ag-nogrow">
               {s.source === 'plugin' ? s.plugin : s.scope === 'repo' ? 'repo' : ''}
             </span>
           </button>

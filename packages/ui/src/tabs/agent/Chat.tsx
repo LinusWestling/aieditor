@@ -9,10 +9,16 @@ import {
   type SessionSummary,
   type ToolCall,
 } from '@aieditor/shared';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { attempt } from '../../api/action.ts';
+import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Menu, type MenuItem } from '../../design/Popover.tsx';
+import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { useSessionActions, useSpawnRequests, useTranscript } from '../../domains/sessions/data.ts';
 import {
   changedFilesTotals,
+  isBusy,
   sessionChangedFiles,
   toolCalls,
   worktreeLabel,
@@ -21,10 +27,7 @@ import {
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { openInReview } from '../review/util.ts';
-import { EffortControl, ModelPicker } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
-import { rememberPick } from './DraftChat.tsx';
-import { clampEffort } from './effort.ts';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import {
   AutoDelegateControl,
@@ -32,18 +35,17 @@ import {
   reportedChildren,
   requestHandoff,
   SpawnCards,
-  useSpawnRequests,
 } from './hub/index.ts';
+import { ModelControl } from './ModelControl.tsx';
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
-import { ProviderDot } from './ProviderDot.tsx';
 import { RelaunchNotice } from './RelaunchNotice.tsx';
+import { RevertModal } from './RevertModal.tsx';
 import { YoloTag } from './SessionTree.tsx';
-import { agentLabel, agentParts } from './sidebar.ts';
-import { DiffLines, patchRows } from './ToolCard.tsx';
 import { makeRel } from './timeline/group.ts';
 import { Timeline } from './timeline/Timeline.tsx';
-import { isBusy, useEscape, useModels, useTranscript } from './useSessions.ts';
+import { useModels } from './useSessions.ts';
+import { useStickToBottom } from './useStickToBottom.ts';
 
 const wtLabel = (s: SessionSummary, repoPath: string | undefined) => worktreeLabel(s.worktreePath, repoPath);
 
@@ -87,7 +89,8 @@ export function Chat({
   const [yoloAsk, setYoloAsk] = useState(false);
   const [modePending, setModePending] = useState(false);
   const [revert, setRevert] = useState<{ call: ToolCall; change: FileChange } | null>(null);
-  const [menu, setMenu] = useState(false);
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const actions = useSessionActions(s.id);
   const composer = useRef<ComposerHandle>(null);
   const label = PROVIDERS[s.provider].label;
   const files = useMemo(() => changedFiles(items), [items]);
@@ -104,30 +107,7 @@ export function Chat({
   const inWt = !inFolder && wtLabel(s, repoPath) !== 'main checkout';
 
   // Stick to the bottom while new items stream in, unless the user scrolled up.
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on every transcript change
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, myPerms.length, s.id]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the session changes
-  useEffect(() => {
-    stick.current = true;
-  }, [s.id]);
-  // Content also grows without a new item (live output, card actions): keep the bottom pinned.
-  const content = useRef<HTMLDivElement>(null);
-  const lastTop = useRef(0);
-  useEffect(() => {
-    const el = scroller.current;
-    const inner = content.current;
-    if (!el || !inner || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-    });
-    ro.observe(inner);
-    return () => ro.disconnect();
-  }, []);
+  const pinned = useStickToBottom(s.id, [items, myPerms.length]);
 
   const setMode = async (m: ApprovalMode, confirmYolo = false) => {
     if (modePending) return;
@@ -136,31 +116,18 @@ export function Chat({
       return;
     }
     setModePending(true);
-    try {
-      await api.call('session.setMode', {
-        sessionId: s.id,
-        mode: m,
-        ...(confirmYolo ? { confirmYolo } : {}),
-      });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    } finally {
-      setModePending(false);
-    }
+    await actions.setMode(m, { confirmYolo });
+    setModePending(false);
   };
   const send = async (text: string, images?: ComposerImage[]) => {
-    try {
-      await api.call('session.prompt', { sessionId: s.id, text, ...(images ? { images } : {}) });
-      stick.current = true;
+    const ok = await actions.prompt(text, images);
+    if (ok) {
+      pinned.pin();
       onSent?.(text);
-      return true;
-    } catch (e) {
-      toast((e as Error).message, 'error');
-      return false;
     }
+    return ok;
   };
-  const stop = () =>
-    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+  const stop = () => void actions.cancel();
 
   const isChild = s.origin === 'subagent';
   const signedOut = s.state === 'error' && s.statusLine === 'signed out';
@@ -229,10 +196,38 @@ export function Chat({
   const rel = useMemo(() => makeRel([s.worktreePath, repoPath]), [s.worktreePath, repoPath]);
   const models = useModels(info);
 
+  const menu: MenuItem[] = [
+    ...(working && !isChild ? [{ label: 'Stop current step', icon: 'stop', run: stop }] : []),
+    ...(!working && !isChild && s.state !== 'idle'
+      ? [{ label: 'Resume session', icon: 'refresh', run: () => void actions.retry() }]
+      : []),
+    ...(isChild
+      ? []
+      : [
+          {
+            label: s.autoDelegate ? 'Turn off auto-delegate' : 'Auto-delegate sub-sessions',
+            icon: 'hub',
+            testid: 'menu-autodelegate',
+            run: () =>
+              void attempt(
+                () => api.call('hub.autoDelegate.set', { sessionId: s.id, enabled: !s.autoDelegate }),
+                toast,
+              ),
+          },
+          {
+            label: 'Hand off to another agent…',
+            icon: 'hub',
+            testid: 'menu-handoff',
+            run: () => requestHandoff({ sessionId: s.id }),
+          },
+        ]),
+    { label: 'Close session', icon: 'x', run: () => onClose(s.id) },
+  ];
+
   // The agent and model are shown once, in the composer; the header only says where the session works.
   const meta = [inFolder ? 'folder' : wtLabel(s, repoPath)];
   return (
-    <section className="panel grow ag-main" style={{ position: 'relative' }} data-testid="chat">
+    <section className="panel grow ag-main rel" data-testid="chat">
       <div className="ph ag-ph">
         <ProviderDot provider={s.provider} />
         <span className="ttl" title={s.title}>
@@ -268,107 +263,21 @@ export function Chat({
               {files.d > 0 && <span className="bad-t">−{files.d}</span>}
             </button>
           )}
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title="Session menu"
-              onClick={() => setMenu((m) => !m)}
-            >
-              <Icon name="more" />
-            </button>
-            {menu && (
-              <div
-                className="pop"
-                style={{ right: 0, top: 32, width: 220 }}
-                onMouseLeave={() => setMenu(false)}
-              >
-                {working && !isChild && (
-                  <button
-                    type="button"
-                    className="it"
-                    onClick={() => {
-                      setMenu(false);
-                      stop();
-                    }}
-                  >
-                    <Icon name="stop" size="s" />
-                    Stop current step
-                  </button>
-                )}
-                {!working && !isChild && s.state !== 'idle' && (
-                  <button
-                    type="button"
-                    className="it"
-                    onClick={() => {
-                      setMenu(false);
-                      api.call('session.retry', { sessionId: s.id }).catch(() => {});
-                    }}
-                  >
-                    <Icon name="refresh" size="s" />
-                    Resume session
-                  </button>
-                )}
-                {!isChild && (
-                  <button
-                    type="button"
-                    className="it"
-                    data-testid="menu-autodelegate"
-                    onClick={() => {
-                      setMenu(false);
-                      api
-                        .call('hub.autoDelegate.set', { sessionId: s.id, enabled: !s.autoDelegate })
-                        .catch((e: Error) => toast(e.message, 'error'));
-                    }}
-                  >
-                    <Icon name="hub" size="s" />
-                    {s.autoDelegate ? 'Turn off auto-delegate' : 'Auto-delegate sub-sessions'}
-                  </button>
-                )}
-                {!isChild && (
-                  <button
-                    type="button"
-                    className="it"
-                    data-testid="menu-handoff"
-                    onClick={() => {
-                      setMenu(false);
-                      requestHandoff({ sessionId: s.id });
-                    }}
-                  >
-                    <Icon name="hub" size="s" />
-                    Hand off to another agent…
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="it"
-                  onClick={() => {
-                    setMenu(false);
-                    onClose(s.id);
-                  }}
-                >
-                  <Icon name="x" size="s" />
-                  Close session
-                </button>
-              </div>
-            )}
-          </div>
+          <IconButton
+            icon="more"
+            label="Session menu"
+            ghost
+            className="sm"
+            onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
+          />
+          {menuAt && (
+            <Menu anchor={menuAt} align="right" width={220} items={menu} onClose={() => setMenuAt(null)} />
+          )}
         </div>
       </div>
       <div className="fill">
-        <div
-          className="ag-scroll"
-          ref={scroller}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            // Only a move up unpins: content growing under a programmatic scroll must not.
-            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-            if (atBottom) stick.current = true;
-            else if (el.scrollTop < lastTop.current) stick.current = false;
-            lastTop.current = el.scrollTop;
-          }}
-        >
-          <div className="stream ag-stream" ref={content}>
+        <div className="ag-scroll" ref={pinned.scroller} onScroll={pinned.onScroll}>
+          <div className="stream ag-stream" ref={pinned.content}>
             {items.length === 0 && s.state === 'starting' && (
               <div className="t3 sm ag-center">Starting {label}…</div>
             )}
@@ -376,10 +285,8 @@ export function Chat({
               items={items}
               sessionId={s.id}
               onUnsent={(itemId, action) => {
-                if (action === 'send') stick.current = true;
-                api
-                  .call('session.unsent', { sessionId: s.id, itemId, action })
-                  .catch((e: Error) => toast(e.message, 'error'));
+                if (action === 'send') pinned.pin();
+                void actions.unsent(itemId, action);
               }}
               agent={{
                 provider: s.provider,
@@ -423,7 +330,7 @@ export function Chat({
         onSelect={onSelect}
       />
       {isChild ? (
-        <div className="t3 sm" style={{ padding: '8px 16px 10px' }} data-testid="subagent-note">
+        <div className="t3 sm ag-subnote" data-testid="subagent-note">
           {label}’s own sub-agent: read-only
           {parent ? (
             <>
@@ -481,149 +388,4 @@ export function Chat({
   );
 }
 
-/** Revert an agent edit (ag-revert). Warns on conflict; the agent is told with its next prompt. */
-function RevertModal({
-  s,
-  call,
-  change,
-  label,
-  onDone,
-}: {
-  s: SessionSummary;
-  call: ToolCall;
-  change: FileChange;
-  label: string;
-  onDone: () => void;
-}) {
-  const { api } = useApp();
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Reverting swaps the sides: what was added goes away, what was removed comes back.
-  const rows = patchRows(change.patch ?? '', 20).map((r) => ({
-    ...r,
-    t: r.t === '+' ? ('-' as const) : r.t === '-' ? ('+' as const) : r.t,
-  }));
-  const firstLine = rows.find((r) => r.t !== ' ')?.n;
-  const changed = rows.filter((r) => r.t !== ' ');
-  const verb = changed.every((r) => r.t === '-')
-    ? 'Removes'
-    : changed.every((r) => r.t === '+')
-      ? 'Restores'
-      : 'Undoes the change at';
-  useEscape(onDone);
-  const others = (call.changes ?? []).filter((c) => c.revertible).length - 1;
-  return (
-    <div className="veil" data-testid="revert-modal">
-      <div className="modal" style={{ width: 580 }} role="dialog" aria-modal="true">
-        <div className="hd">
-          <div className="glyph" style={{ width: 36, height: 36, borderRadius: 11 }}>
-            <Icon name="undo" />
-          </div>
-          <span className="ttl">Revert this edit?</span>
-        </div>
-        <div className="bd">
-          <div className="card" style={{ overflow: 'hidden' }}>
-            <DiffLines rows={rows.filter((r) => r.t !== ' ')} />
-          </div>
-          <div className="t2 sm">
-            {verb}{' '}
-            {firstLine
-              ? `line${changed.length > 1 ? 's' : ''} ${firstLine}${changed.length > 1 ? '…' : ''} of `
-              : ''}
-            <span className="mono">{change.path}</span>
-            {others > 0 ? ` and ${others} more file${others === 1 ? '' : 's'} from this step` : ''}. Later
-            edits to this file are kept. {label} is told its edit was reverted.
-          </div>
-          {err && <div className="note-k">{err}</div>}
-        </div>
-        <div className="ft">
-          <button type="button" className="btn" onClick={onDone}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn pri"
-            disabled={busy}
-            data-testid="revert-confirm"
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await api.call('session.revertEdit', { sessionId: s.id, toolCallId: call.id });
-                onDone();
-              } catch (e) {
-                setErr((e as Error).message);
-                setBusy(false);
-              }
-            }}
-          >
-            Revert edit
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export { YoloTag };
-
-/**
- * The session's model and effort in the composer: switchers when the backend can change them mid-session,
- * else text.
- */
-function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo | undefined }) {
-  const { api, toast } = useApp();
-  const models = useModels(info);
-  const canModel = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
-  const canEffort = Boolean(info?.effortSwitch) && !s.parentId && (info?.efforts?.length ?? 0) > 0;
-  // With the effort control next to it the chip names the model only.
-  const chip = canEffort ? agentParts(s, models ?? undefined).model : agentLabel(s, models ?? undefined);
-  // A switch queued behind running work already shows as chosen (RelaunchNotice says when it applies).
-  const effort = s.pendingRelaunch?.reason === 'effort' ? s.pendingRelaunch.value : s.effort;
-  return (
-    <span className="ag-modelbar">
-      {canModel ? (
-        <ModelPicker
-          providers={[s.provider]}
-          agents={info ? [info] : null}
-          provider={s.provider}
-          model={s.model}
-          infoFor={() => info}
-          chip={chip}
-          chipTestId="composer-model"
-          menuTestId="model-menu"
-          title="Switch model"
-          onPick={(_, m) => {
-            if (!m || m === s.model) return;
-            rememberPick(s.provider, m, undefined);
-            api
-              .call('session.setModel', { sessionId: s.id, model: m })
-              .catch((e: Error) => toast(e.message, 'error'));
-          }}
-        />
-      ) : (
-        <span
-          className="pill ghost sm ag-cmp-agent"
-          style={{ height: 26, cursor: 'default' }}
-          title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
-          data-testid="composer-model"
-        >
-          <ProviderDot provider={s.provider} />
-          <span className="xs t2 ell">{chip}</span>
-        </span>
-      )}
-      {canEffort && (
-        <EffortControl
-          info={info}
-          value={clampEffort(effort ?? info?.defaultEffort, info?.efforts, info?.defaultEffort)}
-          onChange={(e) => {
-            if (e === effort) return;
-            rememberPick(s.provider, s.model, e);
-            api
-              .call('session.setEffort', { sessionId: s.id, effort: e })
-              .catch((err: Error) => toast(err.message, 'error'));
-          }}
-        />
-      )}
-    </span>
-  );
-}

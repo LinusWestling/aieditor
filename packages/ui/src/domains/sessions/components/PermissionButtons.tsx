@@ -29,19 +29,22 @@ export function usePermissionAnswer(req: PermissionRequest): {
 /**
  * The answer buttons of a permission request, from `permissionActions` (one wording on desktop and phone,
  * including plan approval). `inline`: the desktop card's row, allow choices left and deny right, with key
- * hints. `stack`: full-width phone buttons in the same order.
+ * hints (`hints={false}` where the keys are not bound). `stack`: full-width phone buttons in the same order.
  */
 export function PermissionButtons({
   req,
   answer,
   busy,
   layout,
+  hints = true,
   onDenyWithNote,
 }: {
   req: PermissionRequest;
   answer: (optionId: string | undefined, note?: boolean) => Promise<void>;
   busy: boolean;
   layout: 'inline' | 'stack';
+  /** Show the ⌘⏎ / ⌘⌫ key hints (inline layout). */
+  hints?: boolean;
   /** Deny, then let the user tell the agent why (inline layout only). */
   onDenyWithNote?: (() => void) | undefined;
 }) {
@@ -71,7 +74,7 @@ export function PermissionButtons({
       onClick={() => answer(a.optionId)}
     >
       {a.label}
-      {a.key && (
+      {hints && a.key && (
         <>
           {' '}
           <span className="k">{a.key}</span>
