@@ -101,7 +101,7 @@ function partialSuffix(s: string, marker: string): number {
 }
 
 /** Characters that are neither C0 controls nor DEL. */
-export function printable(s: string): number {
+function printable(s: string): number {
   let n = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);

@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { fillArgs } from '../scenario/hub.ts';
 import { parseScenarioTag, pickScenario } from '../scenarios.ts';
 import { fakeHubServer, startInProcess } from '../testing.ts';
 import { closeHubClients } from './extensions.ts';
-import { fillArgs } from './hubClient.ts';
 
 const dirs: string[] = [];
 function cwd(): string {
