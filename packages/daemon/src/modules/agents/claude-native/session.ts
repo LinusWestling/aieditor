@@ -12,7 +12,7 @@ import type {
   RelaunchOpts,
 } from '../backend.ts';
 import { AttentionFeed } from './attention.ts';
-import { BLOCK_MESSAGES, GateError, GateState, isTerminalReport } from './gate.ts';
+import { BLOCK_MESSAGES, GateError, GateState, isSideQuestion, isTerminalReport } from './gate.ts';
 import type { HookPayload, HookRouter, HookTarget } from './hooks.ts';
 import { InterruptWatch } from './interrupt.ts';
 import { MainTranscript } from './mainTranscript.ts';
@@ -480,6 +480,10 @@ export class NativeSession implements BackendSession, HookTarget {
   }
 
   /** Hub text (already in the registry's envelope) goes out through asyncRewake, never the keyboard. */
+  isSideQuestion(text: string): boolean {
+    return isSideQuestion(text);
+  }
+
   async deliverHubMessage(text: string, _fromSessionId: string): Promise<void> {
     this.#rewake.push(text);
   }
