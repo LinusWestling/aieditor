@@ -15,6 +15,8 @@ export interface PendingPrompt {
   source: PromptSource;
   /** Its images (in memory only: the files stay on disk, a restart sends the text alone). */
   files?: BackendPromptImage[];
+  /** Its chat card when that shows "Queued": marked sent once the resend reaches the CLI. */
+  itemId?: string;
 }
 
 export interface Persisted {
@@ -129,7 +131,11 @@ export class SessionStore {
       if (!this.#entries.has(id)) return;
       const p: Persisted = { summary: e.summary, items: e.items };
       if (e.pendingPrompts?.length)
-        p.pendingPrompts = e.pendingPrompts.map(({ text, source }) => ({ text, source }));
+        p.pendingPrompts = e.pendingPrompts.map(({ text, source, itemId }) => ({
+          text,
+          source,
+          ...(itemId ? { itemId } : {}),
+        }));
       if (e.notes?.length) p.notes = e.notes;
       if (e.userTitle) p.userTitle = true;
       await writeJson(path.join(this.#dir, `${id}.json`), p).catch((err) =>

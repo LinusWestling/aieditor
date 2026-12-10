@@ -8,6 +8,7 @@ import { EventBus } from './core/events.ts';
 import { createLogger } from './core/log.ts';
 import { RemoteLink } from './core/remoteLink.ts';
 import { Router } from './core/router.ts';
+import { subagentHistory } from './modules/agents/index.ts';
 import { registerModules } from './modules/index.ts';
 import { RepoRegistry } from './modules/repos/registry.ts';
 import { LiveSessionRegistry } from './modules/sessions/live.ts';
@@ -35,6 +36,7 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     bus,
     log: log.child('sessions'),
     settings,
+    subagentHistory: subagentHistory(),
   });
   await sessions.load();
   const auth = new ServerAuth();
