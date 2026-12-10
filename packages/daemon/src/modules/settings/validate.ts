@@ -1,20 +1,16 @@
 import path from 'node:path';
-import { EFFORT_ID_RE, HUB_LIMITS, type Settings } from '@aieditor/shared';
+import {
+  APPROVAL_MODES,
+  BACKEND_IDS,
+  EFFORT_ID_RE,
+  HUB_LIMITS,
+  PROVIDER_IDS,
+  type Settings,
+} from '@aieditor/shared';
 import { z } from 'zod';
 import { fail } from '../../core/errors.ts';
 
-const MODES = ['ask', 'accept-edits', 'plan', 'yolo'] as const;
-const PROVIDERS = ['claude', 'codex', 'gemini', 'kimi'] as const;
-const BACKENDS = [
-  'claude-native',
-  'claude-acp',
-  'codex-acp',
-  'antigravity-acp',
-  'gemini-cli-acp',
-  'kimi-acp',
-] as const;
-
-const mode = z.enum(MODES);
+const mode = z.enum(APPROVAL_MODES);
 
 const backendEntry = z
   .object({
@@ -49,17 +45,17 @@ const FULL = {
   onboarded: z.boolean(),
   theme: z.enum(['system', 'dark', 'light']),
   defaultMode: mode,
-  perProviderMode: z.object(shape(PROVIDERS, mode)).partial().strict(),
-  defaultProvider: z.enum(PROVIDERS).nullable(),
+  perProviderMode: z.object(shape(PROVIDER_IDS, mode)).partial().strict(),
+  defaultProvider: z.enum(PROVIDER_IDS).nullable(),
   defaultModels: z
-    .object(shape(PROVIDERS, z.string().min(1).max(200)))
+    .object(shape(PROVIDER_IDS, z.string().min(1).max(200)))
     .partial()
     .strict(),
   defaultEfforts: z
-    .object(shape(PROVIDERS, z.string().regex(EFFORT_ID_RE, 'not an effort level')))
+    .object(shape(PROVIDER_IDS, z.string().regex(EFFORT_ID_RE, 'not an effort level')))
     .partial()
     .strict(),
-  backends: z.object(shape(BACKENDS, backendEntry)).partial().strict(),
+  backends: z.object(shape(BACKEND_IDS, backendEntry)).partial().strict(),
   usageWarnPct: z.number().int().min(50).max(100),
   hub: z
     .object({
@@ -87,8 +83,8 @@ const isNested = (k: string): k is Nested => (NESTED as readonly string[]).inclu
 
 /** Shape of what a client may send for a nested key (entries optional, `null` deletes). */
 const PATCH_NESTED: Record<Nested, z.ZodType> = {
-  perProviderMode: z.object(shape(PROVIDERS, mode.nullable())).partial().strict(),
-  backends: z.object(shape(BACKENDS, backendEntry.nullable())).partial().strict(),
+  perProviderMode: z.object(shape(PROVIDER_IDS, mode.nullable())).partial().strict(),
+  backends: z.object(shape(BACKEND_IDS, backendEntry.nullable())).partial().strict(),
   hub: z
     .object({
       maxDepth: FULL.hub.shape.maxDepth,

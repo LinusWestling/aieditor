@@ -11,7 +11,14 @@
  * outstanding they return `pending` / `timed_out` and the agent calls `wait` again.
  */
 import { z } from 'zod';
-import { type BackendId, EFFORT_ID_RE, type ProviderId, type SessionState } from './domain/agents.ts';
+import {
+  BACKEND_IDS,
+  type BackendId,
+  EFFORT_ID_RE,
+  PROVIDER_IDS,
+  type ProviderId,
+  type SessionState,
+} from './domain/agents.ts';
 
 /** Longest a hub tool call blocks before answering `pending` / `timed_out`. */
 export const HUB_MAX_WAIT_S = 50;
@@ -47,11 +54,9 @@ export const HUB_TOOLS = {
       'Start a new agent session for a task on any listed provider (claude, codex, gemini, kimi), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.',
     input: z
       .object({
-        provider: z.enum(['claude', 'codex', 'gemini', 'kimi']),
+        provider: z.enum(PROVIDER_IDS),
         /** A specific backend of the provider (list_agents), e.g. claude-acp or gemini-cli-acp. Default: the preferred installed one. */
-        backend: z
-          .enum(['claude-native', 'claude-acp', 'codex-acp', 'antigravity-acp', 'gemini-cli-acp', 'kimi-acp'])
-          .optional(),
+        backend: z.enum(BACKEND_IDS).optional(),
         /** A model id from list_agents (or a Claude alias: opus, sonnet, haiku). Default: the CLI's own. */
         model: z.string().min(1).max(100).optional(),
         /** Reasoning effort from list_agents (e.g. low, medium, high, xhigh, max). Default: the CLI's own. */

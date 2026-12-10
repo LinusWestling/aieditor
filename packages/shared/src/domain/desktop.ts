@@ -1,0 +1,41 @@
+/**
+ * The contract between the Electron preload (`window.desktopBridge`) and the UI. Types only, free of Electron:
+ * the sandboxed preload imports them with `import type`. The bridge is absent in a browser and on the phone.
+ */
+
+/** Sent to the UI through `DesktopBridge.onUpdate`. */
+export interface UpdateEvent {
+  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error';
+  version?: string;
+  notes?: string[];
+  error?: string;
+  /** Set on an error: the page to download the latest build from by hand. */
+  releasesUrl?: string;
+}
+
+/** `quit`: the user asked to quit (Quit item, window close): show the confirm modal, then call `quit()`. */
+export interface MenuEvent {
+  action: 'settings' | 'quit';
+}
+
+export interface DesktopBridge {
+  /** Node's `process.platform`: 'darwin', 'win32', 'linux', … */
+  platform: string;
+  appVersion: string;
+  pickFolder(): Promise<string | null>;
+  /** The real quit. Call it only after the UI's own confirm; main asks the UI first via `onMenu`. */
+  quit(): void;
+  /** Open a file with the OS default app. */
+  openPath(absPath: string): Promise<void>;
+  /** Show a file in the file manager. */
+  revealPath(absPath: string): Promise<void>;
+  checkForUpdates(): Promise<void>;
+  restartForUpdate(): void;
+  /** Replays the current state once, then every change. Returns the unsubscribe function. */
+  onUpdate(cb: (e: UpdateEvent) => void): () => void;
+  /**
+   * Menu actions. Main only asks the UI about quitting while at least one listener is subscribed
+   * (otherwise it quits at once), so a subscriber must handle `{action:'quit'}`. Returns the unsubscribe function.
+   */
+  onMenu(cb: (e: MenuEvent) => void): () => void;
+}
