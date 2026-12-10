@@ -1,11 +1,5 @@
 [
   {
-    "from": "packages/daemon/src/modules/sessions/subagentBackfill.ts",
-    "to": "packages/daemon/src/modules/agents/claude-native/subagent.ts",
-    "rule": "daemon-module-internal",
-    "why": "Debt: subagent transcript parsing lives in agents/claude-native; expose it via an agents contract or move it to sessions."
-  },
-  {
     "from": "packages/ui/src/domains/agents/knowledge/AgentDetail.tsx",
     "to": "packages/ui/src/features/usage/format.ts",
     "rule": "domain-imports-screen",

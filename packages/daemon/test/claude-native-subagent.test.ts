@@ -122,6 +122,7 @@ describe('backfill after a restart', () => {
       ],
     );
     const { LiveSessionRegistry } = await import('../src/modules/sessions/live.ts');
+    const { subagentHistory } = await import('../src/modules/agents/index.ts');
     const { EventBus } = await import('../src/core/events.ts');
     const { createLogger } = await import('../src/core/log.ts');
     const reg = new LiveSessionRegistry({
@@ -129,7 +130,7 @@ describe('backfill after a restart', () => {
       bus: new EventBus(),
       log: createLogger('test', true),
       settings: {} as never,
-      claudeDir: claude,
+      subagentHistory: subagentHistory(claude),
     });
     await reg.load();
     await vi.waitFor(() => expect(reg.items('c').some((i) => i.kind === 'user')).toBe(true));
@@ -195,6 +196,7 @@ describe('sub-agent titles', () => {
     save('c1', { ...kid, title: 'general-purpose', externalId: 'ag1' });
     save('c2', { ...kid, title: 'My name', externalId: 'ag2' }, { userTitle: true });
     const { LiveSessionRegistry } = await import('../src/modules/sessions/live.ts');
+    const { subagentHistory } = await import('../src/modules/agents/index.ts');
     const { EventBus } = await import('../src/core/events.ts');
     const { createLogger } = await import('../src/core/log.ts');
     const reg = new LiveSessionRegistry({
@@ -202,7 +204,7 @@ describe('sub-agent titles', () => {
       bus: new EventBus(),
       log: createLogger('test', true),
       settings: {} as never,
-      claudeDir: claude,
+      subagentHistory: subagentHistory(claude),
     });
     await reg.load();
     await vi.waitFor(() => expect(reg.get('c1')?.title).toBe('Task for ag1'));

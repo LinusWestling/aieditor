@@ -22,6 +22,13 @@ export interface DeliveryHost {
   retry(sessionId: string): Promise<unknown>;
 }
 
+/**
+ * How a send relates to the rate-limit retry (`e.rate`): `new` (a fresh prompt: drops a waiting retry),
+ * `retry` (the rate-limited prompt itself: its attempts are counted) or `behind` (sent in the same batch
+ * after it: leaves the retry and its count alone).
+ */
+type RateRole = 'new' | 'retry' | 'behind';
+
 /** Sent during a running step: the CLI picks it up when the step ends; the chat labels it "Queued". */
 const busy = (e: Entry) =>
   Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
@@ -33,6 +40,8 @@ const busy = (e: Entry) =>
  */
 export class PromptDelivery {
   #host: DeliveryHost;
+  /** CLIs this code closed because the user was signed out: prompts still in them wait for sign-in too. */
+  #signedOut = new WeakSet<BackendSession>();
 
   constructor(host: DeliveryHost) {
     this.#host = host;
@@ -59,8 +68,10 @@ export class PromptDelivery {
 
   /** Send the waiting prompts in order; `retryFirst`: the first is the rate-limited one being retried. */
   #sendAll(e: Entry, list: PendingPrompt[], retryFirst = false): void {
-    for (const [i, p] of list.entries())
-      this.#run(e, p.text, p.source, retryFirst && i === 0, undefined, p.files);
+    for (const [i, p] of list.entries()) {
+      const role: RateRole = i > 0 ? 'behind' : retryFirst ? 'retry' : 'new';
+      this.#run(e, p.text, p.source, role, p.itemId, p.files);
+    }
   }
 
   /** session.prompt, after the registry's checks: record the message, then send, queue or keep it. */
@@ -84,7 +95,7 @@ export class PromptDelivery {
       await this.#host.retry(e.summary.id);
       return;
     }
-    this.#run(e, text, from, false, queued ? id : undefined, saved?.files);
+    this.#run(e, text, from, 'new', queued ? id : undefined, saved?.files);
   }
 
   /** session.unsent: send or drop a message that was never delivered because the user stopped the turn. */
@@ -113,7 +124,7 @@ export class PromptDelivery {
       await this.#host.retry(e.summary.id);
       return;
     }
-    this.#run(e, it.text, it.source, false, queued ? it.id : undefined, files);
+    this.#run(e, it.text, it.source, 'new', queued ? it.id : undefined, files);
   }
 
   /** The backend just started: send the prompts that waited for it, in order. False when there were none. */
@@ -214,7 +225,7 @@ export class PromptDelivery {
     e: Entry,
     text: string,
     from: PromptSource,
-    isRetry: boolean,
+    rate: RateRole,
     queuedId?: string,
     images?: BackendPromptImage[],
   ): void {
@@ -231,22 +242,32 @@ export class PromptDelivery {
       e.notes = [];
       this.#host.save(e);
     }
-    if (!isRetry && e.rate) {
+    if (rate === 'new' && e.rate) {
       clearTimeout(e.rate.timer);
       e.rate = undefined;
     }
-    // A failed prompt is kept with its images for Retry / the sign-in resend.
-    const failed: PendingPrompt = { text, source: from, ...(images?.length ? { files: images } : {}) };
+    // A failed prompt is kept with its images (and its queued card) for Retry / the sign-in resend.
+    const failed: PendingPrompt = {
+      text,
+      source: from,
+      ...(images?.length ? { files: images } : {}),
+      ...(queuedId ? { itemId: queuedId } : {}),
+    };
     live.prompt(notes + text, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
       () => {
         started();
-        if (e.rate && !isRetry) e.rate = undefined;
-        if (isRetry && e.rate) {
+        // Only the retried prompt ends its retry: another prompt's success leaves the armed retry running.
+        if (rate === 'retry' && e.rate) {
           clearTimeout(e.rate.timer);
           e.rate = undefined;
         }
       },
       (err: Error & { failure?: ErrorClass; cancelled?: boolean }) => {
+        if (this.#signedOut.has(live) && !e.closing) {
+          // An earlier prompt found the user signed out and closed this CLI: wait for sign-in behind it.
+          this.#keep(e, failed);
+          return;
+        }
         if (err.cancelled && waiting) {
           // Stopped before the CLI ever saw it: say so and offer Send / Discard (never lose it silently).
           this.#mark(e, waiting, 'not-sent');
@@ -267,12 +288,21 @@ export class PromptDelivery {
         const f = err.failure ?? { code: 'agent-error' };
         if (f.code === 'auth-expired') {
           this.#keep(e, failed, true);
+          this.#signedOut.add(live);
           void live.close().catch(() => {});
           e.live = undefined;
           this.signedOut(e, err.message);
           return;
         }
-        if (f.code === 'rate-limited') return this.#rateLimited(e, err.message, f.retryAfterSec, failed);
+        if (f.code === 'rate-limited') {
+          // An earlier prompt's retry is armed (or, for its batch, gave up): wait behind it; only it counts attempts.
+          const behindRetry = rate === 'behind' ? e.rate || e.summary.statusLine === 'rate limited' : e.rate;
+          if (rate !== 'retry' && behindRetry) {
+            this.#keep(e, failed);
+            return;
+          }
+          return this.#rateLimited(e, err.message, f.retryAfterSec, failed);
+        }
         if (f.code === 'limit') {
           // The usage strip shows the limit banner (with the CLI's own message and the reset time).
           this.#host.usage(e.summary, {
