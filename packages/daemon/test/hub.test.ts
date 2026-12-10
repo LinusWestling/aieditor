@@ -15,21 +15,18 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 // Dev-only workspace package (W0): the real mock ACP agent and its MCP client.
 import { startInProcess } from '../../mock-agent/src/testing.ts';
-import { configFromEnv } from '../src/core/config.ts';
 import type { DaemonContext } from '../src/core/context.ts';
-import { EventBus } from '../src/core/events.ts';
-import { createLogger } from '../src/core/log.ts';
-import { Router } from '../src/core/router.ts';
 import type { AgentBackend, EffortInfo, HubLaunch } from '../src/modules/agents/backend.ts';
 import { HUB_HTTP_PATH } from '../src/modules/hub/http.ts';
 import { type HubRuntime, registerHub } from '../src/modules/hub/index.ts';
-import { RepoRegistry } from '../src/modules/repos/registry.ts';
-import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
-import { SettingsStore } from '../src/modules/settings/store.ts';
 import { registerWorktrees } from '../src/modules/worktrees/index.ts';
-import { tempDir, tempRepo } from './helpers.ts';
+import { desktop, testConfig, testContext } from './support/context.ts';
+import { eventually } from './support/eventually.ts';
+import type { FakeSessionRegistry } from './support/fakeSessions.ts';
+import { emptyRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
 
-type Repo = Awaited<ReturnType<typeof tempRepo>>;
+type Repo = Awaited<ReturnType<typeof emptyRepo>>;
 
 interface Rig {
   repo: Repo;
@@ -50,7 +47,7 @@ afterEach(async () => {
 });
 
 async function rig(): Promise<Rig> {
-  const repo = await tempRepo();
+  const repo = await emptyRepo();
   cleanups.push(async () => {
     await repo.cleanup();
     await import('node:fs/promises').then((fs) => fs.rm(`${repo.dir}.wt`, { recursive: true, force: true }));
@@ -60,30 +57,7 @@ async function rig(): Promise<Rig> {
   repo.git('commit', '-qm', 'init');
   repo.git('checkout', '-qb', 'feat/tide-chart');
 
-  const dataDir = await tempDir();
-  const log = createLogger('test', true);
-  const bus = new EventBus();
-  const repos = new RepoRegistry(dataDir);
-  const settings = new SettingsStore(dataDir);
-  await Promise.all([repos.load(), settings.load()]);
-  const sessions = new FakeSessionRegistry();
-  const ctx: DaemonContext = {
-    config: { ...configFromEnv([], {}), dataDir, port: 0, quiet: true },
-    bus,
-    log,
-    repos,
-    settings,
-    sessions,
-    httpRoutes: [],
-    onStop: [],
-    onStart: [],
-    // Not used by the hub or worktrees.
-    auth: undefined as never,
-    remote: undefined as never,
-  };
-  const events: Rig['events'] = [];
-  bus.onAny((topic, data) => events.push({ topic, data }));
-  const router = new Router(log);
+  const { ctx, router, repos, sessions, events } = await testContext();
   registerWorktrees(router, ctx);
   const rt = registerHub(router, ctx);
   cleanups.push(() => rt.service.dispose());
@@ -104,7 +78,7 @@ async function rig(): Promise<Rig> {
 
   const info = await repos.open(repo.dir);
   const call = async (method: MethodName, params: unknown) => {
-    const r = await router.dispatch(method, params, { role: 'desktop', clientId: 't' });
+    const r = await router.dispatch(method, params, desktop);
     if (!r.ok) throw Object.assign(new Error(r.error.message), { code: r.error.code });
     return r.result;
   };
@@ -148,21 +122,11 @@ function connect(launch: HubLaunch | null) {
   return { req, tool };
 }
 
-async function until<T>(fn: () => T | undefined | Promise<T | undefined>, ms = 5000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v !== undefined && v !== null && v !== false) return v as T;
-    if (Date.now() > end) throw new Error('timed out waiting');
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 const pendingFor = (r: Rig, parentId: string, ms?: number) =>
-  until(
+  eventually(
     async () =>
       ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.parentSessionId === parentId),
-    ms,
+    { timeoutMs: ms },
   );
 
 describe('hub MCP server through the stdio shim', () => {
@@ -257,7 +221,7 @@ describe('hub MCP server through the stdio shim', () => {
     });
 
     const waiting = p.tool('wait', { session_id: child.id, timeout_s: 20 });
-    await until(() => (r.sessions.get(child.id)?.state === 'idle' ? true : undefined));
+    await eventually(() => (r.sessions.get(child.id)?.state === 'idle' ? true : undefined));
     await new Promise((res) => setTimeout(res, 100));
     const c = connect(r.rt.launchFor(child));
     const rep = await c.tool('report_to_parent', { text: 'Largest error 3.1 cm at 05:00.' });
@@ -460,7 +424,7 @@ describe('hub MCP server through the stdio shim', () => {
     expect(a.data.status).toBe('started');
 
     const second = spawnOne('B');
-    const req = await until(async () =>
+    const req = await eventually(async () =>
       ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'B'),
     );
     expect(req).toMatchObject({ limitReached: true, reason: 'Limit reached: 1 of 1 children running' });
@@ -475,7 +439,7 @@ describe('hub MCP server through the stdio shim', () => {
 
     // At the limit again: "Start anyway, this once" passes it because the card showed the limit.
     const third = spawnOne('C');
-    const req2 = await until(async () =>
+    const req2 = await eventually(async () =>
       ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'C'),
     );
     expect(req2.limitReached).toBe(true);
@@ -492,7 +456,7 @@ describe('hub MCP server through the stdio shim', () => {
     await r.call('hub.spawn.respond', { requestId: (await pendingFor(r, parent.id)).id, approve: true });
     const a = await first;
     const second = p.tool('spawn_session', { provider: 'claude', title: 'B', task: 'x', worktree: 'parent' });
-    const req = await until(async () =>
+    const req = await eventually(async () =>
       ((await r.call('hub.spawn.list', {})) as SpawnRequest[]).find((q) => q.title === 'B'),
     );
     expect(req).toMatchObject({ limitReached: true, runningChildren: 1 });
@@ -534,7 +498,7 @@ describe('hub MCP server through the stdio shim', () => {
       .push({ kind: 'agent', id: 'reply', at: new Date().toISOString(), text: '- apps: 8' });
     move('idle');
 
-    const report = await until(() =>
+    const report = await eventually(() =>
       r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId),
     );
     expect(report).toMatchObject({ toSessionId: parent.id });
@@ -579,7 +543,7 @@ describe('hub MCP server through the stdio shim', () => {
       text: 'done',
     });
     move('idle');
-    await until(() => r.sessions.get(childId)?.archived === true);
+    await eventually(() => r.sessions.get(childId)?.archived === true);
     expect(r.sessions.get(childId)?.state).toBe('done');
   });
 
@@ -624,7 +588,7 @@ describe('hub MCP server through the stdio shim', () => {
       emit(r, live.id, 'running');
       expect(r.sessions.get(done.id)?.archived).toBeFalsy();
       emit(r, parent.id, 'idle');
-      await until(() => r.sessions.get(done.id)?.archived === true);
+      await eventually(() => r.sessions.get(done.id)?.archived === true);
       expect(r.sessions.get(live.id)?.archived).toBeFalsy();
       expect(r.sessions.get(parent.id)?.archived).toBeFalsy();
     });
@@ -657,7 +621,7 @@ describe('hub MCP server through the stdio shim', () => {
       r.sessions.setState(childId, state);
       r.ctx.bus.emit('session.updated', r.sessions.get(childId) as SessionSummary);
     }
-    await until(() =>
+    await eventually(() =>
       r.sessions.delivered.find((d) => d.direction === 'report' && d.fromSessionId === childId),
     );
     await new Promise((res) => setTimeout(res, 50));
@@ -812,13 +776,7 @@ describe('hub in the real daemon', () => {
   it('mounts the endpoint and launches the shim with the listening port', async () => {
     const { startDaemon } = await import('../src/daemon.ts');
     const { hubRuntimeFor } = await import('../src/modules/hub/index.ts');
-    const d = await startDaemon({
-      ...configFromEnv([], {}),
-      port: 0,
-      dataDir: await tempDir(),
-      uiDir: null,
-      quiet: true,
-    });
+    const d = await startDaemon(testConfig(await tempDir()));
     cleanups.push(() => d.stop());
     const rt = hubRuntimeFor(d.ctx)!;
     const launch = rt.launchFor({ id: 'probe', origin: 'user' } as SessionSummary)!;
@@ -857,7 +815,7 @@ describe('hub with the W0 mock agents (real MCP client → shim → hub)', () =>
     expect(req.task).toContain('#scenario:hub-report');
     await r.call('hub.spawn.respond', { requestId: req.id, approve: true });
 
-    const childId = await until(() => r.sessions.list().find((s) => s.parentId === parent.id)?.id);
+    const childId = await eventually(() => r.sessions.list().find((s) => s.parentId === parent.id)?.id);
     const child = r.sessions.get(childId)!;
     const task = r.sessions.items(childId)[0] as { text: string };
     // The child's scenario edits these files in its own worktree.

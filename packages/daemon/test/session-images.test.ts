@@ -10,7 +10,7 @@ import {
   saveImages,
   signedImageUrl,
 } from '../src/modules/sessions/images.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',

@@ -2,69 +2,26 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type GitStatus, PROTOCOL_VERSION, type RepoInfo } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import { resolveInside } from '../src/core/paths.ts';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
-import { tempDir, tempRepo } from './helpers.ts';
-
-const TOKEN = 'test-desktop-token';
-
-/** Minimal RPC client over the real WebSocket. */
-async function connect(url: string, hello: Record<string, unknown>, headers: Record<string, string> = {}) {
-  const ws = new WebSocket(`${url.replace('http', 'ws')}/ws`, { headers });
-  const frames: Array<Record<string, unknown>> = [];
-  const waiters: Array<(f: Record<string, unknown>) => void> = [];
-  ws.on('message', (raw) => {
-    const f = JSON.parse(raw.toString());
-    const w = waiters.shift();
-    if (w) w(f);
-    else frames.push(f);
-  });
-  const next = () =>
-    new Promise<Record<string, unknown>>((resolve) => {
-      const f = frames.shift();
-      if (f) resolve(f);
-      else waiters.push(resolve);
-    });
-  const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-    ws.once('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
-  });
-  ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION, ...hello }));
-  let id = 0;
-  const call = async (method: string, params: unknown = {}) => {
-    id += 1;
-    ws.send(JSON.stringify({ type: 'req', id, method, params }));
-    return next();
-  };
-  return { ws, next, call, closed };
-}
+import { TEST_TOKEN as TOKEN, testConfig } from './support/context.ts';
+import { emptyRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
+import { connect } from './support/ws.ts';
 
 describe('daemon over WebSocket', () => {
   let d: RunningDaemon;
   let dataDir: string;
-  let repo: Awaited<ReturnType<typeof tempRepo>>;
+  let repo: Awaited<ReturnType<typeof emptyRepo>>;
 
   beforeAll(async () => {
     dataDir = await tempDir();
-    repo = await tempRepo();
+    repo = await emptyRepo();
     await repo.write('README.md', '# hi\n');
     repo.git('add', '.');
     repo.git('commit', '-qm', 'init');
     await repo.write('README.md', '# hi there\n');
-    d = await startDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      desktopToken: TOKEN,
-      dataDir,
-      uiDir: null,
-      dev: false,
-      allowedOrigins: [],
-      version: '0.0.0-test',
-      quiet: true,
-    });
+    d = await startDaemon(testConfig(dataDir));
   });
   afterAll(async () => {
     await d.stop();
@@ -79,11 +36,13 @@ describe('daemon over WebSocket', () => {
 
   it('rejects a wrong token', async () => {
     const c = await connect(d.url, { token: 'nope' });
-    expect(await c.closed).toBe(4401);
+    expect((await c.closed).code).toBe(4401);
   });
 
   it('rejects a cross-site Origin before the handshake', async () => {
-    await expect(connect(d.url, { token: TOKEN }, { origin: 'https://evil.example' })).rejects.toThrow('403');
+    await expect(
+      connect(d.url, { token: TOKEN }, { headers: { origin: 'https://evil.example' } }),
+    ).rejects.toThrow('403');
   });
 
   it('opens a repo and reads git status', async () => {

@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tempDir } from './tmp.ts';
 
-/** Make the daemon's own git calls (which inherit process.env) use a fixed identity and ignore user config. */
+/**
+ * One git policy for every test: a fixed identity and no user or system config, for the fixtures
+ * and for the daemon's own git calls (which inherit process.env).
+ */
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test',
   GIT_AUTHOR_EMAIL: 'test@example.invalid',
@@ -17,13 +20,11 @@ export interface Repo {
   dir: string;
   ref: { id: string; path: string };
   git: (...args: string[]) => string;
+  /** Write a file relative to the repo, creating parent dirs. */
   write: (f: string, s: string) => Promise<void>;
+  /** Remove the repo now. It is removed after the test file anyway. */
+  cleanup: () => Promise<void>;
 }
-
-const tmp: string[] = [];
-export const cleanupAll = async () => {
-  await Promise.all(tmp.splice(0).map((d) => rm(d, { recursive: true, force: true })));
-};
 
 const run = (cwd: string, args: string[]) =>
   execFileSync('git', ['-c', 'init.defaultBranch=main', '-c', 'protocol.file.allow=always', ...args], {
@@ -41,17 +42,22 @@ function wrap(dir: string): Repo {
       await mkdir(path.dirname(path.join(dir, f)), { recursive: true });
       await writeFile(path.join(dir, f), s);
     },
+    cleanup: () => rm(dir, { recursive: true, force: true }),
   };
 }
 
-/** A fresh repo with one commit (a.txt). */
+/** `git init` on `main`, no commits. */
+export async function emptyRepo(): Promise<Repo> {
+  const dir = await tempDir('aieditor-git-');
+  run(dir, ['init', '-q']);
+  return wrap(dir);
+}
+
+/** A fresh repo with one commit (by default a.txt). */
 export async function newRepo(
   files: Record<string, string> = { 'a.txt': 'one\ntwo\nthree\n' },
 ): Promise<Repo> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'aieditor-git-'));
-  tmp.push(dir);
-  run(dir, ['init', '-q']);
-  const r = wrap(dir);
+  const r = await emptyRepo();
   for (const [f, s] of Object.entries(files)) await r.write(f, s);
   r.git('add', '.');
   r.git('commit', '-qm', 'init');
@@ -60,8 +66,7 @@ export async function newRepo(
 
 /** A bare "origin" plus two clones (`a`, `b`) that track it, each with the initial commit on main. */
 export async function withRemote(): Promise<{ origin: string; a: Repo; b: Repo }> {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'aieditor-remote-'));
-  tmp.push(root);
+  const root = await tempDir('aieditor-remote-');
   const origin = path.join(root, 'origin.git');
   run(root, ['init', '-q', '--bare', origin]);
   const seed = await newRepo();

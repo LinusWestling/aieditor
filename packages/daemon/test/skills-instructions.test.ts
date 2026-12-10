@@ -3,17 +3,17 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendDiff, withImport } from '../src/modules/skills/instructions.ts';
-import { tempRepo } from './helpers.ts';
 import { type Harness, makeHarness } from './skills-harness.ts';
+import { emptyRepo } from './support/git.ts';
 
 let h: Harness;
-let repo: Awaited<ReturnType<typeof tempRepo>>;
+let repo: Awaited<ReturnType<typeof emptyRepo>>;
 let repoPath: string;
 let repoId: string;
 
 beforeEach(async () => {
   h = await makeHarness();
-  repo = await tempRepo();
+  repo = await emptyRepo();
   repoPath = await realpath(repo.dir);
   repoId = (await h.rpc('repo.open', { path: repoPath })).id;
 });
