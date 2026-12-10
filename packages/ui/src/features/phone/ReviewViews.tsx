@@ -1,50 +1,15 @@
-import type { GitDiffFile, GitOpResult, GitStatus, GitStatusEntry } from '@aieditor/shared';
-import { useEffect, useMemo, useState } from 'react';
+import type { GitDiffFile, GitOpResult, GitStatus } from '@aieditor/shared';
+import { useEffect, useMemo } from 'react';
 import { useRpc } from '../../api/hooks.ts';
+import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { DiffView } from '../../tabs/review/DiffView.tsx';
+import { baseName } from './logic.ts';
+import { BackButton } from './PhoneHeader.tsx';
 import type { PhoneNav } from './PhoneMain.tsx';
-
-const LETTER: Record<string, string> = {
-  modified: 'M',
-  added: 'A',
-  deleted: 'D',
-  renamed: 'R',
-  copied: 'C',
-  typechange: 'T',
-  untracked: 'U',
-  conflicted: '!',
-};
-const state = (e: GitStatusEntry) => (e.worktree !== 'unmodified' ? e.worktree : e.index);
-/** The one line of git output worth showing: the ref update, or the rejection. */
-function keyLine(r: GitOpResult): string {
-  const lines = `${r.stderr}\n${r.stdout}`
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  return (
-    lines.find((l) => l.startsWith('!') || l.startsWith('error:')) ??
-    lines.find((l) => /\.\.|->/.test(l)) ??
-    lines.slice(-2).join('\n')
-  );
-}
-const newSha = (r: GitOpResult): string | null =>
-  /\.\.([0-9a-f]{7,})/.exec(`${r.stderr}${r.stdout}`)?.[1] ?? null;
-const staged = (e: GitStatusEntry) =>
-  e.index !== 'unmodified' && e.index !== 'untracked' && e.index !== 'ignored';
-
-export function branchLine(st?: GitStatus): string {
-  if (!st) return '';
-  const b = st.branch;
-  const name = b.branch ?? `detached ${b.oid?.slice(0, 7) ?? ''}`;
-  const sync = b.upstream
-    ? b.ahead || b.behind
-      ? `${b.ahead ? ` ↑${b.ahead}` : ''}${b.behind ? ` ↓${b.behind}` : ''}`
-      : ' · in sync'
-    : '';
-  return `${name}${sync}`;
-}
+import { branchLine, dirOf, entryState, keyLine, LETTER, newSha, staged } from './review.ts';
 
 /**
  * All changes vs HEAD with counts (list + prev/next order). A diff against a base leaves out
@@ -88,33 +53,29 @@ export function ChangesPage({
   return (
     <>
       <div className="phd">
-        <div className="grow" style={{ minWidth: 0 }}>
+        <div className="grow">
           <div className="ttl">Changes</div>
           <div className="t3 xs mono ell">{branchLine(status)}</div>
         </div>
         {nav.me}
       </div>
       <div className="pbody">
-        <div className="pscroll" style={{ padding: '0 var(--s1)' }} data-testid="ph-diff">
+        <div className="pscroll pfiles" data-testid="ph-diff">
           {entries.map((e) => {
             const d = counts.get(e.path);
-            const dir = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : 'root';
-            const st = state(e);
+            const st = entryState(e);
             return (
               <button
                 type="button"
                 key={e.path}
-                className="prow"
-                style={{ gridTemplateColumns: '16px 1fr auto 12px' }}
+                className="prow pfile-row"
                 onClick={() => nav.diffFile(e.path)}
               >
                 <span className={`gst ${LETTER[st] ?? ''}`}>{LETTER[st] ?? '·'}</span>
-                <div style={{ minWidth: 0 }}>
-                  <div className="tt ell mono" style={{ fontSize: 'var(--t-sm)' }}>
-                    {e.path.split('/').pop()}
-                  </div>
+                <div className="min0">
+                  <div className="tt ell mono pfile-name">{baseName(e.path)}</div>
                   <div className="st">
-                    {dir}
+                    {dirOf(e.path)}
                     {staged(e) ? ' · staged on desktop' : ''}
                   </div>
                 </div>
@@ -131,9 +92,9 @@ export function ChangesPage({
             );
           })}
           {status && !entries.length && (
-            <div className="empty t3 sm" style={{ padding: 'var(--s6)' }}>
+            <Empty>
               No changes. {status.branch.ahead ? `${status.branch.ahead} commit(s) not pushed yet.` : ''}
-            </div>
+            </Empty>
           )}
         </div>
         {result &&
@@ -147,9 +108,7 @@ export function ChangesPage({
                     : 'Push failed'}
                 </b>
                 <span className="sp" />
-                <button type="button" className="btn icon sm ghost" onClick={onDismiss} aria-label="Dismiss">
-                  <Icon name="x" size="s" />
-                </button>
+                <IconButton icon="x" label="Dismiss" size="s" ghost onClick={onDismiss} />
               </div>
               <div className="out">
                 <em>{keyLine(result)}</em>
@@ -183,16 +142,14 @@ export function ChangesPage({
                     : 'Committed'}
                 </b>
                 <span className="sp" />
-                <button type="button" className="btn icon sm ghost" onClick={onDismiss} aria-label="Dismiss">
-                  <Icon name="x" size="s" />
-                </button>
+                <IconButton icon="x" label="Dismiss" size="s" ghost onClick={onDismiss} />
               </div>
               <div className="out">{keyLine(result)}</div>
             </div>
           ))}
       </div>
       {entries.length > 0 && (
-        <div style={{ padding: 'var(--s3) var(--s4)' }}>
+        <div className="pfoot">
           <button type="button" className="btn pri lg block" onClick={nav.commit}>
             <Icon name="commit" size="s" />
             Commit &amp; push…
@@ -216,25 +173,14 @@ export function FileDiffPage({ path, status, nav }: { path: string; status?: Git
     repo ? { repoId: repo.id, path, ...(untracked ? {} : { base: 'HEAD' }) } : null,
   );
   const file = rpc.data?.[0];
-  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'root';
   return (
     <>
       <div className="phd">
-        <button
-          type="button"
-          className="btn icon ghost"
-          style={{ marginLeft: -8 }}
-          onClick={nav.back}
-          aria-label="Back"
-        >
-          <Icon name="cl" size="l" />
-        </button>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="ttl mono" style={{ fontSize: 'var(--t-md)' }}>
-            {path.split('/').pop()}
-          </div>
+        <BackButton onBack={nav.back} />
+        <div className="grow">
+          <div className="ttl mono pmd">{baseName(path)}</div>
           <div className="t3 xs">
-            {dir}
+            {dirOf(path)}
             {file && (
               <>
                 {' '}
@@ -251,11 +197,11 @@ export function FileDiffPage({ path, status, nav }: { path: string; status?: Git
           {file ? (
             <DiffView file={file} layout="uni" mode="none" handlers={{}} />
           ) : (
-            <div className="empty t3 sm">{rpc.loading ? 'Loading…' : 'No changes in this file.'}</div>
+            <Empty>{rpc.loading ? 'Loading…' : 'No changes in this file.'}</Empty>
           )}
         </div>
       </div>
-      <div className="row" style={{ padding: 'var(--s2) var(--s4)' }}>
+      <div className="row pfoot s">
         <button
           type="button"
           className="btn"
@@ -275,129 +221,6 @@ export function FileDiffPage({ path, status, nav }: { path: string; status?: Git
           Next
           <Icon name="cr" size="s" />
         </button>
-      </div>
-    </>
-  );
-}
-
-/* ---------------- ph-commit ---------------- */
-
-export function CommitPage({
-  status,
-  nav,
-  onResult,
-}: {
-  status?: GitStatus;
-  nav: PhoneNav;
-  onResult: (r: GitOpResult) => void;
-}) {
-  const { api, repo, toast } = useApp();
-  const stagedList = status?.entries.filter(staged) ?? [];
-  const all = status?.entries.filter((e) => e.worktree !== 'ignored') ?? [];
-  const [which, setWhich] = useState<'staged' | 'all'>(stagedList.length ? 'staged' : 'all');
-  const [msg, setMsg] = useState('');
-  const [push, setPush] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const upstream = status?.branch.upstream;
-  const names = (l: GitStatusEntry[]) =>
-    l
-      .slice(0, 3)
-      .map((e) => e.path.split('/').pop())
-      .join(', ') + (l.length > 3 ? '…' : '');
-  const untracked = all.filter((e) => e.worktree === 'untracked').length;
-  const tracked = all.length - untracked;
-
-  const go = async () => {
-    if (!repo) return;
-    setBusy(true);
-    try {
-      const c = await api.call('git.commit', {
-        repoId: repo.id,
-        message: msg.trim(),
-        ...(which === 'all' ? { all: true } : {}),
-      });
-      if (!c.ok || !push) {
-        onResult(c);
-        return nav.back();
-      }
-      const p = await api.call('git.push', { repoId: repo.id, ...(upstream ? {} : { setUpstream: true }) });
-      onResult(p);
-      nav.back();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <div className="phd">
-        <button
-          type="button"
-          className="btn icon ghost"
-          style={{ marginLeft: -8 }}
-          onClick={nav.back}
-          aria-label="Back"
-        >
-          <Icon name="cl" size="l" />
-        </button>
-        <div className="ttl grow">Commit &amp; push</div>
-      </div>
-      <div className="pbody">
-        <div className="pscroll pad" data-testid="ph-commit">
-          <button
-            type="button"
-            className={`opt${which === 'staged' ? ' on' : ''}`}
-            disabled={!stagedList.length}
-            onClick={() => setWhich('staged')}
-          >
-            <span className={`radio${which === 'staged' ? ' on' : ''}`} />
-            <div>
-              <b className="sm">What’s staged on desktop</b>
-              <div className="t3 xs">
-                {stagedList.length
-                  ? `${stagedList.length} file${stagedList.length === 1 ? '' : 's'} · ${names(stagedList)}`
-                  : 'Nothing staged'}
-              </div>
-            </div>
-          </button>
-          <button
-            type="button"
-            className={`opt${which === 'all' ? ' on' : ''}`}
-            onClick={() => setWhich('all')}
-          >
-            <span className={`radio${which === 'all' ? ' on' : ''}`} />
-            <div>
-              <b className="sm">All changes to tracked files</b>
-              <div className="t3 xs">
-                {tracked} file{tracked === 1 ? '' : 's'}
-                {untracked
-                  ? ` · ${untracked} new file${untracked === 1 ? '' : 's'} stay out (add them on the desktop)`
-                  : ''}
-              </div>
-            </div>
-          </button>
-          <label className="in ta" style={{ minHeight: 90, alignItems: 'flex-start' }}>
-            <textarea
-              value={msg}
-              onChange={(e) => setMsg(e.target.value)}
-              placeholder="Commit message"
-              style={{ all: 'unset', width: '100%', minHeight: 80, whiteSpace: 'pre-wrap' }}
-            />
-          </label>
-          <button
-            type="button"
-            className="row sm"
-            style={{ all: 'unset', display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}
-            onClick={() => setPush(!push)}
-          >
-            <span className={`chk${push ? ' on' : ''}`} />
-            Push to {upstream ?? `origin/${status?.branch.branch ?? ''}`}
-          </button>
-          <span className="sp" />
-          <button type="button" className="btn pri lg block" disabled={!msg.trim() || busy} onClick={go}>
-            {busy ? 'Working…' : push ? 'Commit & push' : 'Commit'}
-          </button>
-        </div>
       </div>
     </>
   );
