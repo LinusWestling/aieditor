@@ -73,4 +73,7 @@ Updated by the orchestrator as lanes merge.
 | Item | State |
 |---|---|
 | Audits | done |
-| Phase 1 wave 1 | in progress |
+| Phase 1 | done 2026-12-10: 18 lanes merged (git, shared, U-data, D-acp, U-kit, D-hub, D-sessions, D-native, desktop, U-logic, mock-agent, D-compose, UA-sidebar, UA-preview, UA-settings, D-tests, UA-agent, UA-review, D-edges, UA-phone). Tests 66 files/719 → 82 files/802 passed. UI inline `style={{` 507 → 72. Source files > 600 lines: 9 → 2 (`sessions/live.ts` 773, `claude-native/session.ts` 666; further cuts would need an abstraction we don't want). One daemon cross-module edge left: `sessions/subagentBackfill.ts → agents/claude-native/subagent.ts`. |
+| Phase 1 follow-ups | `domains/devserver/data.ts`; devserver `managedRuns`/`detectedServers` split; `agent.css` kit rules → `components.css` (U-css); UI direction violations (domains importing `tabs/agent` helpers, settings importing `shell` overlays); folder moves (U-move) optional |
+| Phase 2 | in progress |
+| Phase 3 | not started |
