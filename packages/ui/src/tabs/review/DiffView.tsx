@@ -1,6 +1,7 @@
 import type { DiffHunk, DiffLine, GitDiffFile } from '@aieditor/shared';
 import { Fragment, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { highlight } from './highlight.tsx';
 
 export type DiffLayout = 'split' | 'uni';
@@ -31,7 +32,7 @@ function Ln({ l, no, cls }: { l: DiffLine | null; no?: number | undefined; cls?:
       <i>{no ?? ''}</i>
       <s>{mark(l.kind)}</s>
       <span title={l.text.length > 90 ? l.text : undefined}>
-        {l.kind === 'meta' ? <em style={{ opacity: 0.7 }}>{l.text}</em> : highlight(l.text)}
+        {l.kind === 'meta' ? <em className="diff-meta">{l.text}</em> : highlight(l.text)}
       </span>
     </div>
   );
@@ -74,7 +75,7 @@ function HunkBar({ h, mode, on }: { h: DiffHunk; mode: HunkMode; on: HunkHandler
       <span className="sp" />
       {mode === 'staged' && (
         <>
-          <span className="chip ac" style={{ height: 20 }}>
+          <span className="chip ac diff-chip">
             <Icon name="check" size="s" />
             staged
           </span>
@@ -117,18 +118,18 @@ export function DiffView({
   const [all, setAll] = useState(false);
   if (file.binary) {
     return (
-      <div className="empty t3 sm" data-testid="diff-binary">
+      <Empty testId="diff-binary">
         Binary file {file.status === 'untracked' ? 'not tracked yet' : 'changed'}: no text diff.
-      </div>
+      </Empty>
     );
   }
   if (file.hunks.length === 0) {
     return (
-      <div className="empty t3 sm" data-testid="diff-empty">
+      <Empty testId="diff-empty">
         {file.status === 'renamed'
           ? `Renamed from ${file.oldPath ?? '?'}, no content changes.`
           : 'No textual changes.'}
-      </div>
+      </Empty>
     );
   }
   let budget = all ? Number.POSITIVE_INFINITY : MAX_LINES;
@@ -145,9 +146,9 @@ export function DiffView({
   return (
     <div data-testid="diff-view" data-layout={layout} className={wrap ? 'pdiff' : undefined}>
       {layout === 'split' && (
-        <div className="split xs t3" style={{ borderBottom: '1px solid var(--line)' }}>
-          <div style={{ padding: '6px 12px' }}>{leftLabel}</div>
-          <div style={{ padding: '6px 12px' }}>{rightLabel}</div>
+        <div className="split xs t3 diff-sides">
+          <div>{leftLabel}</div>
+          <div>{rightLabel}</div>
         </div>
       )}
       {shown.map((h) => (
@@ -174,7 +175,7 @@ export function DiffView({
         </div>
       ))}
       {truncated && (
-        <div className="row" style={{ padding: 'var(--s3)', justifyContent: 'center' }}>
+        <div className="row log-more">
           <button type="button" className="btn sm" onClick={() => setAll(true)}>
             Large diff: show all {file.hunks.reduce((n, h) => n + h.lines.length, 0)} lines
           </button>

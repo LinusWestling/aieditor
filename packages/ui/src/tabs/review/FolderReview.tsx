@@ -2,7 +2,8 @@ import type { GitStatus, RepoChild, RepoInfo } from '@aieditor/shared';
 import { APP_NAME } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
-import { Icon } from '../../design/Icon.tsx';
+import { IconButton } from '../../design/controls.tsx';
+import { usePref } from '../../design/hooks/usePref.ts';
 import { RepoOverride, useApp } from '../../state/app.tsx';
 import { repoLabel } from '../../state/repoLabel.ts';
 import { ReviewTab } from './ReviewTab.tsx';
@@ -39,17 +40,16 @@ function Picker({
           {kids.length} {kids.length === 1 ? 'repository' : 'repositories'}
         </span>
         <span className="sp" />
-        <button
-          type="button"
-          className="btn icon sm ghost"
+        <IconButton
+          icon="refresh"
+          label="Rescan folder"
           title="Look for repositories again"
-          aria-label="Rescan folder"
+          size="s"
+          ghost
           disabled={busy}
           onClick={onRefresh}
           data-testid="folder-rescan"
-        >
-          <Icon name="refresh" size="s" />
-        </button>
+        />
       </div>
       {kids.length > 0 && (
         <div className="fr-list" role="listbox" aria-label="Repositories">
@@ -83,13 +83,7 @@ export function FolderReview() {
   const folderId = repo?.id;
   const [kids, setKids] = useState<RepoChild[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [wanted, setWanted] = useState<string | null>(() => {
-    try {
-      return folderId ? localStorage.getItem(pickKey(folderId)) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [wanted, setWanted] = usePref(pickKey(folderId ?? '-'), '');
   const load = useCallback(
     (refresh = false) => {
       if (!folderId) return;
@@ -118,19 +112,13 @@ export function FolderReview() {
   useEvent('git.changed', (s) => kids?.some((k) => k.id === s.repoId) && soon());
   useEvent('fs.changed', (e) => kids?.some((k) => k.id === e.repoId) && soon());
 
-  const child = kids ? pickChild(kids, wanted) : undefined;
-  const choose = (id: string) => {
-    setWanted(id);
-    try {
-      if (folderId) localStorage.setItem(pickKey(folderId), id);
-    } catch {}
-  };
+  const child = kids ? pickChild(kids, wanted || null) : undefined;
   const picker = kids && (
     <Picker
       kids={kids}
       labelOf={(k) => repoLabel(k, kids)}
       selected={child?.id}
-      onPick={choose}
+      onPick={setWanted}
       onRefresh={() => load(true)}
       busy={scanning}
     />

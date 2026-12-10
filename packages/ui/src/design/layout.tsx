@@ -67,6 +67,7 @@ export function Empty({
   children,
   tone = 't3',
   icon,
+  iconTone,
   title,
   action,
   testId,
@@ -74,13 +75,15 @@ export function Empty({
   children?: ReactNode;
   tone?: 't2' | 't3';
   icon?: string;
+  /** Tint of the icon tile (default: accent). */
+  iconTone?: 'warn' | 'bad';
   title?: ReactNode;
   action?: ReactNode;
   testId?: string;
 }) {
   return (
     <div className={`empty ${tone} sm`} data-testid={testId}>
-      {icon && <Glyph icon={icon} />}
+      {icon && <Glyph icon={icon} tone={iconTone} />}
       {title && <div className="xl">{title}</div>}
       {children}
       {action && <div className="row mt-2">{action}</div>}

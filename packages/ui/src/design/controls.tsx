@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 import { Icon } from './Icon.tsx';
 
 interface ChoiceProps {
@@ -102,6 +102,8 @@ export function IconButton({
   className,
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
+  /** Passed to the button (React 19 ref-as-prop), e.g. as a Menu anchor. */
+  ref?: Ref<HTMLButtonElement>;
   icon: string;
   label: string;
   ghost?: boolean;
