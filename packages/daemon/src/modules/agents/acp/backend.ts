@@ -29,8 +29,9 @@ import { AcpSession } from './session.ts';
 import type { AcpAuthMethod, AcpAuthStatus, AcpInitializeResult, AcpSessionSetup } from './types.ts';
 
 export { classify, type ErrorClass } from './errors.ts';
+export { sys } from './items.ts';
 export { nearestEffort, readEfforts, readModels } from './options.ts';
-export { AcpSession, sys } from './session.ts';
+export { AcpSession } from './session.ts';
 
 export interface AcpDeps {
   resolveLaunch: (backend: AcpProfile['backend']) => LaunchSpec | Promise<LaunchSpec>;
