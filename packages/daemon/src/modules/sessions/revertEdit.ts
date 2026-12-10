@@ -2,7 +2,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import type { ToolCall } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { isWithin, resolveInside } from '../../core/paths.ts';
-import { reverseApply } from '../agents/acp/diff.ts';
+import { reverseApply } from '../agents/editPatch.ts';
 
 type Step = { abs: string; rel: string; result: { text: string } | { deleteFile: true } };
 

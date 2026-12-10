@@ -17,6 +17,9 @@ import {
   scopeDirs,
 } from './scan.ts';
 
+/** Installed Claude plugins and their MCP servers (read by knowledge for the agent tool list). */
+export { type ClaudePlugin, claudePlugins, pluginMcpServers } from './plugins.ts';
+
 /**
  * Shared skills (D26, research/skills.md): `~/.agents/skills` and `<repo>/.agents/skills` are canonical;
  * Codex, Gemini and Kimi read them natively, only Claude gets one link per skill folder in `.claude/skills`.

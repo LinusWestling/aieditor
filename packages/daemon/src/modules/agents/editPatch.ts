@@ -1,5 +1,6 @@
 /**
- * Small line diff (Myers, O(ND)) producing a unified patch for the inline diff cards.
+ * Edit patches (agents contract): a small line diff (Myers, O(ND)) producing the unified patch on a tool card's
+ * changes, and `reverseApply`, which undoes one (session.revertToolCall). Backends make them, sessions reverse them.
  * Gives up on a minimal diff past MAX_D edits and falls back to "replace everything".
  */
 const MAX_D = 4000;

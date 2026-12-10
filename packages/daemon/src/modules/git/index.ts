@@ -5,6 +5,8 @@ import * as ops from './ops.ts';
 import { GitError } from './runner.ts';
 import { RepoWatchers } from './watcher.ts';
 
+export { readHead } from './status.ts';
+
 /** Read methods turn a failed git into a typed `git_failed` error. */
 async function read<T>(fn: () => Promise<T>): Promise<T> {
   try {
