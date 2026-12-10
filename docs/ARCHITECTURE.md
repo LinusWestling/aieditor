@@ -95,7 +95,7 @@ apps/desktop/electron-builder.yml   packaging config
 ```
 
 **Boundary rules.**
-- Modules talk through `DaemonContext` (config, bus, log, repos, settings, sessions, auth, remote) and the event bus. A module never imports another module's internals, only its `index.ts` and the declared contract files: `agents/backend.ts`, `agents/launch.ts`, `agents/env.ts`, `agents/editPatch.ts`, `sessions/registry.ts`, `git/runner.ts`. One known exception: `sessions/subagentBackfill.ts → agents/claude-native/subagent.ts`.
+- Modules talk through `DaemonContext` (config, bus, log, repos, settings, sessions, auth, remote) and the event bus. A module never imports another module's internals, only its `index.ts` and the declared contract files: `agents/backend.ts`, `agents/launch.ts`, `agents/env.ts`, `agents/editPatch.ts`, `sessions/registry.ts`, `git/runner.ts`. `npm run check:boundaries` enforces this.
 - `daemon.ts` and `modules/index.ts` are the only places that construct module services; cross-module services are passed as arguments, never looked up. Run-time edges that are not imports: hub → `sessions.setHubLauncher`, usage → `sessions.setUsageListener`, remote → `auth.devices`, remote and devserver share `ctx.remote`.
 - Every client-visible type lives in `packages/shared`. The UI never imports from the daemon. In the UI: `design` ← `api` ← `domains` ← screens (`tabs/`, `features/`) ← `shell/`.
 
