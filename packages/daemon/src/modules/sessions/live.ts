@@ -18,7 +18,7 @@ import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { AgentBackend, BackendSink, HubLaunch, RelaunchOpts } from '../agents/backend.ts';
 import { agentEnv } from '../agents/env.ts';
-import type { SettingsStore } from '../settings/store.ts';
+import type { SettingsStore } from '../settings/index.ts';
 import { Approvals } from './approvals.ts';
 import { BackendCatalog } from './backendCatalog.ts';
 import { removeImages } from './images.ts';

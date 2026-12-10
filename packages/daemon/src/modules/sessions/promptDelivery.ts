@@ -2,9 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChatItem, SessionSummary } from '@aieditor/shared';
 import { fail, RpcFailure } from '../../core/errors.ts';
 import type { Logger } from '../../core/log.ts';
-import type { ErrorClass } from '../agents/acp/backend.ts';
-import type { PromptImage as BackendPromptImage, BackendSession } from '../agents/backend.ts';
-import { isSideQuestion } from '../agents/claude-native/gate.ts';
+import type { PromptImage as BackendPromptImage, BackendSession, ErrorClass } from '../agents/backend.ts';
 import { saveImages } from './images.ts';
 import type { PromptImage, PromptSource } from './registry.ts';
 import type { Entry } from './store.ts';
@@ -215,8 +213,7 @@ export class PromptDelivery {
       if (waiting) this.#mark(e, waiting, 'sent');
       waiting = undefined;
     };
-    const sideQuestion =
-      e.summary.backend === 'claude-native' && !images?.length && isSideQuestion(text.trim());
+    const sideQuestion = !images?.length && live.isSideQuestion?.(text.trim()) === true;
     const notes = !sideQuestion && e.notes?.length ? `${e.notes.join('\n')}\n\n` : '';
     if (notes) {
       e.notes = [];

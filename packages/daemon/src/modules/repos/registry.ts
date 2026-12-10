@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { RecentRepo, RepoInfo } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
+import { readHead } from '../git/index.ts';
 import { GitError, git } from '../git/runner.ts';
-import { readHead } from '../git/status.ts';
 
 const MAX_RECENT = 30;
 

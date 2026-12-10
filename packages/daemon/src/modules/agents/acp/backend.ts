@@ -29,7 +29,7 @@ import { type AcpProfile, nativeMode } from './profiles.ts';
 import { AcpSession } from './session.ts';
 import type { AcpAuthMethod, AcpAuthStatus, AcpInitializeResult, AcpSessionSetup } from './types.ts';
 
-export { classify, type ErrorClass } from './errors.ts';
+export { classify } from './errors.ts';
 export { sys } from './items.ts';
 export { nearestEffort, readEfforts, readModels } from './options.ts';
 export { AcpSession } from './session.ts';

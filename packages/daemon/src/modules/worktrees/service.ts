@@ -4,7 +4,7 @@ import type { GitOpResult, WorktreeInfo } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
 import { GitError, git, runGit } from '../git/runner.ts';
-import { type RepoRegistry, repoIdFor } from '../repos/registry.ts';
+import { type RepoRegistry, repoIdFor } from '../repos/index.ts';
 import { listCheckouts } from './checkouts.ts';
 
 /** What we remember about worktrees we created (`<dataDir>/worktrees.json`), keyed by real path. */

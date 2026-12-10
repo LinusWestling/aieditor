@@ -1,4 +1,5 @@
 import { RpcFailure } from '../../../core/errors.ts';
+import type { ErrorClass } from '../backend.ts';
 import { JsonRpcError } from './jsonrpc.ts';
 import type { AgentProcess } from './process.ts';
 
@@ -10,13 +11,6 @@ export function classifyStartError(e: unknown, proc: AgentProcess): RpcFailure {
   if (String(msg).includes('ENOENT'))
     return new RpcFailure('unsupported', 'agent CLI not found', { code: 'not-installed' });
   return new RpcFailure('agent_failed', msg, { code: 'crashed', stderr: proc.tail() });
-}
-
-export interface ErrorClass {
-  code: 'auth-expired' | 'rate-limited' | 'limit' | 'agent-error';
-  retryAfterSec?: number;
-  /** ISO time the used-up window resets, when the agent says (usage limit). */
-  resetsAt?: string;
 }
 
 /** Sort an agent error into the failure screens: login (ag-login), 429 (ag-rate), used-up window (ag-limit). */

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { FileChange, PlanEntry, ToolCall, ToolKind, ToolStatus } from '@aieditor/shared';
 import { isWithin } from '../../../core/paths.ts';
 import type { BackendSink } from '../backend.ts';
-import { unifiedPatch } from './diff.ts';
+import { unifiedPatch } from '../editPatch.ts';
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCallFields, AcpToolContent } from './types.ts';
 
 const OUTPUT_TAIL = 64 * 1024;
