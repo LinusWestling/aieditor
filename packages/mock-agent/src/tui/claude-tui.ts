@@ -222,6 +222,8 @@ export class ClaudeTui {
   async quit(reason: string, code = 0): Promise<void> {
     if (this.#exiting) return;
     this.#exiting = true;
+    if (this.#statusTimer) clearTimeout(this.#statusTimer);
+    this.#statusTimer = null;
     this.#abort?.abort();
     await Promise.race([
       this.#hooks.fire('SessionEnd', { ...this.#common(), reason }),
@@ -380,7 +382,7 @@ export class ClaudeTui {
         if (ev.key === 's') box.stash();
         else if (ev.key === 'c') {
           if (this.#busy) this.#abort?.abort();
-          else if (box.text) box.text = '';
+          else if (box.text) box.reset();
           else if (Date.now() - this.#ctrlCAt < 2000) void this.quit('prompt_input_exit');
           else {
             this.#ctrlCAt = Date.now();
@@ -481,14 +483,22 @@ export class ClaudeTui {
       this.#idleResolve = r;
     });
     let next: typeof first | undefined = first;
-    while (next && !this.#exiting) {
-      await this.#runTurn(next.sub.text, next.origin);
-      next = this.#queue.shift();
+    try {
+      while (next && !this.#exiting) {
+        await this.#runTurn(next.sub.text, next.origin);
+        next = this.#queue.shift();
+      }
+    } catch (e) {
+      this.#queue = [];
+      this.#print(sgr.red(`  ⎿  ${e instanceof Error ? e.message : String(e)}`), '');
+    } finally {
+      this.#busy = false;
+      this.#spinner = '';
+      this.#abort = null;
+      if (!this.#exiting) this.#render();
+      this.#idleResolve?.();
+      this.#idleResolve = null;
     }
-    this.#busy = false;
-    this.#spinner = '';
-    this.#render();
-    this.#idleResolve?.();
   }
 
   /* ---------------- a turn ---------------- */
@@ -569,6 +579,7 @@ export class ClaudeTui {
   }
 
   #refreshStatus(): void {
+    if (this.#exiting) return;
     if (!this.#settings?.statusLine?.command || !this.#hooks.trusted) {
       this.#render();
       return;
@@ -576,7 +587,9 @@ export class ClaudeTui {
     if (this.#statusTimer) clearTimeout(this.#statusTimer);
     this.#statusTimer = setTimeout(() => {
       this.#statusTimer = null;
+      if (this.#exiting) return;
       void runStatusLine(this.#settings, this.statusJson(), this.cwd, this.#io.env).then((line) => {
+        if (this.#exiting) return;
         if (line !== null) this.#statusText = line;
         this.#render();
       });

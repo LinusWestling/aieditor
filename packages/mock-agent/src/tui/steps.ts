@@ -11,7 +11,7 @@ import { applyEdit, deleteFile, OutsideCwdError, readText } from '../files.ts';
 import type { Action } from '../personas.ts';
 import { fillArgs, hubBranch, hubFollowUp, savedResult } from '../scenario/hub.ts';
 import { type McpCallResult, McpClient, type McpServerSpec } from '../scenario/mcpClient.ts';
-import { isMutating, readsOutside } from '../scenario/policy.ts';
+import { editsOutside, isMutating, readsOutside } from '../scenario/policy.ts';
 import { applyUsageStep } from '../scenario/usage.ts';
 import type { Step } from '../scenarios.ts';
 import { planDialog } from './dialog.ts';
@@ -222,7 +222,7 @@ export class ScenarioSteps {
       name,
       input,
       step.path,
-      { kind: 'edit', outsideRepo: path.isAbsolute(step.path) || step.path.startsWith('..') },
+      { kind: 'edit', outsideRepo: editsOutside(cwd, step) },
       signal,
       agent,
       async () => {
@@ -431,12 +431,16 @@ export class ScenarioSteps {
         agent,
         async () => {
           const call = conn.client.call(tool, args);
-          result = await Promise.race([
-            call,
-            new Promise<never>((_, reject) =>
-              signal.addEventListener('abort', () => reject(new Interrupted()), { once: true }),
-            ),
-          ]);
+          let onAbort: () => void = () => {};
+          const interrupted = new Promise<never>((_, reject) => {
+            onAbort = () => reject(new Interrupted());
+          });
+          signal.addEventListener('abort', onAbort, { once: true });
+          try {
+            result = await Promise.race([call, interrupted]);
+          } finally {
+            signal.removeEventListener('abort', onAbort);
+          }
           return {
             ok: !result.isError,
             text: result.text || JSON.stringify(result.data),
