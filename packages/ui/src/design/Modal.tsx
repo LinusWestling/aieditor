@@ -13,11 +13,13 @@ export type GlyphTone = 'plain' | 'accent' | 'warn' | 'bad';
  * `size` s/m/l/xl = 460/520/580/640 px; `width` overrides it. `danger` is short for `glyphTone="bad"`.
  * `bare`: the children fill the dialog (no header, body padding or footer; `title` is only its
  * accessible name). `top`: sits near the top of the window instead of centered (command palette).
+ * `lead` is header content before the title when one glyph is not enough (e.g. two avatars).
  */
 export function Modal({
   title,
   glyph,
   glyphTone = 'plain',
+  lead,
   danger,
   size = 'm',
   width,
@@ -33,6 +35,7 @@ export function Modal({
   title: ReactNode;
   glyph?: string;
   glyphTone?: GlyphTone;
+  lead?: ReactNode;
   danger?: boolean;
   size?: 's' | 'm' | 'l' | 'xl';
   width?: number;
@@ -74,6 +77,7 @@ export function Modal({
                 ) : (
                   <Glyph icon={glyph} tone={tone === 'accent' ? undefined : tone} size="l" />
                 ))}
+              {lead}
               <span className="ttl" id={titleId}>
                 {title}
               </span>

@@ -19,7 +19,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `providerHue` / `providerVar` | Icon.tsx | Provider colour class (`cl`) / CSS value (`var(--p-cl)`) | `provider` |
 | `ProviderDot` | ProviderDot.tsx | Tiny hued provider dot (`.pdot`, styled in agent.css for now) | `provider` |
 | `Dot` | Dot.tsx | Status dot; decorative, say the state in text too | `tone: run\|wait\|done\|idle\|err\|warn\|ok\|cold` |
-| `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `bare?` (children fill it, no header), `top?` (near the top, palette), `className?`, `testId?` |
+| `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `lead?` (header content before the title), `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `bare?` (children fill it, no header), `top?` (near the top, palette), `className?`, `testId?` |
 | `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |
 | `Popover` | Popover.tsx | `.pop` dropped under its trigger inside a `.rel` wrapper; pair with `usePopover` | `width`, `align?`, `maxHeight?`, `testId?` |
 | `PortalPopover` | Popover.tsx | Popover under an anchor, rendered in the app window so clipping panels can't cut it | `anchor`, `width`, `onClose`, `align?`, `testId?` |
@@ -38,7 +38,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 ## Hooks (`hooks/`)
 | Name | Use it for | Signature |
 |---|---|---|
-| `useEscape` | Close a layer on Escape. Capture phase, so a focused terminal never sees it; layers stack and only the newest one closes | `useEscape(onEscape, active = true)` |
+| `useEscape` | Close a layer on Escape. Capture phase, so a focused terminal never sees it; layers stack and only the newest one closes; an Escape that ends an IME composition is left alone | `useEscape(onEscape, active = true)` |
 | `usePopover` | Open state + ref for an inline popover; outside click and Escape close it | `usePopover<T>() → {open, setOpen, toggle, ref}` |
 | `useDialogFocus` | Mounted once by the shell: focus into every `.veil`, Tab trap, focus return | `useDialogFocus()` |
 | `useFocusReturn` | Give focus back when an overlay (palette, terminal drawer) closes | `useFocusReturn(open, insideSelector)` |
