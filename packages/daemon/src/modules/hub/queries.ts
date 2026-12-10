@@ -1,0 +1,193 @@
+import {
+  type AgentBackendInfo,
+  type AgentBackendRow,
+  type AgentProviderRow,
+  type BackendId,
+  type ChildPermission,
+  type HubSessionRow,
+  type HubToolInput,
+  type ListAgentsResult,
+  PROVIDERS,
+  type ProviderId,
+  type SessionSummary,
+} from '@aieditor/shared';
+import type { SessionRegistry } from '../sessions/registry.ts';
+import { HubToolError } from './error.ts';
+import type { HubDeps } from './service.ts';
+import { renderTranscript } from './transcript.ts';
+
+/**
+ * Permission requests of the caller's own children that an agent may answer. Kimi children only with
+ * the owner override (D33 → D39): otherwise only the user answers Kimi.
+ */
+export function childPermissions(
+  deps: HubDeps,
+  caller: SessionSummary,
+  onlySession?: string,
+): ChildPermission[] {
+  const kimiOk = deps.kimiAgentApproval?.() === true;
+  return deps.sessions
+    .permissions()
+    .filter((p) => {
+      if (onlySession && p.sessionId !== onlySession) return false;
+      const s = deps.sessions.get(p.sessionId);
+      return !!s && s.parentId === caller.id && (s.provider !== 'kimi' || kimiOk);
+    })
+    .map((p) => ({
+      request_id: p.id,
+      session_id: p.sessionId,
+      title: p.title,
+      kind: p.kind,
+      detail: p.detail,
+      options: p.options.map((o) => ({ id: o.id, kind: o.kind, label: o.label })),
+    }));
+}
+
+export async function listSessions(deps: HubDeps, caller: SessionSummary) {
+  const rows: HubSessionRow[] = [];
+  for (const s of deps.sessions.list({ repoId: caller.repoId })) {
+    rows.push({
+      session_id: s.id,
+      title: s.title,
+      provider: s.provider,
+      backend: s.backend,
+      ...(s.model ? { model: s.model } : {}),
+      ...(s.effort ? { effort: s.effort } : {}),
+      state: s.state,
+      ...(s.parentId ? { parent_id: s.parentId } : {}),
+      depth: s.depth,
+      worktree: await worktreeLabel(deps, s),
+      ...(s.statusLine ? { status: s.statusLine } : {}),
+      ...(s.id === caller.id ? { you: true } : {}),
+    });
+  }
+  return { sessions: rows };
+}
+
+/** Can a new session start on this backend right now? */
+function isUsable(i: AgentBackendInfo): boolean {
+  return i.installed && !i.error && i.login.status !== 'signed-out' && i.login.status !== 'expired';
+}
+
+function whyUnavailable(i: AgentBackendInfo): string {
+  if (!i.installed) return 'not installed';
+  if (i.error) return `installed but failing (${i.error.slice(0, 120)})`;
+  if (i.login.status === 'signed-out' || i.login.status === 'expired')
+    return `signed out (${i.login.status})`;
+  return 'unavailable';
+}
+
+/** What exists and works, in words an agent can act on: shown in every spawn refusal. */
+function availableText(infos: AgentBackendInfo[]): string {
+  const ok = (Object.keys(PROVIDERS) as ProviderId[])
+    .map((p) => {
+      const b = infos.filter((i) => i.provider === p && isUsable(i)).map((i) => i.backend);
+      return b.length ? `${p} (${b.join(', ')})` : null;
+    })
+    .filter(Boolean);
+  return ok.length
+    ? `Available now: ${ok.join('; ')}. Call list_agents for models and efforts.`
+    : 'No agent is available right now.';
+}
+
+/**
+ * Check provider / backend / effort against what is installed and signed in, before any approval card.
+ * A provider the registry knows no backend of at all is not judged (nothing to compare with).
+ */
+export async function checkTarget(
+  sessions: SessionRegistry,
+  input: {
+    provider: ProviderId;
+    backend?: BackendId | undefined;
+    effort?: string | undefined;
+  },
+): Promise<BackendId | undefined> {
+  const infos = await sessions.probeAll();
+  const label = PROVIDERS[input.provider].label;
+  if (input.backend && !PROVIDERS[input.provider].backends.includes(input.backend))
+    throw new HubToolError(
+      `refused: ${input.backend} is not a ${label} backend (${PROVIDERS[input.provider].backends.join(', ')}). ${availableText(infos)}`,
+    );
+  const mine = infos.filter((i) => i.provider === input.provider);
+  if (mine.length === 0) return input.backend;
+  const pool = input.backend ? mine.filter((i) => i.backend === input.backend) : mine;
+  const usable = pool.filter(isUsable);
+  const chosen = usable.find((i) => i.login.status === 'signed-in') ?? usable[0];
+  if (!chosen) {
+    const reasons = pool.map((i) => `${i.backend}: ${whyUnavailable(i)}`).join('; ');
+    throw new HubToolError(
+      `refused: ${input.backend ?? label} is not available (${reasons || 'not installed'}). ${availableText(infos)}`,
+    );
+  }
+  if (input.effort && chosen.efforts && !chosen.efforts.includes(input.effort))
+    throw new HubToolError(
+      `refused: ${chosen.backend} takes these effort levels: ${chosen.efforts.join(', ')} (not "${input.effort}").`,
+    );
+  return input.backend;
+}
+
+export async function listAgents(sessions: SessionRegistry): Promise<ListAgentsResult> {
+  const infos = await sessions.probeAll();
+  // Models (and, for ACP agents, effort levels) come from a probe that can take a few seconds.
+  await Promise.all(
+    infos
+      .filter(isUsable)
+      .map((i) =>
+        Promise.race([
+          sessions.models(i.backend).catch(() => []),
+          new Promise((r) => setTimeout(r, 20_000).unref()),
+        ]),
+      ),
+  );
+  const fresh = await sessions.probeAll();
+  const providers: AgentProviderRow[] = (Object.keys(PROVIDERS) as ProviderId[]).map((provider) => {
+    const backends: AgentBackendRow[] = PROVIDERS[provider].backends.map((backend) => {
+      const i = fresh.find((x) => x.backend === backend);
+      const available = i ? isUsable(i) : false;
+      return {
+        backend,
+        installed: Boolean(i?.installed),
+        login: i?.login.status ?? 'unknown',
+        available,
+        models: (i?.models ?? []).map((m) => ({
+          id: m.id,
+          label: m.label,
+          ...(m.description ? { description: m.description } : {}),
+        })),
+        efforts: i?.efforts ?? [],
+        ...(!available ? { note: i ? whyUnavailable(i) : 'not installed' } : {}),
+      };
+    });
+    const def =
+      backends.find((b) => b.available && b.login === 'signed-in') ?? backends.find((b) => b.available);
+    return {
+      provider,
+      label: PROVIDERS[provider].label,
+      available: backends.some((b) => b.available),
+      ...(def ? { default_backend: def.backend } : {}),
+      backends,
+    };
+  });
+  return { providers };
+}
+
+async function worktreeLabel(deps: HubDeps, s: SessionSummary): Promise<string> {
+  const main = await deps.worktrees.mainPathOf(s.repoId).catch(() => null);
+  if (main && main === s.worktreePath) return 'main checkout';
+  return (await deps.worktrees.branchOf(s.worktreePath).catch(() => null)) ?? s.worktreePath;
+}
+
+export function readSession(
+  sessions: SessionRegistry,
+  t: SessionSummary,
+  input: HubToolInput<'read_session'>,
+) {
+  const items = sessions.items(t.id);
+  const last = items.slice(-(input.last ?? 100));
+  return {
+    session_id: t.id,
+    title: t.title,
+    transcript: renderTranscript(last, (id) => sessions.get(id)?.title ?? id),
+    items: last.length,
+  };
+}
