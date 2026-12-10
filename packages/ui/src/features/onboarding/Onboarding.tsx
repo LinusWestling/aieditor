@@ -166,11 +166,7 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           />
         </label>
       )}
-      {found.length > 0 && (
-        <div className="cap" style={{ marginTop: 'var(--s2)' }}>
-          Found nearby
-        </div>
-      )}
+      {found.length > 0 && <div className="cap mt-2">Found nearby</div>}
       {found.map((r) => (
         <button
           type="button"
@@ -270,7 +266,7 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
         const list = agents?.filter((a) => a.provider === p) ?? [];
         const found = list.filter((a) => a.installed);
         return (
-          <div className="card pad stack" style={{ gap: 'var(--s2)' }} key={p} data-testid={`ob-agent-${p}`}>
+          <div className="card pad stack gap-2" key={p} data-testid={`ob-agent-${p}`}>
             <div className="row">
               <Avatar provider={p} size="l" />
               <div className="grow">

@@ -38,7 +38,7 @@ export function ApprovalsSettings() {
         </span>
       </div>
       <div className="sh3">Per agent</div>
-      <div className="card" style={{ overflowX: 'auto' }}>
+      <div className="card scroll-x">
         <table className="tbl fit" data-testid="approvals-table">
           <colgroup>
             <col style={{ width: '21%' }} />
@@ -70,7 +70,7 @@ export function ApprovalsSettings() {
               return (
                 <tr key={b} data-backend={b}>
                   <td>
-                    <div className="row" style={{ gap: 6 }}>
+                    <div className="row gap-1h">
                       <Avatar provider={PROVIDER_OF(b)} size="s" />
                       <div>
                         <div className="sm">{BACKEND_LABEL[b].name}</div>
@@ -132,7 +132,7 @@ export function ApprovalsSettings() {
         mode, so it is greyed out in sessions with that agent.
       </div>
       <div className="sh3">Safeguards</div>
-      <div className="card pad stack" style={{ gap: 8 }}>
+      <div className="card pad stack gap-2">
         <div className="row sm">
           <Icon name="bolt" size="s" />
           <span className="grow">

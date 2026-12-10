@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { useAction } from '../api/action.ts';
 import { useRpc } from '../api/hooks.ts';
 import { Icon } from '../design/Icon.tsx';
+import { Popover } from '../design/Popover.tsx';
 import { WorktreeSection } from '../features/worktrees/WorktreeSection.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
@@ -32,29 +34,18 @@ function RepoStatus({ repoId, path, folder }: { repoId: string; path: string; fo
 
 /** sh-switcher: repositories with status, plus the current repo's worktrees (W4: features/worktrees). */
 export function RepoSwitcher({ onClose }: { onClose: () => void }) {
-  const { api, repo, setRepo, repos, scope, setScope, toast, labelOf } = useApp();
+  const { api, repo, setRepo, repos, scope, setScope, labelOf } = useApp();
   const [q, setQ] = useState('');
   const [typing, setTyping] = useState(false);
   const isDesktop = api.role === 'desktop';
 
-  const open = async (path: string) => {
-    try {
-      setRepo(await api.call('repo.open', { path, folder: true }));
-      setScope('repo');
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
-  const select = async (repoId: string) => {
-    try {
-      setRepo(await api.call('repo.get', { repoId }));
-      setScope('repo');
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
+  const [take] = useAction(async (load: Promise<Parameters<typeof setRepo>[0]>) => {
+    setRepo(await load);
+    setScope('repo');
+    onClose();
+  });
+  const open = (path: string) => take(api.call('repo.open', { path, folder: true }));
+  const select = (repoId: string) => take(api.call('repo.get', { repoId }));
   const openFolder = async () => {
     if (desktop) {
       const p = await desktop.pickFolder();
@@ -75,7 +66,7 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
     onClose();
   };
   return (
-    <div className="pop" style={{ left: 0, top: 40, width: 400 }} data-testid="repo-switcher">
+    <Popover width={400} testId="repo-switcher">
       <div className="in" style={{ margin: '2px 2px var(--s1)' }}>
         <Icon name="search" size="s" />
         {typing ? (
@@ -132,6 +123,6 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
         </button>
       )}
       {repo && repo.kind === 'repo' && <WorktreeSection repo={repo} onClose={onClose} />}
-    </div>
+    </Popover>
   );
 }
