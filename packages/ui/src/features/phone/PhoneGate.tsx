@@ -1,6 +1,8 @@
 import { APP_NAME } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { Glyph } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { enablePush, isStandalone, pushSupported } from './push.ts';
 
@@ -33,14 +35,10 @@ export function InstallPage({ onOpened }: { onOpened: () => void }) {
       ];
   return (
     <div className="pcenter" data-testid="ph-install">
-      <div className="glyph" style={{ alignSelf: 'center' }}>
-        <Icon name="download" />
-      </div>
+      <Glyph icon="download" />
       <div className="xl">Install {APP_NAME}</div>
-      <div className="t2 sm" style={{ marginTop: -8 }}>
-        for {urlHost()}
-      </div>
-      <div className="card pad stack" style={{ textAlign: 'left', gap: 'var(--s3)' }}>
+      <div className="t2 sm psub">for {urlHost()}</div>
+      <div className="card pad stack gap-3 pleft">
         {steps.map(([a, b], i) => (
           <div className="row sm" key={b}>
             <span className="badge">{i + 1}</span>
@@ -99,13 +97,11 @@ export function PairPage({ onPaired }: { onPaired: () => void }) {
     return (
       <div className="pcenter" data-testid="ph-confirm-wait">
         <div className="xl">Check your computer</div>
-        <div className="t2 sm" style={{ marginTop: -8 }}>
-          These words should match:
-        </div>
-        <div className="card pad" style={{ display: 'flex', justifyContent: 'center' }}>
+        <div className="t2 sm psub">These words should match:</div>
+        <div className="card pad pjc">
           <Words words={words} />
         </div>
-        <div className="row" style={{ justifyContent: 'center' }}>
+        <div className="row pjc">
           <span className="ck t2">
             <span className="ic run" />
             Waiting for you to confirm on {host()}…
@@ -131,11 +127,7 @@ export function PairPage({ onPaired }: { onPaired: () => void }) {
           onKeyDown={(e) => e.key === 'Enter' && digits.length === 8 && pair()}
         />
       </label>
-      {err && (
-        <div className="chip bad wrap" style={{ alignSelf: 'center' }}>
-          {err}
-        </div>
-      )}
+      {err && <div className="chip bad wrap">{err}</div>}
       <button type="button" className="btn pri lg" disabled={digits.length !== 8 || busy} onClick={pair}>
         {busy ? 'Pairing…' : 'Pair'}
       </button>
@@ -153,7 +145,7 @@ export function Words({ words }: { words: string[] }) {
   return (
     <div className="words" data-testid="phone-words">
       {words.map((w, i) => (
-        <span key={w + String(i)} style={{ display: 'contents' }}>
+        <span key={w + String(i)} className="pw">
           {i > 0 && <i />}
           {w}
         </span>
@@ -182,7 +174,7 @@ export function ConfirmPage({ onDone }: { onDone: () => void }) {
   return (
     <div className="pcenter" data-testid="ph-confirm">
       <div className="xl">Paired</div>
-      <div className="row" style={{ justifyContent: 'center' }}>
+      <div className="row pjc">
         <span className="ck">
           <span className="ic ok">
             <Icon name="check" size="s" />
@@ -190,9 +182,7 @@ export function ConfirmPage({ onDone }: { onDone: () => void }) {
           Paired with {api.app?.hostname ?? host()}
         </span>
       </div>
-      <div className="t2 sm" style={{ marginTop: 'var(--s4)' }}>
-        Get told when an agent needs you or finishes.
-      </div>
+      <div className="t2 sm pgap-top">Get told when an agent needs you or finishes.</div>
       {pushSupported() ? (
         <button type="button" className="btn pri lg" disabled={busy} onClick={allow}>
           <Icon name="bell" size="s" />
@@ -210,25 +200,19 @@ export function ConfirmPage({ onDone }: { onDone: () => void }) {
 
 /** ph-offline: app closed, computer asleep or network off. Retries on its own too. */
 export function OfflinePage({ lastSeen, onRetry }: { lastSeen: number | null; onRetry: () => void }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  }, []);
+  useNow(30_000); // re-render, so "last seen" stays current
   const name = host();
   const when = lastSeen
     ? new Date(lastSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : null;
   return (
     <div className="pcenter" data-testid="ph-offline">
-      <div className="glyph warn" style={{ alignSelf: 'center' }}>
-        <Icon name="off" />
-      </div>
+      <Glyph icon="off" tone="warn" />
       <div className="xl">{name} is offline</div>
       <div className="t2 sm">
         {when ? `Last seen ${when}. ` : ''}Nothing is running while {APP_NAME} is closed.
       </div>
-      <div className="card pad stack" style={{ textAlign: 'left', gap: 'var(--s2)' }}>
+      <div className="card pad stack pleft">
         {[
           `${APP_NAME} was quit on the computer`,
           'The computer is asleep',
@@ -252,9 +236,7 @@ export function OfflinePage({ lastSeen, onRetry }: { lastSeen: number | null; on
 export function RevokedPage({ revoked, onPair }: { revoked: boolean; onPair: () => void }) {
   return (
     <div className="pcenter" data-testid="ph-revoked">
-      <div className="glyph bad" style={{ alignSelf: 'center' }}>
-        <Icon name="lock" />
-      </div>
+      <Glyph icon="lock" tone="bad" />
       <div className="xl">{revoked ? 'This phone was unpaired' : 'Not paired'}</div>
       <div className="t2 sm">
         {revoked

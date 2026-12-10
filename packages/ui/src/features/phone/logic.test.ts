@@ -1,0 +1,62 @@
+import type { AgentBackendInfo, ProviderUsage } from '@aieditor/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  backendLine,
+  backendName,
+  baseName,
+  inWorktree,
+  phoneStateDot,
+  providerLine,
+  shortPath,
+} from './logic.ts';
+
+const info = (backend: AgentBackendInfo['backend'], over: Partial<AgentBackendInfo> = {}): AgentBackendInfo =>
+  ({
+    backend,
+    provider: backend.startsWith('claude') ? 'claude' : 'codex',
+    installed: true,
+    login: { status: 'signed-in', method: 'subscription' },
+    modes: [],
+    capabilities: {},
+    ...over,
+  }) as AgentBackendInfo;
+
+describe('phone logic', () => {
+  it('shows a stopped session as idle unless it waits', () => {
+    expect(phoneStateDot('stopped', false)).toBe('idle');
+    expect(phoneStateDot('stopped', true)).toBe('wait');
+    expect(phoneStateDot('running', false)).toBe('run');
+  });
+
+  it('shortens paths on both separators', () => {
+    expect(shortPath('/home/me/app/src')).toBe('app/src');
+    expect(shortPath('C:\\Users\\me\\app\\src\\')).toBe('app/src');
+    expect(baseName('src/a.ts')).toBe('a.ts');
+    expect(baseName('C:\\x\\b.png')).toBe('b.png');
+    expect(inWorktree('/x/app.wt/wt/feat')).toBe(true);
+    expect(inWorktree('C:\\x\\wt\\feat')).toBe(true);
+    expect(inWorktree('/x/app')).toBe(false);
+  });
+
+  it('names backends and their state', () => {
+    expect(backendName('claude-native')).toBe('Native');
+    expect(backendName('claude-acp')).toBe('ACP');
+    expect(backendName('codex-acp')).toBe('codex');
+    expect(backendLine(undefined)).toBe('checking…');
+    expect(backendLine(info('codex-acp', { installed: false }))).toBe('not installed');
+    expect(
+      backendLine(info('codex-acp', { login: { status: 'signed-out' } as AgentBackendInfo['login'] })),
+    ).toBe('not signed in');
+    expect(backendLine(info('codex-acp'))).toBe('signed in');
+  });
+
+  it('describes a provider tile', () => {
+    const usage = [{ provider: 'codex', windows: [{ usedPct: 41.6 }] }] as unknown as ProviderUsage[];
+    expect(providerLine('claude', [info('claude-native')], [])).toBe('native');
+    expect(providerLine('codex', [info('codex-acp')], usage)).toBe('42% used');
+    expect(providerLine('codex', [info('codex-acp', { installed: false })], [])).toBe(
+      'not found on this computer',
+    );
+    expect(providerLine('gemini', undefined, [])).toBe('');
+  });
+});
