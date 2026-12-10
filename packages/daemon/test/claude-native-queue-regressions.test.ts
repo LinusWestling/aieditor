@@ -124,3 +124,14 @@ describe('Claude native: a prompt Claude queued, then the turn was interrupted',
     expect(userTexts(r)).toEqual(['first']);
   });
 });
+
+describe('Claude native restart', () => {
+  it('a late SessionEnd from the replaced process does not hold messages for ever', async () => {
+    const r = await rig();
+    // Let the startup screen watcher see SessionStart's readiness and end.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await r.session.onHook({ hook_event_name: 'SessionEnd', reason: 'other' }, signal());
+    await r.session.prompt('commit and push', 'desktop');
+    expect(r.pty.written.at(-1)).toBe('\r');
+  });
+});

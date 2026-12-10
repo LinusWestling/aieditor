@@ -576,6 +576,9 @@ export class NativeSession implements BackendSession, HookTarget {
       case 'SessionEnd':
         this.gate.ready = false;
         this.#endTurn();
+        // After a restart the old process's SessionEnd can arrive behind the new SessionStart (seen
+        // with claude 2.1.341). A process that is still at its input box becomes ready again.
+        void this.#watchReady(this.#generation);
         return {};
       default:
         return {};

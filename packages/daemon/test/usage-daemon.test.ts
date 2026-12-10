@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ProviderUsage, SessionSummary } from '@aieditor/shared';
+import { envVar, type ProviderUsage, type SessionSummary } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { stopUsage } from '../src/modules/usage/index.ts';
@@ -16,6 +16,8 @@ describe('usage over the daemon WebSocket', () => {
   let dataDir: string;
 
   beforeAll(async () => {
+    // `usage.snapshot` reads account limits: mock mode has none, so no installed CLI is started.
+    vi.stubEnv(envVar('MOCK_AGENTS'), '1');
     dataDir = await tempDir();
     d = await startDaemon(testConfig(dataDir, { desktopToken: TOKEN }));
     // `usage.refresh` re-probes login; never run the real installed agent CLIs here (8-19 s under load).
@@ -24,6 +26,7 @@ describe('usage over the daemon WebSocket', () => {
   afterAll(async () => {
     stopUsage();
     await d.stop();
+    vi.unstubAllEnvs();
     await rm(dataDir, { recursive: true, force: true });
   });
 

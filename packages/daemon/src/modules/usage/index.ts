@@ -1,6 +1,8 @@
 import { PROVIDERS, type ProviderId } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
+import { resolveAccountLaunch } from '../agents/launch.ts';
+import { ACCOUNT_BACKEND, AccountUsage, type LaunchFor } from './account.ts';
 import { readAcpUsage } from './acp.ts';
 import { ClaudeStatusLineWatcher } from './claude-watcher.ts';
 import { ensureShim } from './statuslineShim.ts';
@@ -27,11 +29,30 @@ export function stopUsage(): void {
   running.clear();
 }
 
-export function registerUsage(router: Router, ctx: DaemonContext, opts: { clock?: Clock } = {}): UsageStore {
+export function registerUsage(
+  router: Router,
+  ctx: DaemonContext,
+  opts: { clock?: Clock; accountLaunch?: LaunchFor } = {},
+): UsageStore {
   const store = new UsageStore(ctx.sessions, ctx.bus, opts.clock);
   const watcher = new ClaudeStatusLineWatcher(ctx.config.dataDir, store, ctx.sessions);
+  const account = new AccountUsage(
+    opts.accountLaunch ??
+      ((p) => resolveAccountLaunch(p, ctx.settings.get().backends[ACCOUNT_BACKEND[p]]?.command)),
+    ctx.config.dataDir,
+    (provider, report) =>
+      store.report(
+        { sessionId: `account:${provider}`, provider, backend: ACCOUNT_BACKEND[provider] },
+        report,
+        {
+          keepLimit: true,
+        },
+      ),
+  );
 
   ctx.sessions.setUsageListener((session, raw) => {
+    // A turn of Codex or Kimi moved the account's numbers.
+    if (session.provider === 'codex' || session.provider === 'kimi') void account.read(session.provider);
     const report = readAcpUsage(raw, session.backend);
     if (report)
       store.report({ sessionId: session.id, provider: session.provider, backend: session.backend }, report);
@@ -53,16 +74,21 @@ export function registerUsage(router: Router, ctx: DaemonContext, opts: { clock?
 
   running.add(() => {
     offBus();
+    account.stop();
     watcher.stop();
     store.dispose();
   });
 
   ctx.onStop.push(stopUsage);
 
-  router.register('usage.snapshot', () => store.snapshot());
+  router.register('usage.snapshot', () => {
+    // Answer at once; account limits follow as `usage.updated`.
+    void account.refresh();
+    return store.snapshot();
+  });
   router.register('usage.refresh', async () => {
-    // A CLI cannot be asked to report more: re-read what is on disk and re-probe login.
-    await Promise.all([watcher.rescan(), store.refreshLogin(true)]);
+    // Re-read what is on disk, re-probe login and ask the CLIs for account limits again.
+    await Promise.all([watcher.rescan(), store.refreshLogin(true), account.refresh(true)]);
     return store.snapshot();
   });
   return store;

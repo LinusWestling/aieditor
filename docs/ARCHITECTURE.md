@@ -252,7 +252,7 @@ Only what a CLI reports is shown. A missing value is `null`, which shows as "n/a
 | codex-acp | yes (Codex reports rate-limit windows) | yes | API-key only | app-server rate-limit notifications forwarded by the adapter; verify field names |
 | gemini-cli-acp | no | yes (token counts) | API key: from usage metadata × price table → **no**, D35 forbids estimating; show tokens only | |
 | antigravity-acp | unknown | unknown | n/a | show n/a until verified |
-| kimi-acp | no | yes (its local `/usage`, run quietly after each turn: harness `usageCommand`) | n/a | no ACP `usage_update`; `/usage` needs no model call. Plan limits are not exposed. (2026-12-10) |
+| kimi-acp | no | yes (its local `/usage`, run quietly after each turn: harness `usageCommand`) | n/a | no ACP `usage_update`; `/usage` needs no model call. Plan limits are not sent over ACP; they are read from `kimi web` (usage module README). (2026-12-10) |
 
 `limitHit` drives `ag-limit` (countdown) and the one-click `hub.handoff` offer (D35, never automatic). The warn threshold defaults to 90% (`settings.usageWarnPct`).
 
