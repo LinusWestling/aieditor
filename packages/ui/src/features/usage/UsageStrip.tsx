@@ -1,15 +1,12 @@
-import {
-  APP_NAME,
-  type ChatItem,
-  type PermissionRequest,
-  PROVIDERS,
-  type ProviderId,
-  type SessionSummary,
-} from '@aieditor/shared';
-import { type CSSProperties, useEffect, useMemo, useState } from 'react';
-import { Avatar, Icon } from '../../design/Icon.tsx';
+import type { ChatItem, PermissionRequest, ProviderId, SessionSummary } from '@aieditor/shared';
+import { useEffect, useMemo, useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { useNow } from '../../design/hooks/useNow.ts';
+import { Icon } from '../../design/Icon.tsx';
+import { HandoffConfirm, useHandoff } from '../../domains/usage/handoff.tsx';
 import { useApp } from '../../state/app.tsx';
-import { buildTree, countTitle, subCounts } from '../../tabs/agent/sidebar.ts';
+import { buildTree, subCounts } from '../../tabs/agent/sidebar.ts';
+import { ActivityView } from './ActivityView.tsx';
 import {
   fmtMoney,
   fmtReset,
@@ -20,18 +17,12 @@ import {
   weeklyWindow,
 } from './format.ts';
 import {
-  type Activity,
-  type CacheInfo,
   cacheInfo,
   deriveActivity,
-  fmtCache,
   fmtElapsed,
   fmtIn,
   fmtResetLong,
-  fmtTtl,
-  type MeterTone,
   meterTone,
-  type PlanProgress,
   planProgress,
   rereadWarning,
   showsResetInline,
@@ -39,157 +30,11 @@ import {
   windowShort,
   withChildren,
 } from './statusbar.ts';
+import { CacheMeter, CacheTip, RingMeter, Row, Tip } from './stripParts.tsx';
 import { UsagePanel } from './UsagePanel.tsx';
 import { type UsageSnapshot, useUsage } from './useUsage.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
-
-function useNow(ms: number, active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
-  }, [ms, active]);
-  return now;
-}
-
-/**
- * Hand off to another provider when a limit is hit (D35). Never automatic: this only runs from a click.
- * W4's modal (ag-handoff) listens for `app:handoff` and calls preventDefault; without it we confirm here.
- */
-export function useHandoff() {
-  const { api, toast } = useApp();
-  const [pending, setPending] = useState<{ sessionId: string; provider: ProviderId } | null>(null);
-  const request = (sessionId: string, provider: ProviderId) => {
-    const ev = new CustomEvent('app:handoff', { detail: { sessionId, provider }, cancelable: true });
-    if (window.dispatchEvent(ev)) setPending({ sessionId, provider });
-  };
-  const confirm = async () => {
-    if (!pending) return;
-    try {
-      await api.call('hub.handoff', pending);
-      toast(`Started ${PROVIDERS[pending.provider].label}: it reads this chat`);
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-    setPending(null);
-  };
-  const modal = pending && (
-    <div className="veil" data-testid="handoff-confirm">
-      <div className="modal" style={{ width: 460 }}>
-        <div className="hd">
-          <Avatar provider={pending.provider} size="l" />
-          <span className="ttl">Continue with {PROVIDERS[pending.provider].label}?</span>
-        </div>
-        <div className="bd">
-          <div className="t2 sm">
-            A new session starts with this chat as context. Nothing starts until you press Start: {APP_NAME}{' '}
-            never hands off on its own, and the paused session stays where it is.
-          </div>
-        </div>
-        <div className="ft">
-          <button type="button" className="btn" onClick={() => setPending(null)}>
-            Cancel
-          </button>
-          <button type="button" className="btn pri" onClick={confirm}>
-            Start {PROVIDERS[pending.provider].label}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-  return { request, modal };
-}
-
-const pctStyle = (p: number): CSSProperties => ({ ['--p' as string]: Math.min(100, Math.max(0, p)) });
-
-/** One meter: a 16px ring, the number, a short grey label. Grey by default, amber from 75 %, red from 90 %. */
-function Meter({
-  pct,
-  label,
-  tone,
-  extra,
-  text,
-  onClick,
-  testid,
-  aria,
-}: {
-  pct: number;
-  label: string;
-  tone: MeterTone;
-  /** The reset time, inline once the window is amber or red. */
-  extra?: string | undefined;
-  text?: string | undefined;
-  onClick: () => void;
-  testid: string;
-  aria: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="sb-m"
-      data-tone={tone}
-      onClick={onClick}
-      data-testid={testid}
-      aria-label={aria}
-    >
-      <span className="sb-ring" style={pctStyle(pct)} />
-      <span className="sb-v">{text ?? `${roundPct(pct)}%`}</span>
-      <span className="sb-k">{label}</span>
-      {extra && <span className="sb-k sb-x">· {extra}</span>}
-    </button>
-  );
-}
-
-const Flame = () => (
-  <svg className="sb-ico" viewBox="0 0 16 16" aria-hidden="true">
-    <path
-      fill="currentColor"
-      d="M8.6 1.2c.3 2.1-.8 3.2-1.9 4.3C5.6 6.6 4.5 7.7 4.5 9.8A3.5 3.5 0 0 0 8 13.3a3.5 3.5 0 0 0 3.5-3.5c0-1.3-.5-2.2-1-2.9-.2.9-.7 1.5-1.4 1.8.3-2.6-.2-5.2-.5-7.5Z"
-    />
-  </svg>
-);
-const Snow = () => (
-  <svg className="sb-ico" viewBox="0 0 16 16" aria-hidden="true">
-    <path
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      d="M8 1.8v12.4M2.6 4.9l10.8 6.2M2.6 11.1l10.8-6.2M6.3 2.9 8 4.4l1.7-1.5M6.3 13.1 8 11.6l1.7 1.5"
-    />
-  </svg>
-);
-
-/** Step bars: one per plan step (at most 8), done ones dim, the current one lit. */
-function StepBars({ plan }: { plan: PlanProgress }) {
-  const n = Math.min(plan.total, 8);
-  const done = plan.total > n ? Math.round((plan.done / plan.total) * n) : plan.done;
-  return (
-    <span className="sb-steps" aria-hidden="true">
-      {Array.from({ length: n }, (_, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: static positional segments
-        <i key={i} className={i < done ? 'd' : i === done && plan.current !== null ? 'c' : ''} />
-      ))}
-    </span>
-  );
-}
-
-function Tip({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="sb-tip" role="tooltip">
-      {children}
-    </div>
-  );
-}
-const Row = ({ k, v, strong, tone }: { k: string; v: string; strong?: boolean; tone?: string }) => (
-  <div className="row">
-    {strong ? <b>{k}</b> : <span>{k}</span>}
-    <span className={tone}>{v}</span>
-  </div>
-);
 
 interface Props {
   /** The session whose composer this sits above. */
@@ -212,10 +57,13 @@ interface Props {
  */
 export function UsageStrip({ sessionId, provider, items = [], files = 0, perms = [], onSelect }: Props) {
   const snap = useUsage();
-  const { api, toast } = useApp();
+  const { api } = useApp();
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = useHandoff();
+  const [compact] = useAction(async () =>
+    sessionId ? api.call('session.prompt', { sessionId, text: '/compact' }) : undefined,
+  );
   // The command palette's "Usage: Show every provider".
   useEffect(() => {
     const on = (e: Event) => (e as CustomEvent<{ id: string }>).detail?.id === 'usage.open' && setOpen(true);
@@ -279,14 +127,6 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
   });
   const native = session?.backend === 'claude-native';
   const toggle = () => setOpen((o) => !o);
-  const compact = async () => {
-    if (!sessionId) return;
-    try {
-      await api.call('session.prompt', { sessionId, text: '/compact' });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
   const planHandoff = () => sessionId && handoffTarget && handoff.request(sessionId, handoffTarget);
 
   const pw = primaryWindow(u);
@@ -375,7 +215,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
                 {windows.map((w) => {
                   const pct = w.usedPct as number;
                   return (
-                    <Meter
+                    <RingMeter
                       key={w.id}
                       pct={pct}
                       tone={meterTone(pct)}
@@ -425,7 +265,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
             {(ctx || cache) && (
               <div className="sb-grp">
                 {ctx && (
-                  <Meter
+                  <RingMeter
                     pct={ctxPct ?? 0}
                     tone={meterTone(ctxPct)}
                     label="ctx"
@@ -466,116 +306,8 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
           </button>
         </div>
       </div>
-      {handoff.modal}
+      <HandoffConfirm handoff={handoff} />
     </>
-  );
-}
-
-/** Cache: flame + countdown while warm, snowflake when cold. Only when the agent is idle; while it works the space is kept as padding at the far left of the meters. */
-function CacheMeter({ cache, onClick }: { cache: CacheInfo; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className={`sb-m sb-cache ${cache.state}`}
-      onClick={onClick}
-      data-testid="usage-cache"
-      aria-label={
-        cache.state === 'warm' ? `Cache warm, goes cold in ${fmtCache(cache.remainingMs)}` : 'Cache cold'
-      }
-    >
-      {cache.state === 'warm' ? <Flame /> : <Snow />}
-      {cache.state === 'warm' && <span className="sb-v">{fmtCache(cache.remainingMs)}</span>}
-    </button>
-  );
-}
-
-export function CacheTip({ cache }: { cache: CacheInfo }) {
-  return (
-    <>
-      <Row k="Cache" v={cache.state} strong tone={cache.state === 'warm' ? 'sb-warm' : 'sb-cold'} />
-      {cache.state === 'warm' ? (
-        <Row k="Goes cold in" v={fmtCache(cache.remainingMs)} />
-      ) : (
-        <Row k="Next message" v="re-reads the context" />
-      )}
-      <Row k="Lifetime (TTL)" v={`${fmtTtl(cache.ttlSec)}${cache.estimated ? ' (estimate)' : ''}`} />
-    </>
-  );
-}
-
-/** The left group: the dot, the step bars and current step, the sub-agents chip. */
-function ActivityView({
-  activity: a,
-  plan,
-  elapsed,
-  onToggle,
-  subs,
-  onSwitch,
-  now,
-}: {
-  activity: Activity;
-  plan: PlanProgress | undefined;
-  elapsed: string;
-  onToggle: () => void;
-  subs: { active: number; total: number; needs: boolean; onClick: (() => void) | undefined } | undefined;
-  onSwitch: (() => void) | undefined;
-  now: number;
-}) {
-  const paused = a.kind === 'paused';
-  const text = paused
-    ? `Paused until ${a.until ? fmtReset(a.until, new Date(now)) : 'the limit resets'}`
-    : a.text;
-  const showPlan = a.kind === 'working' && plan && plan.current !== null;
-  return (
-    <div className="sb-act">
-      <button
-        type="button"
-        className="sb-main"
-        onClick={onToggle}
-        aria-live="polite"
-        data-testid="status-text"
-      >
-        {a.kind === 'working' ? (
-          <span className="sb-dot pulse" />
-        ) : a.kind === 'done' || a.kind === 'ready' ? (
-          <span className="sb-ok">
-            <Icon name="check" size="s" />
-          </span>
-        ) : (
-          <span className={`sb-dot ${a.kind}`} />
-        )}
-        {showPlan && plan && <StepBars plan={plan} />}
-        <span className={`sb-what${a.kind === 'working' ? ' live' : ''}`}>{text}</span>
-        {a.kind === 'approval' && a.detail && <span className="sb-dim sb-mono sb-cut">{a.detail}</span>}
-        {a.kind === 'working' && elapsed && <span className="sb-dim sb-el">{elapsed}</span>}
-      </button>
-      {paused && onSwitch && (
-        <button type="button" className="sb-chip" onClick={onSwitch}>
-          Switch agent
-        </button>
-      )}
-      {subs && (
-        <button
-          type="button"
-          className="sb-chip"
-          onClick={subs.onClick}
-          disabled={!subs.onClick}
-          title={countTitle(subs.active, subs.total)}
-          aria-label={`${countTitle(subs.active, subs.total)}. Show them in the sidebar`}
-          data-testid="subs-chip"
-          data-needs={subs.needs ? '1' : undefined}
-        >
-          <span className="sb-dots" aria-hidden="true">
-            {Array.from({ length: Math.min(subs.total, 6) }, (_, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static positional dots
-              <i key={i} className={i < subs.active ? 'r' : ''} />
-            ))}
-          </span>
-          {subs.active}/{subs.total}
-        </button>
-      )}
-      <button type="button" className="sb-fill" tabIndex={-1} aria-hidden="true" onClick={onToggle} />
-    </div>
   );
 }
 

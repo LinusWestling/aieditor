@@ -1,0 +1,72 @@
+import { MEMORY_TYPES } from '@aieditor/shared';
+import { useState } from 'react';
+import type { MemoryDraft } from './data.ts';
+
+/** Add or edit one memory: name, type, a one-line description and the body. */
+export function MemoryForm({
+  draft,
+  onSave,
+  onCancel,
+}: {
+  draft: MemoryDraft;
+  onSave: (d: MemoryDraft) => void;
+  onCancel: () => void;
+}) {
+  const [d, setD] = useState(draft);
+  const set = (k: keyof MemoryDraft) => (e: { currentTarget: { value: string } }) =>
+    setD({ ...d, [k]: e.currentTarget.value });
+  return (
+    <form
+      className="kn-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (d.name.trim()) onSave(d);
+      }}
+      data-testid="kn-memory-form"
+    >
+      <div className="row gap-1h">
+        <label className="in grow">
+          <input
+            value={d.name}
+            onChange={set('name')}
+            placeholder="Name"
+            aria-label="Name"
+            className="grow"
+          />
+        </label>
+        <select className="in" value={d.type} onChange={set('type')} aria-label="Type">
+          {MEMORY_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label className="in">
+        <input
+          value={d.description}
+          onChange={set('description')}
+          placeholder="One line: when it matters"
+          aria-label="Description"
+          className="grow"
+        />
+      </label>
+      <textarea
+        className="in kn-ta"
+        value={d.body}
+        onChange={set('body')}
+        placeholder="The fact, and why"
+        aria-label="Memory"
+        rows={4}
+      />
+      <div className="row gap-1h kn-end">
+        <button type="button" className="btn sm ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn sm pri" disabled={!d.name.trim()}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
