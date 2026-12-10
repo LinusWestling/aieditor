@@ -1,10 +1,10 @@
 import type { GitStatus } from '@aieditor/shared';
 import { type ReactNode, useCallback, useState } from 'react';
 import { IconButton, Segmented } from '../../design/controls.tsx';
+import { sendTreeCmd } from '../../domains/git/FileTree.tsx';
 import { BasePicker } from './BasePicker.tsx';
 import { FileBrowser } from './FileBrowser.tsx';
 import { BaseList, ChangesList } from './FileList.tsx';
-import { sendTreeCmd } from './FileTree.tsx';
 import type { Selection, Sidebar } from './selection.ts';
 import type { useReviewActions } from './useReviewActions.ts';
 import type { useReviewFiles } from './useReviewFiles.ts';

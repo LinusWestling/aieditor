@@ -1,9 +1,9 @@
 import type { ProviderUsage, SessionSummary, Settings } from '@aieditor/shared';
 import { useSyncExternalStore } from 'react';
 import type { ApiClient } from '../../api/client.ts';
-import { useSessions } from '../../domains/sessions/data.ts';
-import { useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
+import { useSessions } from '../sessions/data.ts';
+import { useSettings } from '../settings/data.ts';
 import type { Sample } from './format.ts';
 
 /**

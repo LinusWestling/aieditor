@@ -3,10 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { HandoffConfirm, useHandoff } from '../../domains/usage/handoff.tsx';
 import { useApp } from '../../state/app.tsx';
-import { buildTree, subCounts } from '../../tabs/agent/sidebar.ts';
+import { buildTree, subCounts } from '../sessions/list.ts';
 import { ActivityView } from './ActivityView.tsx';
+import { type UsageSnapshot, useUsage } from './data.ts';
 import {
   fmtMoney,
   fmtReset,
@@ -16,6 +16,7 @@ import {
   roundPct,
   weeklyWindow,
 } from './format.ts';
+import { HandoffConfirm, useHandoff } from './handoff.tsx';
 import {
   cacheInfo,
   deriveActivity,
@@ -32,7 +33,6 @@ import {
 } from './statusbar.ts';
 import { CacheMeter, CacheTip, RingMeter, Row, Tip } from './stripParts.tsx';
 import { UsagePanel } from './UsagePanel.tsx';
-import { type UsageSnapshot, useUsage } from './useUsage.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 

@@ -17,7 +17,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `Icon` | Icon.tsx | Any wireframe icon | `name`, `size?: 's'\|'l'` |
 | `Avatar` | Icon.tsx | Provider monogram (CC, Cx …) | `provider`, `size?` |
 | `providerHue` / `providerVar` | Icon.tsx | Provider colour class (`cl`) / CSS value (`var(--p-cl)`) | `provider` |
-| `ProviderDot` | ProviderDot.tsx | Tiny hued provider dot (`.pdot`, styled in agent.css for now) | `provider` |
+| `ProviderDot` | ProviderDot.tsx | Tiny hued provider dot (`.pdot`) | `provider` |
 | `Dot` | Dot.tsx | Status dot; decorative, say the state in text too | `tone: run\|wait\|done\|idle\|err\|warn\|ok\|cold` |
 | `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `lead?` (header content before the title), `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `bare?` (children fill it, no header), `top?` (near the top, palette), `className?`, `testId?` |
 | `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |

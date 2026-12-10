@@ -12,7 +12,7 @@ import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Modal } from '../../../design/Modal.tsx';
 import { useAgents } from '../../../domains/agents/data.ts';
 import { useApp } from '../../../state/app.tsx';
-import './hub.css';
+import '../../../domains/sessions/components/hub.css';
 
 /**
  * ag-handoff: continue a paused (limit-hit) session with another provider. Never automatic (D35):

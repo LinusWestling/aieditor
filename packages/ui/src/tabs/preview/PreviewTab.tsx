@@ -5,6 +5,7 @@ import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Dot } from '../../design/Dot.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Empty } from '../../design/layout.tsx';
+import { FileTree, indent, onTreeKeys } from '../../domains/git/FileTree.tsx';
 import { useApp } from '../../state/app.tsx';
 import {
   locateStep,
@@ -14,11 +15,10 @@ import {
   repoRelative,
   takePreview,
 } from '../../state/previewLink.ts';
-import { FileTree, indent, onTreeKeys } from '../review/FileTree.tsx';
 import './preview.css';
 import { baseName } from '../../domains/git/logic.ts';
-import { DevServerPane } from './DevServerPane.tsx';
-import { FileViewer } from './FileViewer.tsx';
+import { DevServerPane } from '../../domains/preview/DevServerPane.tsx';
+import { FileViewer } from '../../domains/preview/FileViewer.tsx';
 import { OutputsFeed } from './OutputsFeed.tsx';
 
 type View = { t: 'outputs' } | { t: 'dev' } | { t: 'file'; item: PreviewItem };

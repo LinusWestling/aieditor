@@ -8,8 +8,8 @@ import { Modal } from '../design/Modal.tsx';
 import { Popover } from '../design/Popover.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
-import { overlays, useOverlays } from './overlays.ts';
-import { useUpdate } from './useUpdate.ts';
+import { overlays, useOverlays } from '../state/overlays.ts';
+import { useUpdate } from '../state/update.ts';
 
 interface Running {
   sessions: number;

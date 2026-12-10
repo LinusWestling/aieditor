@@ -1,8 +1,15 @@
 // biome-ignore-all lint/a11y/useSemanticElements: tree rows are not native buttons
 import type { FileEntry } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CMD_EVENT,
+  FolderRow,
+  indent,
+  onTreeKeys,
+  type TreeCmd,
+  useTreeState,
+} from '../../domains/git/FileTree.tsx';
 import { useApp } from '../../state/app.tsx';
-import { CMD_EVENT, FolderRow, indent, onTreeKeys, type TreeCmd, useTreeState } from './FileTree.tsx';
 
 interface Row {
   kind: 'dir' | 'file';

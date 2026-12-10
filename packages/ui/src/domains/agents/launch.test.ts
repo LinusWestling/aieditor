@@ -1,6 +1,6 @@
 import type { AgentBackendInfo, UsageWindow } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import { orderWindows, resetLabel } from '../../features/usage/format.ts';
+import { orderWindows, resetLabel } from '../usage/format.ts';
 import { backendsFor, initialEffort, modelChoices, pickBackend } from './launch.ts';
 
 const info = (backend: AgentBackendInfo['backend'], over: Partial<AgentBackendInfo> = {}): AgentBackendInfo =>

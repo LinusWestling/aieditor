@@ -1,14 +1,21 @@
 import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/shared';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import { ChatImages } from '../../../domains/sessions/components/ChatImages.tsx';
+import { Markdown } from '../../../domains/sessions/components/Markdown.tsx';
 import { UserMessageStatus } from '../../../domains/sessions/components/UserMessageStatus.tsx';
+import { UserMessageText } from '../../../domains/sessions/components/UserMessageText.tsx';
+import { skillNames } from '../../../domains/sessions/slash.ts';
+import {
+  foldSummary,
+  groupTimeline,
+  orderItems,
+  type Part,
+  timeLabel,
+  type UserItem,
+} from '../../../domains/sessions/timeline.ts';
 import { useSkills } from '../SlashMenu.tsx';
-import { skillNames } from '../slash.ts';
 import { ToolCard } from '../ToolCard.tsx';
-import { ChatImages } from './ChatImages.tsx';
-import { foldSummary, groupTimeline, orderItems, type Part, timeLabel, type UserItem } from './group.ts';
-import { Markdown } from './Markdown.tsx';
-import { UserMessageText } from './UserMessageText.tsx';
 
 /** Who speaks in the agent turns. */
 export interface TimelineAgent {

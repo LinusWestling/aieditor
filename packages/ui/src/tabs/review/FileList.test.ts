@@ -2,9 +2,9 @@ import type { GitStatusEntry } from '@aieditor/shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { treeOrder } from '../../domains/git/tree.ts';
 import { changedFiles } from './changes.ts';
 import { ChangesList } from './FileList.tsx';
-import { treeOrder } from './tree.ts';
 
 const edited = (path: string): GitStatusEntry => ({ path, index: 'unmodified', worktree: 'modified' });
 const counts = { staged: 1, unstaged: 1, untracked: 0, conflicted: 0 };

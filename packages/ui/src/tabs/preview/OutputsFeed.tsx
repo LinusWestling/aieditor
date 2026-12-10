@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Segmented } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Empty } from '../../design/layout.tsx';
-import { useSignedUrl } from './useSignedUrl.ts';
+import { useSignedUrl } from '../../domains/preview/useSignedUrl.ts';
 
 const ago = (ms: number) => {
   const m = Math.max(0, Math.round((Date.now() - ms) / 60000));

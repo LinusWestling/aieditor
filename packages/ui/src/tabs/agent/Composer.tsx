@@ -13,9 +13,7 @@ import {
 import { IconButton } from '../../design/controls.tsx';
 import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
-import { ProviderDot } from './ProviderDot.tsx';
-import { SlashMenu, slashOptionId, useSkills } from './SlashMenu.tsx';
+import { ProviderDot } from '../../design/ProviderDot.tsx';
 import {
   applySkill,
   backspaceToken,
@@ -28,7 +26,9 @@ import {
   slashTrigger,
   splitTokens,
   type TextEdit,
-} from './slash.ts';
+} from '../../domains/sessions/slash.ts';
+import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
+import { SlashMenu, slashOptionId, useSkills } from './SlashMenu.tsx';
 
 export interface ComposerImage {
   mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';

@@ -2,9 +2,9 @@ import type { SessionSummary } from '@aieditor/shared';
 import type { ReactNode } from 'react';
 import { usePref } from '../../../design/hooks/usePref.ts';
 import { Icon } from '../../../design/Icon.tsx';
+import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
 import { useSessionActions } from '../../../domains/sessions/data.ts';
 import { useApp } from '../../../state/app.tsx';
-import { NativeAsk, useAttention } from './NativeAttention.tsx';
 
 export type NativeView = 'chat' | 'terminal';
 const KEY = 'native-view:';

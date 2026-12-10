@@ -1,0 +1,80 @@
+import { APP_NAME, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import { providerStatus } from './providerStatus.ts';
+
+/* The agent · model · effort picked by hand for new sessions, kept per provider in localStorage. */
+const PICK_KEY = `${APP_NAME}.agentPick`;
+const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
+
+type Pick = {
+  /** Null represents an explicit reset to the backend’s CLI default. */
+  model?: string | null;
+  effort?: string;
+  /** Last effort used with each model. */
+  efforts?: Record<string, string>;
+  /** Backend chosen by hand under Advanced. */
+  backend?: BackendId;
+};
+type Stored = { provider?: ProviderId; picks: Partial<Record<ProviderId, Pick>> };
+
+function readPicks(): Stored {
+  try {
+    const v = JSON.parse(localStorage.getItem(PICK_KEY) ?? 'null') as {
+      provider?: string;
+      model?: string;
+      picks?: Partial<Record<string, Pick>>;
+    } | null;
+    if (!v) return { picks: {} };
+    const provider = v.provider && v.provider in PROVIDERS ? (v.provider as ProviderId) : undefined;
+    const picks: Stored['picks'] = {};
+    for (const [k, p] of Object.entries(v.picks ?? {})) if (k in PROVIDERS && p) picks[k as ProviderId] = p;
+    // Older shape: { provider, model }.
+    if (provider && v.model && !picks[provider]) picks[provider] = { model: v.model };
+    return { ...(provider ? { provider } : {}), picks };
+  } catch {
+    return { picks: {} };
+  }
+}
+
+/** The last provider · model · effort the user picked by hand: the default for the next new chat. */
+export function lastPick(): { provider?: ProviderId; model?: string; effort?: string } {
+  const s = readPicks();
+  if (!s.provider) return {};
+  const { model, ...pick } = s.picks[s.provider] ?? {};
+  return { provider: s.provider, ...pick, ...(model ? { model } : {}) };
+}
+
+/** The last model · effort picked for one provider. */
+export function lastPickFor(provider: ProviderId): Pick {
+  return readPicks().picks[provider] ?? {};
+}
+
+/** Remember a manual pick so the next new chat starts on it. */
+export function rememberPick(provider: ProviderId, model: string | undefined, effort: string | undefined) {
+  try {
+    const s = readPicks();
+    const prev = s.picks[provider] ?? {};
+    const next: Pick = { ...prev, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    if (model && effort) next.efforts = { ...prev.efforts, [model]: effort };
+    localStorage.setItem(PICK_KEY, JSON.stringify({ provider, picks: { ...s.picks, [provider]: next } }));
+  } catch {}
+}
+
+/** Remember the backend override and reset this provider to that backend’s CLI default model. */
+export function rememberBackend(provider: ProviderId, backend: BackendId | undefined) {
+  try {
+    const s = readPicks();
+    const { backend: _, ...prev } = s.picks[provider] ?? {};
+    const next: Pick = { ...prev, model: null, ...(backend ? { backend } : {}) };
+    localStorage.setItem(PICK_KEY, JSON.stringify({ ...s, picks: { ...s.picks, [provider]: next } }));
+  } catch {}
+}
+
+/** The provider a draft starts with: the last manual pick, else the Settings default, else the first ready harness. */
+export function draftProvider(
+  agents: Parameters<typeof providerStatus>[1],
+  defaultProvider: ProviderId | null | undefined,
+): ProviderId {
+  const last = lastPick().provider;
+  const ok = (p: ProviderId | null | undefined): p is ProviderId => !!p && providerStatus(p, agents).ok;
+  return [last, defaultProvider].find(ok) ?? PROVIDER_IDS.find(ok) ?? 'claude';
+}

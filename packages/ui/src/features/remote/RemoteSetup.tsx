@@ -2,8 +2,8 @@ import { APP_NAME, type RemoteProviderId, type RemoteSetupStep } from '@aieditor
 import { useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { useProviders, useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { useProviders, useRemoteStatus } from './useRemote.ts';
 import './remote.css';
 
 type Choice = RemoteProviderId | 'none';

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { desktop, type UpdateEvent } from '../state/desktop.ts';
+import { desktop, type UpdateEvent } from './desktop.ts';
 
 const IDLE: UpdateEvent = { state: 'none' };
 

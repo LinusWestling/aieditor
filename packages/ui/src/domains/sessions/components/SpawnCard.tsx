@@ -7,8 +7,8 @@ import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Popover } from '../../../design/Popover.tsx';
 import { useApp } from '../../../state/app.tsx';
 import './hub.css';
-import { providerStatus } from '../providerStatus.ts';
-import { useAgents } from '../useSessions.ts';
+import { useAgentList } from '../../agents/data.ts';
+import { providerStatus } from '../../agents/providerStatus.ts';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 
@@ -23,7 +23,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
   const [provider, setProvider] = useState<ProviderId>(req.provider);
   const [model, setModel] = useState(req.model ?? '');
   const [effort, setEffort] = useState(req.effort ?? '');
-  const { agents } = useAgents();
+  const { agents } = useAgentList();
   const levels = agents?.find((a) => a.backend === providerStatus(provider, agents).backend)?.efforts ?? [];
   const [task, setTask] = useState(req.task);
   const [ownWorktree, setOwnWorktree] = useState(req.worktree === 'new');

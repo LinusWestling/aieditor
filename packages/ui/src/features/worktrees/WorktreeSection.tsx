@@ -1,6 +1,6 @@
 import type { RepoInfo } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
-import { useWorktreeActions, useWorktrees, worktreeState } from './useWorktrees.ts';
+import { useWorktreeActions, useWorktrees, worktreeState } from '../../domains/git/worktrees.ts';
 
 /**
  * sh-switcher, worktree part: the current repo's checkouts. Picking one opens it in Code review

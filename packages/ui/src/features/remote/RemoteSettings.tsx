@@ -4,8 +4,8 @@ import { useAction } from '../../api/action.ts';
 import { Dot } from '../../design/Dot.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { ConfirmModal } from '../../design/Modal.tsx';
+import { ago, useDevices, useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { ago, useDevices, useRemoteStatus } from './useRemote.ts';
 import './remote.css';
 
 /**

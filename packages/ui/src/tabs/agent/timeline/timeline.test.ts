@@ -9,10 +9,17 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { Markdown, safeHref } from '../../../domains/sessions/components/Markdown.tsx';
+import {
+  elapsed,
+  foldSummary,
+  groupTimeline,
+  makeRel,
+  orderItems,
+  repairItems,
+} from '../../../domains/sessions/timeline.ts';
 import { sameTitleTags } from '../SessionTree.tsx';
 import { editState } from '../ToolCard.tsx';
-import { elapsed, foldSummary, groupTimeline, makeRel, orderItems, repairItems } from './group.ts';
-import { Markdown, safeHref } from './Markdown.tsx';
 
 let n = 0;
 const at = '2026-12-09T10:00:00.000Z';
