@@ -159,14 +159,19 @@ export class SessionConfig {
   }
 
   async setEffort(effort: string): Promise<void> {
-    if (!this.#effortConfigId)
-      throw new RpcFailure('unsupported', 'this CLI does not offer an effort choice over ACP');
+    const configId = this.#effortConfigId;
+    if (!configId) throw new RpcFailure('unsupported', 'this CLI does not offer an effort choice over ACP');
     const res = await this.#peer.request<{ configOptions?: AcpConfigOption[] }>('session/set_config_option', {
       sessionId: this.#sessionId(),
-      configId: this.#effortConfigId,
+      configId,
       value: effort,
     });
-    if (res?.configOptions) this.#configOptions = res.configOptions;
+    if (res?.configOptions) {
+      this.#configOptions = res.configOptions;
+      const actual = res.configOptions.find((o) => o.id === configId)?.currentValue;
+      if (typeof actual === 'string' && actual !== effort)
+        throw new RpcFailure('conflict', `The agent kept effort "${actual}".`);
+    }
     this.#effort = effort;
     this.#sink.info({ effort });
   }

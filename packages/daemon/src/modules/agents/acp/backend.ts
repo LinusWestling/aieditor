@@ -113,10 +113,10 @@ export class AcpBackend implements AgentBackend {
     return this.#effortInfo;
   }
 
-  /** @internal Remember what an agent advertised (the sessions call it). */
   /**
-   * Effort levels a session reported. Models of one CLI can differ (Kimi Highspeed: on/max; its default
-   * model: low/high/max), so the CLI's list is the union; a session asks its own model for the closest.
+   * Remember the effort levels an agent advertised (its sessions and the models probe call this). Models
+   * of one CLI can differ (Kimi Highspeed: on/max; its default model: low/high/max), so the CLI's list is
+   * the union; a session asks its own model for the closest.
    */
   noteEfforts(info: EffortInfo): void {
     const prev = this.#effortInfo?.efforts ?? [];
@@ -175,9 +175,10 @@ export class AcpBackend implements AgentBackend {
     // A definite auth/status_update the agent sends on its own (Codex, after it has read its login).
     let pushed: AcpAuthStatus | null = null;
     let onPushed: (s: AcpAuthStatus) => void = () => {};
+    let settleTimer: NodeJS.Timeout | undefined;
     const settled = new Promise<AcpAuthStatus | null>((res) => {
       onPushed = res;
-      setTimeout(() => res(null), this.#deps.timeouts?.authSettle ?? 4000);
+      settleTimer = setTimeout(() => res(null), this.#deps.timeouts?.authSettle ?? 4000);
     });
     proc.peer.onNotification((m, p) => {
       if (m !== 'auth/status_update' || !definite(p as AcpAuthStatus)) return;
@@ -245,6 +246,7 @@ export class AcpBackend implements AgentBackend {
         proc.child.pid !== undefined && !(String(e).includes('ENOENT') || proc.exitCode === 127);
       if (base.installed) base.error = String((e as Error).message ?? e).slice(0, 300);
     } finally {
+      clearTimeout(settleTimer);
       await proc.kill();
     }
     return base;
@@ -277,7 +279,7 @@ export class AcpBackend implements AgentBackend {
         ).catch(() => {});
       }
       const eff = readEfforts(setup);
-      if (eff) this.#effortInfo = eff;
+      if (eff) this.noteEfforts({ efforts: eff.efforts, ...(eff.default ? { default: eff.default } : {}) });
       return readModels(setup).models;
     } catch (e) {
       this.#deps.log.info('models probe failed', { backend: this.id, error: String(e) });
