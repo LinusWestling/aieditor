@@ -1,5 +1,5 @@
 import { Icon } from '../../design/Icon.tsx';
-import { countTitle } from '../../tabs/agent/sidebar.ts';
+import { countTitle } from '../sessions/list.ts';
 import { fmtReset } from './format.ts';
 import type { Activity, PlanProgress } from './statusbar.ts';
 

@@ -1,7 +1,7 @@
 import { formatTool, type PermissionRequest, type SessionSummary } from '@aieditor/shared';
 import { Icon } from '../../../design/Icon.tsx';
-import { finishedChildren } from '../archive.ts';
-import { ProviderDot } from '../ProviderDot.tsx';
+import { ProviderDot } from '../../../design/ProviderDot.tsx';
+import { finishedChildren } from '../../../domains/sessions/archive.ts';
 import {
   agentLabel,
   agentParts,
@@ -17,7 +17,7 @@ import {
   type Tone,
   type Tree,
   toneOf,
-} from '../sidebar.ts';
+} from '../../../domains/sessions/list.ts';
 import { ChildHistory, FinishedFold, InlineAsk, RowCommand } from './RowParts.tsx';
 
 /** What every row reads from the sidebar: the data, the user's folds and filter, and what a row can do. */

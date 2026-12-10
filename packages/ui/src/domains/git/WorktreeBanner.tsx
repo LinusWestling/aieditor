@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
-import { useWorktreeActions, useWorktrees } from './useWorktrees.ts';
+import { useWorktreeActions, useWorktrees } from './worktrees.ts';
 
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));

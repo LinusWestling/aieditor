@@ -4,7 +4,6 @@ import {
   agentLabel,
   buildTree,
   childKind,
-  clampSide,
   cleanLine,
   countTitle,
   elapsedShort,
@@ -13,13 +12,10 @@ import {
   kindsText,
   matchesFilter,
   parentActivity,
-  parseCollapsed,
-  parseSideWidth,
-  SIDE_DEFAULT,
   statusText,
   subCounts,
   toneOf,
-} from './sidebar.ts';
+} from './list.ts';
 
 const mk = (id: string, o: Partial<SessionSummary> = {}): SessionSummary => ({
   id,
@@ -101,9 +97,6 @@ describe('labels', () => {
     expect(matchesFilter(s, 'vitest')).toBe(true);
     expect(matchesFilter(s, 'nope')).toBe(false);
     expect(matchesFilter(s, '')).toBe(true);
-  });
-  it('clamps the width', () => {
-    expect([clampSide(100), clampSide(330), clampSide(900)]).toEqual([240, 330, 520]);
   });
 });
 
@@ -199,20 +192,5 @@ describe('filter keeps', () => {
     const t = buildTree([mk('p', { title: 'Parent' }), mk('k', { parentId: 'p', title: 'Lint fix' })]);
     expect(keeps(t, mk('p', { title: 'Parent' }), 'lint')).toBe(true);
     expect(keeps(t, mk('p', { title: 'Parent' }), 'zzz')).toBe(false);
-  });
-});
-
-describe('stored sidebar prefs', () => {
-  it('reads folded parents, ignoring garbage', () => {
-    expect([...parseCollapsed('["a",1,"b"]')]).toEqual(['a', 'b']);
-    expect(parseCollapsed('{}').size).toBe(0);
-    expect(parseCollapsed('not json').size).toBe(0);
-  });
-  it('reads the width clamped, with the default for missing or bad values', () => {
-    expect(parseSideWidth('300')).toBe(300);
-    expect(parseSideWidth('9999')).toBe(520);
-    expect(parseSideWidth('100')).toBe(240);
-    expect(parseSideWidth('0')).toBe(SIDE_DEFAULT);
-    expect(parseSideWidth('x')).toBe(SIDE_DEFAULT);
   });
 });

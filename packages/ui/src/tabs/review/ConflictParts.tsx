@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { highlight } from './highlight.tsx';
+import { highlight } from '../../domains/git/highlight.tsx';
 
 /** A few lines of one side of a conflict, the conflicting ones marked. */
 export function Snippet({

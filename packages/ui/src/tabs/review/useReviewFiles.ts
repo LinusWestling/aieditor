@@ -1,10 +1,10 @@
 import type { GitDiffFile, GitStatus } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
+import { treeOrder } from '../../domains/git/tree.ts';
 import { useApp } from '../../state/app.tsx';
 import { changedFiles } from './changes.ts';
 import type { ReviewItem, Selection, Sidebar } from './selection.ts';
-import { treeOrder } from './tree.ts';
 import { useDiffSet } from './useDiffSet.ts';
 import { stateClass, stateLetter } from './util.ts';
 

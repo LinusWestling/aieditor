@@ -1,22 +1,22 @@
 import type { GitStatus } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { useEvent, useRpc } from '../api/hooks.ts';
+import { useDialogFocus } from '../design/hooks/useDialogFocus.ts';
+import { useSettings } from '../domains/settings/data.ts';
 import { Onboarding } from '../features/onboarding/Onboarding.tsx';
 import { CommandPalette, useGlobalShortcuts } from '../features/palette/Palette.tsx';
 import { RemoteOverlay } from '../features/remote/RemoteOverlay.tsx';
 import { SettingsPage } from '../features/settings/SettingsPage.tsx';
-import { useSettings } from '../features/settings/useSettings.ts';
 import { TerminalDrawer } from '../features/terminal/Terminal.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
+import { overlays, useOverlays } from '../state/overlays.ts';
 import { AgentTab } from '../tabs/agent/AgentTab.tsx';
 import { PreviewTab } from '../tabs/preview/PreviewTab.tsx';
 import { FolderReview } from '../tabs/review/FolderReview.tsx';
 import { ReviewTab } from '../tabs/review/ReviewTab.tsx';
-import { overlays, useOverlays } from './overlays.ts';
 import { QuitModal, UpdatePrompt } from './Prompts.tsx';
 import { TopBar } from './TopBar.tsx';
-import { useDialogFocus } from './useDialogFocus.ts';
 
 /** First run: the desktop shows onboarding until it is finished, but only on an empty data dir (no repo yet). */
 function useFirstRun(): { show: boolean; done: () => void } {

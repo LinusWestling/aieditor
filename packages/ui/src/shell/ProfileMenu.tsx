@@ -10,6 +10,15 @@ import { useRpc } from '../api/hooks.ts';
 import { Segmented } from '../design/controls.tsx';
 import { Dot } from '../design/Dot.tsx';
 import { Avatar, Icon } from '../design/Icon.tsx';
+import {
+  ConnectButtons,
+  type ConnectState,
+  connectState,
+  loginCommandFor,
+  statusText,
+  useConnect,
+} from '../domains/agents/AgentConnect.tsx';
+import { useAgentStatus } from '../domains/agents/data.ts';
 import { AgentDetail } from '../domains/agents/knowledge/AgentDetail.tsx';
 import {
   type KnowledgeView,
@@ -19,21 +28,12 @@ import {
 } from '../domains/agents/knowledge/data.ts';
 import { MemoryView } from '../domains/agents/knowledge/MemoryView.tsx';
 import { SkillsView } from '../domains/agents/knowledge/SkillsView.tsx';
-import {
-  ConnectButtons,
-  type ConnectState,
-  connectState,
-  loginCommandFor,
-  statusText,
-  useConnect,
-} from '../features/agents/AgentConnect.tsx';
-import { useAgents } from '../features/settings/useAgents.ts';
-import { useUsage } from '../features/usage/useUsage.ts';
+import { useUsage } from '../domains/usage/data.ts';
 import { useApp } from '../state/app.tsx';
 import { desktop, hint } from '../state/desktop.ts';
-import { overlays } from './overlays.ts';
+import { overlays } from '../state/overlays.ts';
+import { useUpdate } from '../state/update.ts';
 import { ProviderCard } from './ProviderCard.tsx';
-import { useUpdate } from './useUpdate.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
@@ -71,7 +71,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void refresh().catch(() => {});
   }, []);
-  const { agents, recheck } = useAgents();
+  const { agents, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const devices = useRpc('devices.list', api.role === 'desktop' ? {} : null);
   const update = useUpdate();

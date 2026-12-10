@@ -3,9 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readPref, writePref } from '../../design/hooks/usePref.ts';
 import { ConfirmModal } from '../../design/Modal.tsx';
 import { useApp } from '../../state/app.tsx';
-import { SELECT_SESSION } from '../review/util.ts';
+import { SELECT_SESSION } from '../../state/reviewLink.ts';
 import './agent.css';
-import { liveInSubtree } from './archive.ts';
+import { useMedia } from '../../design/hooks/useMedia.ts';
+import { useAgentList } from '../../domains/agents/data.ts';
+import { liveInSubtree } from '../../domains/sessions/archive.ts';
+import { usePermissions } from '../../domains/sessions/data.ts';
 import { Chat } from './Chat.tsx';
 import { DraftChat } from './DraftChat.tsx';
 import { HandoffHost } from './hub/index.ts';
@@ -13,7 +16,7 @@ import { NativeSessionView } from './native/NativeSessionView.tsx';
 import { NativeSwitch } from './native/NativeSwitch.tsx';
 import { ResumeDialog } from './Resume.tsx';
 import { SessionRail, SessionTree } from './SessionTree.tsx';
-import { useAgents, useMedia, usePermissions, useSessionList } from './useSessions.ts';
+import { useSessionList } from './useSessions.ts';
 
 const lastKey = (repoId: string) => `${APP_NAME}.session.${repoId}`;
 
@@ -45,7 +48,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const allRef = useRef(all);
   allRef.current = all;
   const perms = usePermissions();
-  const { agents, byBackend, reload } = useAgents();
+  const { agents, byBackend, reload } = useAgentList();
   const narrow = useMedia('(max-width: 1100px)');
   const [picked, setSelectedState] = useState<string | null>(null);
   // A selection that belongs to another repository (the user switched repository) is replaced at once, in

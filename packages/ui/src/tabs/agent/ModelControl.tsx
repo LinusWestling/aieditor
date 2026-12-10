@@ -1,11 +1,11 @@
 import type { AgentBackendInfo, SessionSummary } from '@aieditor/shared';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { useModels } from '../../domains/agents/data.ts';
+import { rememberPick } from '../../domains/agents/picks.ts';
 import { useSessionActions } from '../../domains/sessions/data.ts';
+import { agentLabel, agentParts } from '../../domains/sessions/list.ts';
 import { EffortControl, ModelPicker } from './AgentPicker.tsx';
-import { rememberPick } from './DraftChat.tsx';
 import { clampEffort } from './effort.ts';
-import { agentLabel, agentParts } from './sidebar.ts';
-import { useModels } from './useSessions.ts';
 
 /**
  * The session's model and effort in the composer: switchers when the backend can change them mid-session,

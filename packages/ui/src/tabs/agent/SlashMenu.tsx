@@ -1,10 +1,10 @@
 import type { ProviderId, SkillInfo } from '@aieditor/shared';
 import { useEffect, useRef } from 'react';
 import { useRpc } from '../../api/hooks.ts';
+import { skillInsert } from '../../domains/sessions/slash.ts';
 import { useApp } from '../../state/app.tsx';
-import { skillInsert } from './slash.ts';
 
-export { skillInsert, slashMatches, slashQuery } from './slash.ts';
+export { skillInsert, slashMatches, slashQuery } from '../../domains/sessions/slash.ts';
 
 /** The skills list for the open repo, shared by the composer and its menu. */
 export function useSkills(): SkillInfo[] {

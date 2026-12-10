@@ -1,6 +1,6 @@
 import { type AgentBackendInfo, PROVIDERS, type ProviderId } from '@aieditor/shared';
-import { useModels } from '../../tabs/agent/useSessions.ts';
-import { useSettings } from './useSettings.ts';
+import { useModels } from '../../domains/agents/data.ts';
+import { useSettings } from '../../domains/settings/data.ts';
 
 /** Where a new session starts: harness and its model. Empty means "last used" / "the CLI's own default". */
 export function NewSessionDefaults({ agents }: { agents: AgentBackendInfo[] | undefined }) {

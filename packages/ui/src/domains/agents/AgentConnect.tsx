@@ -10,8 +10,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
-import { runInTerminal } from '../../tabs/agent/Failures.tsx';
-import { useUsage } from '../usage/useUsage.ts';
+import { runInTerminal } from '../../state/terminalLink.ts';
+import { useUsage } from '../usage/data.ts';
 
 /** What the person should do next for one backend. */
 export type ConnectState = 'ok' | 'missing' | 'signed-out' | 'expired' | 'unknown' | 'no-cli-login';

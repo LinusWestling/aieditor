@@ -4,9 +4,9 @@ import { useAction } from '../../api/action.ts';
 import { useEvent } from '../../api/hooks.ts';
 import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { usePendingPairings, useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { QrCode } from './QrCode.tsx';
-import { usePendingPairings, useRemoteStatus } from './useRemote.ts';
 import './remote.css';
 
 export const fmtCode = (c: string) => `${c.slice(0, 4)} ${c.slice(4)}`;
