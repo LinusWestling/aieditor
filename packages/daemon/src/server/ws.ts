@@ -16,7 +16,8 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import type { EventBus } from '../core/events.ts';
 import type { Logger } from '../core/log.ts';
 import type { Router } from '../core/router.ts';
-import { type PeerInfo, peerInfo, type ServerAuth, secretEquals } from './auth.ts';
+import { secretEquals } from '../core/signing.ts';
+import { type PeerInfo, peerInfo, type ServerAuth } from './auth.ts';
 
 const MAX_FRAME = 4 * 1024 * 1024;
 const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/;

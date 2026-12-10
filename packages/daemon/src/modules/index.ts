@@ -1,5 +1,6 @@
 import type { DaemonContext } from '../core/context.ts';
 import type { Router } from '../core/router.ts';
+import { registerAgents } from './agents/index.ts';
 import { registerDevServer } from './devserver/index.ts';
 import { registerFs } from './fs/index.ts';
 import { registerGit } from './git/index.ts';
@@ -13,7 +14,7 @@ import { registerSettings } from './settings/index.ts';
 import { registerSkills } from './skills/index.ts';
 import { registerTerminal } from './terminal/index.ts';
 import { registerUsage } from './usage/index.ts';
-import { registerWorktrees } from './worktrees/index.ts';
+import { createWorktreeService, registerWorktrees } from './worktrees/index.ts';
 
 /**
  * Every module is listed here once, by the scaffold. Workstreams implement their module's
@@ -23,13 +24,18 @@ export function registerModules(router: Router, ctx: DaemonContext): void {
   registerRepos(router, ctx);
   registerGit(router, ctx);
   registerFs(router, ctx);
-  registerWorktrees(router, ctx);
-  registerSessions(router, ctx);
-  registerHub(router, ctx);
+  const worktrees = createWorktreeService(ctx);
+  registerWorktrees(router, ctx, worktrees);
+  registerSessions(router, ctx, {
+    newWorktree: async (repoId, hint) =>
+      (await worktrees.createForSession(await worktrees.mainPathOf(repoId), hint)).path,
+  });
+  registerHub(router, ctx, { worktrees });
   registerUsage(router, ctx);
   registerPreview(router, ctx);
   registerDevServer(router, ctx);
-  registerTerminal(router, ctx);
+  const terminals = registerTerminal(router, ctx);
+  registerAgents(router, ctx, { terminals });
   registerRemote(router, ctx);
   registerSkills(router, ctx);
   registerKnowledge(router, ctx);

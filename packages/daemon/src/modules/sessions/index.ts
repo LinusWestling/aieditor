@@ -5,47 +5,31 @@ import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
 import { Signer } from '../../core/signing.ts';
-import { AcpBackend } from '../agents/acp/backend.ts';
-import { ACP_PROFILES } from '../agents/acp/profiles.ts';
-import type { LaunchSpec } from '../agents/backend.ts';
-import { launcherFor } from '../agents/launch.ts';
-import { runGit } from '../git/runner.ts';
+import { GitError } from '../git/runner.ts';
+import { listCheckouts } from '../worktrees/index.ts';
 import { createImagesRoute, signedImageUrl } from './images.ts';
 import { titleFrom } from './live.ts';
 
 export interface SessionsModuleOptions {
-  /** Tests inject their own launcher (a fixture ACP agent). */
-  resolveLaunch?: (backend: keyof typeof ACP_PROFILES) => LaunchSpec | Promise<LaunchSpec>;
+  /** A fresh worktree off the repo's main checkout, for session.create `worktree: 'new'` (the worktrees module). */
+  newWorktree: (repoId: string, branchHint: string) => Promise<string>;
 }
 
-/** Linked worktrees of the repo at `repoPath` (git worktree list), as real paths. */
+/** Checkouts of the repo at `repoPath` (main + linked worktrees), as real paths. */
 async function worktreePaths(repoPath: string): Promise<string[]> {
-  const r = await runGit(repoPath, ['worktree', 'list', '--porcelain']);
-  if (r.exitCode !== 0) return [];
-  const out: string[] = [];
-  for (const line of r.stdout.split('\n')) {
-    if (line.startsWith('worktree ')) out.push(await realpath(line.slice(9)).catch(() => line.slice(9)));
-  }
-  return out;
+  const checkouts = await listCheckouts(repoPath).catch((e) => {
+    if (e instanceof GitError) return [];
+    throw e;
+  });
+  return Promise.all(checkouts.map((c) => realpath(c.path).catch(() => c.path)));
 }
 
 /**
- * Sessions module (W2): ACP backends + agents.list, session.*, permission.* on top of
+ * Sessions module (W2): agents.list, session.*, permission.* on top of
  * `ctx.sessions` (the live registry, modules/sessions/live.ts).
  */
-export function registerSessions(router: Router, ctx: DaemonContext, opts: SessionsModuleOptions = {}): void {
+export function registerSessions(router: Router, ctx: DaemonContext, opts: SessionsModuleOptions): void {
   const reg = ctx.sessions;
-  const resolveLaunch = opts.resolveLaunch ?? launcherFor(ctx.settings);
-  for (const profile of Object.values(ACP_PROFILES)) {
-    reg.registerBackend(
-      new AcpBackend(profile, {
-        resolveLaunch,
-        log: ctx.log.child(profile.backend),
-        appVersion: ctx.config.version,
-      }),
-    );
-  }
-
   const signer = new Signer();
   ctx.httpRoutes.push(createImagesRoute(signer, ctx.config.dataDir));
   router.register('session.imageUrl', (p) => {
@@ -66,7 +50,7 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
     if (p.worktree === 'main') cwd = repo.path;
     else if (p.worktree === 'new' && repo.kind === 'folder')
       return fail('not_a_repo', 'A folder has no worktrees: start the session in the folder itself');
-    else if (p.worktree === 'new') cwd = await reg.createWorktree(p.repoId, titleFrom(p.title ?? p.prompt));
+    else if (p.worktree === 'new') cwd = await opts.newWorktree(p.repoId, titleFrom(p.title ?? p.prompt));
     else {
       const want = await realpath(path.resolve(p.worktree.path)).catch(() =>
         fail('not_found', 'no such worktree'),

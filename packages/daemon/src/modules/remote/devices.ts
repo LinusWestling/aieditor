@@ -4,7 +4,8 @@ import type { PairedDevice, PairingCode, PendingPairing, WebPushSubscription } f
 import type { EventBus } from '../../core/events.ts';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
 import type { Logger } from '../../core/log.ts';
-import { type DeviceAuthority, type PairingAttempt, type PeerInfo, secretEquals } from '../../server/auth.ts';
+import { secretEquals } from '../../core/signing.ts';
+import type { DeviceAuthority, PairingAttempt, PeerInfo } from '../../server/auth.ts';
 import { wordsFor } from './words.ts';
 
 /** ARCHITECTURE §4.1: about 8 characters, 5 minutes, single use, at most 5 failed attempts per code. */
