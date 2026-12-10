@@ -4,8 +4,8 @@ import path from 'node:path';
 import { envVar } from '@aieditor/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findRepos, rootsFromEnv } from '../src/modules/settings/discover.ts';
-import { tempRepo } from './helpers.ts';
 import { type Harness, makeHarness } from './skills-harness.ts';
+import { emptyRepo } from './support/git.ts';
 
 let h: Harness;
 beforeEach(async () => {
@@ -139,7 +139,7 @@ describe('repo.init', () => {
   });
 
   it('refuses a folder already inside a repo, a file, a missing path, home and the filesystem root', async () => {
-    const r = await tempRepo();
+    const r = await emptyRepo();
     try {
       await mkdir(path.join(r.dir, 'sub'));
       expect(await h.call('repo.init', { path: r.dir })).toMatchObject({

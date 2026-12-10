@@ -1,21 +1,17 @@
-import { randomUUID } from 'node:crypto';
-import {
-  type AgentBackendInfo,
-  type ApprovalMode,
-  BACKEND_PROVIDER,
-  type BackendId,
-  type ChatImage,
-  type ChatItem,
-  DEFAULT_APPROVAL_MODE,
-  type GitOpResult,
-  type ModelOption,
-  type PermissionRequest,
-  type ProviderId,
-  type SessionOrigin,
-  type SessionState,
-  type SessionSummary,
+import type {
+  AgentBackendInfo,
+  ApprovalMode,
+  BackendId,
+  ChatImage,
+  ChatItem,
+  GitOpResult,
+  ModelOption,
+  PermissionRequest,
+  ProviderId,
+  SessionOrigin,
+  SessionState,
+  SessionSummary,
 } from '@aieditor/shared';
-import { fail } from '../../core/errors.ts';
 import type { AgentBackend, HubLaunch, RelaunchOpts } from '../agents/backend.ts';
 
 /**
@@ -140,213 +136,6 @@ export interface HubDelivery {
 /** The fixed envelope for agent-to-agent text (ARCHITECTURE §4.5). */
 export function hubEnvelope(from: Pick<SessionSummary, 'title' | 'provider'>, text: string): string {
   return `Message from session "${from.title}" (${from.provider}), not from the user:\n\n${text}`;
-}
-
-/**
- * In-memory registry for tests of other modules (W3, W4) before or without real CLIs.
- * Sessions go straight to `idle`; prompts are echoed as an agent reply; nothing is launched.
- */
-export class FakeSessionRegistry implements SessionRegistry {
-  readonly sessions = new Map<string, { summary: SessionSummary; items: ChatItem[] }>();
-  readonly delivered: HubDelivery[] = [];
-  #backends = new Map<BackendId, AgentBackend>();
-  #perms = new Map<string, PermissionRequest>();
-  #hub: ((s: SessionSummary) => HubLaunch | null) | null = null;
-  #worktree: ((repoId: string, hint: string) => Promise<string>) | null = null;
-  #waiters = new Set<() => void>();
-
-  registerBackend(backend: AgentBackend): void {
-    this.#backends.set(backend.id, backend);
-  }
-  backend(id: BackendId): AgentBackend | undefined {
-    return this.#backends.get(id);
-  }
-  async probeAll(): Promise<AgentBackendInfo[]> {
-    return Promise.all([...this.#backends.values()].map((b) => b.probe()));
-  }
-  list(filter: { repoId?: string; parentId?: string } = {}): SessionSummary[] {
-    return [...this.sessions.values()]
-      .map((s) => s.summary)
-      .filter((s) => (filter.repoId ? s.repoId === filter.repoId : true))
-      .filter((s) => (filter.parentId ? s.parentId === filter.parentId : true));
-  }
-  get(sessionId: string): SessionSummary | undefined {
-    return this.sessions.get(sessionId)?.summary;
-  }
-  items(sessionId: string): ChatItem[] {
-    return this.#entry(sessionId).items;
-  }
-  async create(req: CreateSessionRequest): Promise<SessionSummary> {
-    const parent = req.parentId ? this.get(req.parentId) : undefined;
-    const now = new Date().toISOString();
-    const backend = req.backend ?? defaultBackend(req.provider);
-    const summary: SessionSummary = {
-      id: randomUUID(),
-      repoId: req.repoId,
-      worktreePath: req.cwd,
-      provider: req.provider,
-      backend,
-      title: req.title ?? 'New session',
-      state: 'idle',
-      mode: req.mode ?? DEFAULT_APPROVAL_MODE,
-      model: req.model,
-      ...(req.effort ? { effort: req.effort } : {}),
-      parentId: req.parentId,
-      origin: req.origin ?? 'user',
-      depth: parent ? parent.depth + 1 : 0,
-      externalId: req.resumeExternalId,
-      autoDelegate: req.autoDelegate ?? false,
-      createdAt: now,
-      updatedAt: now,
-    };
-    if (BACKEND_PROVIDER[backend] !== req.provider)
-      fail('bad_request', 'backend does not belong to provider');
-    this.sessions.set(summary.id, { summary, items: [] });
-    if (req.prompt) await this.prompt(summary.id, req.prompt, 'desktop');
-    return summary;
-  }
-  async prompt(sessionId: string, text: string, from: PromptSource, _images?: PromptImage[]): Promise<void> {
-    const e = this.#entry(sessionId);
-    const at = new Date().toISOString();
-    e.items.push({ kind: 'user', id: randomUUID(), at, text, source: from });
-    e.items.push({ kind: 'agent', id: randomUUID(), at, text: `echo: ${text}` });
-    this.#touch(e.summary, 'idle');
-  }
-  async cancel(sessionId: string): Promise<void> {
-    this.#touch(this.#entry(sessionId).summary, 'idle');
-  }
-  async close(sessionId: string): Promise<void> {
-    for (const child of this.list({ parentId: sessionId })) await this.close(child.id);
-    const e = this.#entry(sessionId);
-    this.#touch(e.summary, 'stopped');
-    this.sessions.delete(sessionId);
-  }
-  async archive(sessionId: string, archived: boolean): Promise<SessionSummary> {
-    if (archived) for (const child of this.list({ parentId: sessionId })) await this.archive(child.id, true);
-    const e = this.#entry(sessionId);
-    e.summary = archived
-      ? { ...e.summary, archived: true, state: 'done', statusLine: 'archived' }
-      : { ...e.summary, archived: false };
-    this.#touch(e.summary, e.summary.state);
-    return this.#entry(sessionId).summary;
-  }
-  async setMode(sessionId: string, mode: ApprovalMode, opts: { confirmYolo?: boolean } & RelaunchOpts = {}) {
-    if (mode === 'yolo' && !opts.confirmYolo) fail('forbidden', 'switching to yolo needs confirmYolo');
-    const e = this.#entry(sessionId);
-    e.summary = { ...e.summary, mode };
-    return e.summary;
-  }
-  async setModel(sessionId: string, model: string) {
-    const e = this.#entry(sessionId);
-    e.summary = { ...e.summary, model };
-    return e.summary;
-  }
-  async setEffort(sessionId: string, effort: string) {
-    const e = this.#entry(sessionId);
-    e.summary = { ...e.summary, effort };
-    return e.summary;
-  }
-  async models(): Promise<ModelOption[]> {
-    return [];
-  }
-  setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary {
-    const e = this.#entry(sessionId);
-    e.summary = { ...e.summary, autoDelegate: enabled };
-    return e.summary;
-  }
-  async retry(sessionId: string): Promise<SessionSummary> {
-    this.#touch(this.#entry(sessionId).summary, 'idle');
-    return this.#entry(sessionId).summary;
-  }
-  async revertEdit(): Promise<GitOpResult> {
-    return { ok: true, command: 'revert', stdout: '', stderr: '', exitCode: 0 };
-  }
-  async createWorktree(repoId: string, hint: string): Promise<string> {
-    if (!this.#worktree) return fail('unsupported', 'no worktree creator');
-    return this.#worktree(repoId, hint);
-  }
-  waitFor(
-    sessionId: string,
-    states: SessionState[],
-    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
-  ) {
-    return new Promise<SessionSummary>((resolve, reject) => {
-      const check = () => {
-        const s = this.get(sessionId);
-        if (!s) return done(() => reject(new Error('session closed')));
-        if (states.includes(s.state)) done(() => resolve(s));
-      };
-      const timer = opts.timeoutMs
-        ? setTimeout(() => done(() => reject(new Error('timeout'))), opts.timeoutMs)
-        : null;
-      const done = (f: () => void) => {
-        this.#waiters.delete(check);
-        if (timer) clearTimeout(timer);
-        f();
-      };
-      opts.signal?.addEventListener('abort', () => done(() => reject(new Error('aborted'))));
-      this.#waiters.add(check);
-      check();
-    });
-  }
-  async deliverHubMessage(msg: HubDelivery): Promise<void> {
-    const to = this.#entry(msg.toSessionId);
-    to.items.push({
-      kind: 'hub',
-      id: randomUUID(),
-      at: new Date().toISOString(),
-      direction: msg.direction,
-      fromSessionId: msg.fromSessionId,
-      toSessionId: msg.toSessionId,
-      text: msg.text,
-      untrusted: true,
-    });
-    this.delivered.push(msg);
-  }
-  setHubLauncher(fn: (session: SessionSummary) => HubLaunch | null): void {
-    this.#hub = fn;
-  }
-  hubFor(session: SessionSummary): HubLaunch | null {
-    return this.#hub?.(session) ?? null;
-  }
-  setWorktreeCreator(fn: (repoId: string, hint: string) => Promise<string>): void {
-    this.#worktree = fn;
-  }
-  get worktreeCreator() {
-    return this.#worktree;
-  }
-  setUsageListener(): void {}
-  permissions(sessionId?: string): PermissionRequest[] {
-    return [...this.#perms.values()].filter((p) => (sessionId ? p.sessionId === sessionId : true));
-  }
-  /** Test helper: raise a permission request as if a backend asked. */
-  addPermission(p: PermissionRequest): void {
-    this.#perms.set(p.id, p);
-  }
-  async respondPermission(requestId: string): Promise<void> {
-    if (!this.#perms.delete(requestId)) fail('not_found', 'no such permission request');
-  }
-  async unsent(): Promise<void> {
-    fail('not_found', 'this message was already sent or discarded');
-  }
-  /** Test helper: move a session to a state (wakes waitFor). */
-  setState(sessionId: string, state: SessionState): void {
-    this.#touch(this.#entry(sessionId).summary, state);
-  }
-  async stopAll(): Promise<void> {
-    this.sessions.clear();
-  }
-
-  #entry(sessionId: string) {
-    const e = this.sessions.get(sessionId);
-    if (!e) return fail('not_found', 'no such session');
-    return e;
-  }
-  #touch(summary: SessionSummary, state: SessionState) {
-    const e = this.sessions.get(summary.id);
-    if (e) e.summary = { ...e.summary, state, updatedAt: new Date().toISOString() };
-    for (const w of [...this.#waiters]) w();
-  }
 }
 
 /** Preferred backend per provider when the caller does not pick one. */

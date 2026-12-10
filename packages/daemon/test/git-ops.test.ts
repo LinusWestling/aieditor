@@ -1,11 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildPatch, parseDiff } from '../src/modules/git/diff.ts';
 import * as ops from '../src/modules/git/ops.ts';
-import { cleanupAll, newRepo, withRemote } from './git-env.ts';
-
-afterAll(cleanupAll);
+import { newRepo, withRemote } from './support/git.ts';
 
 const FIVE = `${Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')}\n`;
 

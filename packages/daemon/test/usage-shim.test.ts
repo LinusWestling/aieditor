@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeStatusLineSetting } from '../src/modules/usage/claude-statusline.ts';
 import { ensureShim, STATUSLINE_SHIM_SOURCE } from '../src/modules/usage/statuslineShim.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const INPUT = JSON.stringify({
   session_id: 'ext',

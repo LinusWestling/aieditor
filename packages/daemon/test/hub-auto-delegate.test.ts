@@ -10,7 +10,7 @@ import { Router } from '../src/core/router.ts';
 import { registerHub } from '../src/modules/hub/index.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {

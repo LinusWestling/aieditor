@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentEnv } from '../src/modules/agents/env.ts';
 import { listCheckouts, parseWorktreePorcelain } from '../src/modules/worktrees/checkouts.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 describe('agentEnv (session children and ACP probes)', () => {
   it('keeps defined vars and drops every CLAUDE* var, CLAUDECODE included', () => {

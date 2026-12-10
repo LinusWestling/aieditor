@@ -4,14 +4,13 @@
 // MOCK_LOG; the daemon must never produce one.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ApprovalMode, ChatItem, PermissionRequest, SessionState } from '@aieditor/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
@@ -21,18 +20,18 @@ import { resolveLaunch } from '../src/modules/agents/launch.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
 import { TerminalService } from '../src/modules/terminal/service.ts';
+import { tempDir } from './support/tmp.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const log = createLogger('test', true);
 
 let seed = '';
 beforeAll(async () => {
-  seed = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-seed-'));
+  seed = await tempDir('w3-mock-seed-');
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/qa-seed.mjs'), '--out', seed], {
     stdio: 'ignore',
   });
 }, 60_000);
-afterAll(() => rm(seed, { recursive: true, force: true }));
 
 interface Rig {
   reg: LiveSessionRegistry;
@@ -57,9 +56,9 @@ afterEach(async () => {
 });
 
 async function rig(): Promise<Rig> {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-repo-'));
+  const cwd = await tempDir('w3-mock-repo-');
   await cp(path.join(seed, 'tide-table'), cwd, { recursive: true });
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-data-'));
+  const dir = await tempDir('w3-mock-data-');
   const gateLog = path.join(dir, 'gate.log');
   const bus = new EventBus();
   const settings = new SettingsStore(dir);

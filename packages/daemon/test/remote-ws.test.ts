@@ -1,62 +1,11 @@
 import { readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { CLOSE, PROTOCOL_VERSION } from '@aieditor/shared';
+import { CLOSE } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
-import { tempDir } from './helpers.ts';
-
-const TOKEN = 'test-desktop-token';
-type Frame = Record<string, unknown>;
-
-/** RPC client over the real WebSocket that keeps events apart from responses. */
-async function connect(url: string, hello: Frame, headers: Record<string, string> = {}) {
-  const ws = new WebSocket(`${url.replace('http', 'ws')}/ws`, { headers });
-  const frames: Frame[] = [];
-  const events: Frame[] = [];
-  const waiters: Array<(f: Frame) => void> = [];
-  const eventWaiters: Array<{ topic: string; resolve: (f: Frame) => void }> = [];
-  ws.on('message', (raw) => {
-    const f = JSON.parse(raw.toString()) as Frame;
-    if (f.type === 'event') {
-      const i = eventWaiters.findIndex((w) => w.topic === f.topic);
-      if (i >= 0) eventWaiters.splice(i, 1)[0]?.resolve(f);
-      else events.push(f);
-      return;
-    }
-    const w = waiters.shift();
-    if (w) w(f);
-    else frames.push(f);
-  });
-  const next = () =>
-    new Promise<Frame>((resolve) => {
-      const f = frames.shift();
-      if (f) resolve(f);
-      else waiters.push(resolve);
-    });
-  const event = (topic: string) =>
-    new Promise<Frame>((resolve) => {
-      const i = events.findIndex((e) => e.topic === topic);
-      if (i >= 0) resolve(events.splice(i, 1)[0] as Frame);
-      else eventWaiters.push({ topic, resolve });
-    });
-  const closed = new Promise<{ code: number; reason: string }>((resolve) =>
-    ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })),
-  );
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-    ws.once('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
-  });
-  ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION, ...hello }));
-  let id = 0;
-  const call = async (method: string, params: unknown = {}) => {
-    id += 1;
-    ws.send(JSON.stringify({ type: 'req', id, method, params }));
-    return next();
-  };
-  return { ws, next, call, event, events, closed };
-}
+import { TEST_TOKEN as TOKEN, testConfig } from './support/context.ts';
+import { tempDir } from './support/tmp.ts';
+import { connect } from './support/ws.ts';
 
 describe('pairing, device tokens and device limits over the real WebSocket', () => {
   let d: RunningDaemon;
@@ -64,17 +13,7 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
 
   beforeAll(async () => {
     dataDir = await tempDir();
-    d = await startDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      desktopToken: TOKEN,
-      dataDir,
-      uiDir: null,
-      dev: false,
-      allowedOrigins: [],
-      version: '0.0.0-test',
-      quiet: true,
-    });
+    d = await startDaemon(testConfig(dataDir));
   });
   afterAll(async () => {
     await d.stop();
@@ -161,14 +100,14 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
       const p = await connect(
         d.url,
         { pairing: { code: wrong, deviceName: 'Mallory', kind: 'browser' } },
-        { 'x-forwarded-for': `198.51.100.${i}` },
+        { headers: { 'x-forwarded-for': `198.51.100.${i}` } },
       );
       expect((await p.closed).code).toBe(CLOSE.unauthorized);
     }
     const late = await connect(
       d.url,
       { pairing: { code, deviceName: 'Late', kind: 'browser' } },
-      { 'x-forwarded-for': '198.51.100.99' },
+      { headers: { 'x-forwarded-for': '198.51.100.99' } },
     );
     expect((await late.closed).code).toBe(CLOSE.unauthorized);
     desk.ws.close();
@@ -239,7 +178,7 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
     expect(list.find((x) => x.id === deviceId)?.connected).toBe(true);
     expect(await desk.call('devices.revoke', { deviceId })).toMatchObject({ ok: true });
     expect((await phone.closed).code).toBe(CLOSE.revoked);
-    const again = await connect(d.url, { token }, { 'x-forwarded-for': '203.0.113.7' });
+    const again = await connect(d.url, { token }, { headers: { 'x-forwarded-for': '203.0.113.7' } });
     expect((await again.closed).code).toBe(CLOSE.unauthorized);
     expect(await desk.call('devices.revoke', { deviceId })).toMatchObject({
       ok: false,
@@ -252,13 +191,13 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
     const { desk, phone, token } = await pairPhone('Self');
     expect(await phone.call('devices.unpairSelf')).toMatchObject({ ok: true });
     expect((await phone.closed).code).toBe(CLOSE.revoked);
-    const again = await connect(d.url, { token }, { 'x-forwarded-for': '203.0.113.8' });
+    const again = await connect(d.url, { token }, { headers: { 'x-forwarded-for': '203.0.113.8' } });
     expect((await again.closed).code).toBe(CLOSE.unauthorized);
     desk.ws.close();
   });
 
   it('rate-limits failed hellos per client with 4429', async () => {
-    const hdr = { 'x-forwarded-for': '192.0.2.50' };
+    const hdr = { headers: { 'x-forwarded-for': '192.0.2.50' } };
     for (let i = 0; i < 5; i++) {
       const c = await connect(d.url, { token: `nope-${i}` }, hdr);
       expect((await c.closed).code).toBe(i < 4 ? CLOSE.unauthorized : CLOSE.rateLimited);
@@ -282,7 +221,7 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
     const viaRemote = await connect(
       d.url,
       { token: TOKEN },
-      { host: 'studio-mac.tail1234.ts.net', 'x-forwarded-for': '100.64.0.9' },
+      { headers: { host: 'studio-mac.tail1234.ts.net', 'x-forwarded-for': '100.64.0.9' } },
     );
     expect((await viaRemote.closed).code).toBe(CLOSE.unauthorized);
     d.ctx.auth.policy.removeOrigin('https://studio-mac.tail1234.ts.net');

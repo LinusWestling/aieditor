@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FakeSessionRegistry, hubEnvelope } from '../src/modules/sessions/registry.ts';
+import { hubEnvelope } from '../src/modules/sessions/registry.ts';
+import { FakeSessionRegistry } from './support/fakeSessions.ts';
 
 describe('FakeSessionRegistry (contract stand-in for W3/W4)', () => {
   it('creates, nests, waits and closes sessions', async () => {
