@@ -27,7 +27,6 @@ html[data-theme=light] .seg>button{border-radius:999px}
 .conn{position:absolute;left:50%;top:60px;transform:translateX(-50%);z-index:30}
 .toast.app{width:auto;max-width:440px;padding:var(--s3) var(--s4)}
 .toast.app.error{border-color:var(--bad-line)}
-.scroll{overflow:auto;height:100%}
 .flist .frow{justify-content:flex-start}
 .flist .frow .ell{flex:1}
 /* Phone (≤700 px): companion layout (D6). Tabs move to a bottom bar; side panels collapse. */
