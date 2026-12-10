@@ -4,17 +4,26 @@ import type { ChatItem, SessionSummary } from '@aieditor/shared';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
 import type { Logger } from '../../core/log.ts';
 import type { PromptImage as BackendPromptImage, BackendSession } from '../agents/backend.ts';
+import type { PromptSource } from './registry.ts';
 import { indexItems } from './timeline.ts';
 
 const SAVE_DELAY = 400;
 
+/** A prompt that waits for the CLI: sent while it was starting or signed out, or failed (sign-in / limit / rate limit). */
+export interface PendingPrompt {
+  text: string;
+  source: PromptSource;
+  /** Its images (in memory only: the files stay on disk, a restart sends the text alone). */
+  files?: BackendPromptImage[];
+}
+
 export interface Persisted {
   summary: SessionSummary;
   items: ChatItem[];
-  /** Prompt that failed (crash / sign-in / rate limit) or was queued while signed out. */
+  /** Prompts waiting for the CLI, oldest first; sent in order when it runs. */
+  pendingPrompts?: PendingPrompt[];
+  /** Older files: a single waiting prompt (read on load, never written). */
   pendingPrompt?: string;
-  /** Image files saved with a prompt sent while the CLI was still starting; sent with that prompt. */
-  pendingFiles?: BackendPromptImage[];
   /** Notes for the agent, prepended to the next prompt (e.g. "your edit was reverted"). */
   notes?: string[];
   /** Hub messages that arrived while the backend was starting (not persisted: they also land in notes on failure). */
@@ -24,7 +33,7 @@ export interface Persisted {
 }
 
 /** One session in memory: what is persisted plus its runtime handles. */
-export interface Entry extends Persisted {
+export interface Entry extends Omit<Persisted, 'pendingPrompt'> {
   live?: BackendSession;
   /** The ACP child id when this is a CLI sub-agent (origin 'subagent'). */
   childExternalId?: string;
@@ -85,7 +94,9 @@ export class SessionStore {
         const summary: SessionSummary = wasLive
           ? { ...saved, state: 'stopped', statusLine: 'app closed' }
           : saved;
-        const e: Entry = { ...p, summary, index: indexItems(p.items) };
+        const { pendingPrompt: legacy, ...rest } = p;
+        const e: Entry = { ...rest, summary, index: indexItems(p.items) };
+        if (legacy && !e.pendingPrompts?.length) e.pendingPrompts = [{ text: legacy, source: 'desktop' }];
         restore(e, wasLive);
         // Not persisted, but a sub-agent's externalId is its agent id: its guards (no prompt, no model switch…) must survive a restart.
         if (summary.origin === 'subagent' && summary.externalId) e.childExternalId = summary.externalId;
@@ -117,7 +128,8 @@ export class SessionStore {
     const next = prev.then(async () => {
       if (!this.#entries.has(id)) return;
       const p: Persisted = { summary: e.summary, items: e.items };
-      if (e.pendingPrompt) p.pendingPrompt = e.pendingPrompt;
+      if (e.pendingPrompts?.length)
+        p.pendingPrompts = e.pendingPrompts.map(({ text, source }) => ({ text, source }));
       if (e.notes?.length) p.notes = e.notes;
       if (e.userTitle) p.userTitle = true;
       await writeJson(path.join(this.#dir, `${id}.json`), p).catch((err) =>

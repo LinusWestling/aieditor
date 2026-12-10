@@ -3,9 +3,9 @@ import type { ChatItem, SessionSummary } from '@aieditor/shared';
 import { fail, RpcFailure } from '../../core/errors.ts';
 import type { Logger } from '../../core/log.ts';
 import type { PromptImage as BackendPromptImage, BackendSession, ErrorClass } from '../agents/backend.ts';
-import { saveImages } from './images.ts';
+import { loadImages, saveImages } from './images.ts';
 import type { PromptImage, PromptSource } from './registry.ts';
-import type { Entry } from './store.ts';
+import type { Entry, PendingPrompt } from './store.ts';
 import { findItem, now, systemItem } from './timeline.ts';
 
 const MAX_RATE_RETRIES = 5;
@@ -27,8 +27,8 @@ const busy = (e: Entry) =>
   Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
 
 /**
- * Getting user prompts, hub messages and notes to the agent: what waits for a start (`pendingPrompt`,
- * `pendingFiles`, `pendingHub`, `notes`), how each delivery ended (queued / sent / not sent) and
+ * Getting user prompts, hub messages and notes to the agent: what waits for a start (`pendingPrompts`,
+ * `pendingHub`, `notes`), how each delivery ended (queued / sent / not sent) and
  * rate-limit retries (`rate`). The only code that changes those entry fields.
  */
 export class PromptDelivery {
@@ -40,6 +40,27 @@ export class PromptDelivery {
 
   #system(e: Entry, level: 'info' | 'warn' | 'error', text: string, code?: string): void {
     this.#host.item(e, 'append', systemItem(level, text, code));
+  }
+
+  /** Keep a prompt for when the CLI runs, after those already waiting (`first`: a failed one goes ahead of them). */
+  #keep(e: Entry, p: PendingPrompt, first = false): void {
+    const rest = e.pendingPrompts ?? [];
+    e.pendingPrompts = first ? [p, ...rest] : [...rest, p];
+    this.#host.save(e);
+  }
+
+  /** Take every waiting prompt (oldest first). */
+  #take(e: Entry): PendingPrompt[] {
+    const list = e.pendingPrompts ?? [];
+    e.pendingPrompts = undefined;
+    if (list.length) this.#host.save(e);
+    return list;
+  }
+
+  /** Send the waiting prompts in order; `retryFirst`: the first is the rate-limited one being retried. */
+  #sendAll(e: Entry, list: PendingPrompt[], retryFirst = false): void {
+    for (const [i, p] of list.entries())
+      this.#run(e, p.text, p.source, retryFirst && i === 0, undefined, p.files);
   }
 
   /** session.prompt, after the registry's checks: record the message, then send, queue or keep it. */
@@ -57,10 +78,8 @@ export class PromptDelivery {
       ...(queued ? { delivery: 'queued' as const } : {}),
     });
     if (!e.live) {
-      // Not running: keep the message; signed-out sessions send it after sign-in (ag-login).
-      e.pendingPrompt = text;
-      if (saved?.files.length) e.pendingFiles = saved.files;
-      this.#host.save(e);
+      // Not running: keep the message (after any already waiting); signed-out sessions send it after sign-in (ag-login).
+      this.#keep(e, { text, source: from, ...(saved?.files.length ? { files: saved.files } : {}) });
       if (e.summary.statusLine === 'signed out' || e.starting) return;
       await this.#host.retry(e.summary.id);
       return;
@@ -77,55 +96,48 @@ export class PromptDelivery {
       this.#host.item(e, 'replace', { ...it, delivery: 'discarded' });
       return;
     }
+    // Its images go with it again (read back from the session's image folder).
+    const files = it.images?.length
+      ? await loadImages(this.#host.dataDir, e.summary.id, it.images).catch(() =>
+          fail('not_found', 'an image of this message is no longer available'),
+        )
+      : undefined;
     const queued = busy(e);
     this.#host.item(e, 'replace', {
       ...it,
       ...(queued ? { delivery: 'queued' as const } : { delivery: 'sent' as const, sentAt: now() }),
     });
     if (!e.live) {
-      e.pendingPrompt = it.text;
-      this.#host.save(e);
+      this.#keep(e, { text: it.text, source: it.source, ...(files ? { files } : {}) });
       if (e.summary.statusLine === 'signed out' || e.starting) return;
       await this.#host.retry(e.summary.id);
       return;
     }
-    this.#run(e, it.text, it.source, false, queued ? it.id : undefined);
+    this.#run(e, it.text, it.source, false, queued ? it.id : undefined, files);
   }
 
-  /** The backend just started: send the prompt that waited for it. False when there was none. */
+  /** The backend just started: send the prompts that waited for it, in order. False when there were none. */
   sendPending(e: Entry): boolean {
-    const text = e.pendingPrompt;
-    if (!text) return false;
-    e.pendingPrompt = undefined;
-    const files = e.pendingFiles;
-    e.pendingFiles = undefined;
-    this.#host.save(e);
-    this.#run(e, text, 'desktop', false, undefined, files);
-    return true;
+    const list = this.#take(e);
+    this.#sendAll(e, list);
+    return list.length > 0;
   }
 
-  /** session.retry on a running session: resend the pending prompt now (a rate-limit retry skips its wait). */
+  /** session.retry on a running session: resend the pending prompts now (a rate-limit retry skips its wait). */
   resend(e: Entry): void {
-    if (e.rate) {
-      clearTimeout(e.rate.timer);
-      const text = e.pendingPrompt;
-      e.pendingPrompt = undefined;
-      if (text) this.#run(e, text, 'desktop', true);
-      return;
-    }
-    const text = e.pendingPrompt;
-    if (text) {
-      e.pendingPrompt = undefined;
-      this.#run(e, text, 'desktop', false);
-    }
+    const retrying = Boolean(e.rate);
+    if (e.rate) clearTimeout(e.rate.timer);
+    this.#sendAll(e, this.#take(e), retrying);
   }
 
-  /** Stop: a waiting rate-limit retry is dropped with its prompt. */
+  /** Stop: a waiting rate-limit retry is dropped with its prompt (the first waiting one). */
   cancelRetry(e: Entry): void {
     if (!e.rate) return;
     clearTimeout(e.rate.timer);
     e.rate = undefined;
-    e.pendingPrompt = undefined;
+    const rest = e.pendingPrompts?.slice(1) ?? [];
+    e.pendingPrompts = rest.length ? rest : undefined;
+    this.#host.save(e);
     this.#host.update(e, { state: 'idle', statusLine: 'stopped' });
   }
 
@@ -223,6 +235,8 @@ export class PromptDelivery {
       clearTimeout(e.rate.timer);
       e.rate = undefined;
     }
+    // A failed prompt is kept with its images for Retry / the sign-in resend.
+    const failed: PendingPrompt = { text, source: from, ...(images?.length ? { files: images } : {}) };
     live.prompt(notes + text, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
       () => {
         started();
@@ -252,13 +266,13 @@ export class PromptDelivery {
         started();
         const f = err.failure ?? { code: 'agent-error' };
         if (f.code === 'auth-expired') {
-          e.pendingPrompt = text;
+          this.#keep(e, failed, true);
           void live.close().catch(() => {});
           e.live = undefined;
           this.signedOut(e, err.message);
           return;
         }
-        if (f.code === 'rate-limited') return this.#rateLimited(e, err.message, f.retryAfterSec, text, from);
+        if (f.code === 'rate-limited') return this.#rateLimited(e, err.message, f.retryAfterSec, failed);
         if (f.code === 'limit') {
           // The usage strip shows the limit banner (with the CLI's own message and the reset time).
           this.#host.usage(e.summary, {
@@ -271,7 +285,7 @@ export class PromptDelivery {
                   : {}),
             },
           });
-          e.pendingPrompt = text;
+          this.#keep(e, failed, true);
           this.#system(e, 'error', err.message, 'limit');
           this.#host.update(e, { state: 'error', statusLine: 'limit reached' });
           return;
@@ -290,18 +304,12 @@ export class PromptDelivery {
   }
 
   /** Rate limited: retry the same prompt after the agent's wait, up to MAX_RATE_RETRIES times. */
-  #rateLimited(
-    e: Entry,
-    message: string,
-    retryAfterSec: number | undefined,
-    text: string,
-    from: PromptSource,
-  ): void {
+  #rateLimited(e: Entry, message: string, retryAfterSec: number | undefined, failed: PendingPrompt): void {
     const attempt = (e.rate?.attempt ?? 0) + 1;
     if (e.rate) clearTimeout(e.rate.timer);
     if (attempt > MAX_RATE_RETRIES) {
       e.rate = undefined;
-      e.pendingPrompt = text;
+      this.#keep(e, failed, true);
       this.#system(
         e,
         'error',
@@ -322,15 +330,13 @@ export class PromptDelivery {
       text: `${message}\nretrying at ${retryAt} · attempt ${attempt} of ${MAX_RATE_RETRIES}`,
     });
     this.#host.update(e, { state: 'waiting', statusLine: `retrying in ${secs} s` });
-    e.pendingPrompt = text;
+    this.#keep(e, failed, true);
     e.rate = {
       attempt,
       timer: setTimeout(() => {
         if (!e.live || e.closing) return;
-        e.pendingPrompt = undefined;
-        this.#run(e, text, from, true);
+        this.#sendAll(e, this.#take(e), true);
       }, secs * 1000),
     };
-    this.#host.save(e);
   }
 }
