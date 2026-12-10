@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { BACKEND_PROVIDER, type BackendId, envVar, HARNESSES } from '@aieditor/shared';
 import { isPackaged } from '../../core/config.ts';
 import type { LaunchSpec } from './backend.ts';
+import { agentEnv } from './env.ts';
 
 /**
  * The one place a CLI's command line is decided (ARCHITECTURE §7.3). Backends (W2 ACP, W3 native)
@@ -69,6 +70,38 @@ export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): Re
     {
       command: found ?? real.command,
       args: [...real.args],
+      mock: false,
+      installed: found !== null,
+      source: found ? 'path' : 'missing',
+    },
+    env,
+  );
+}
+
+/**
+ * The command that reports an account's plan limits (usage module). Codex: the `codex` CLI itself,
+ * not the ACP adapter. Kimi: the same binary as its sessions, so the settings override applies.
+ * Null in mock mode: the mock has no account.
+ */
+export function resolveAccountLaunch(
+  provider: 'codex' | 'kimi',
+  commandOverride?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedLaunch | null {
+  if (mockAgentsEnabled(env)) return null;
+  const base = agentEnv(env);
+  if (provider === 'kimi') {
+    const launch = resolveLaunch('kimi-acp', { env, ...(commandOverride ? { commandOverride } : {}) });
+    // An override may carry its own `acp` argument; the quota server replaces it.
+    const args = [...launch.args.filter((a) => a !== 'acp'), 'web', '--json', '--port', '0'];
+    return { ...launch, args, env: { ...base, ...launch.env } };
+  }
+  const found = findOnPath('codex', env);
+  return withShim(
+    {
+      command: found ?? 'codex',
+      args: ['app-server'],
+      env: base,
       mock: false,
       installed: found !== null,
       source: found ? 'path' : 'missing',

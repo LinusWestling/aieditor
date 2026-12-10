@@ -73,7 +73,7 @@ describe('UsageStore', () => {
   it('kimi: says why before its first reply, then shows the context it reported', () => {
     const { store, add, byId } = setup();
     add('k', 'kimi', 'kimi-acp');
-    expect(byId('kimi').unavailableReason).toMatch(/context use after its first reply/);
+    expect(byId('kimi').unavailableReason).toMatch(/has not reported usage yet/);
     store.report(
       { sessionId: 'k', provider: 'kimi', backend: 'kimi-acp' },
       { source: 'acp-usage', context: { usedTokens: 5 } },

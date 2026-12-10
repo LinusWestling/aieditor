@@ -35,7 +35,7 @@ const UNAVAILABLE: Record<ProviderId, string> = {
   claude: 'Claude Code reports usage in its status line after the first response; none has arrived yet.',
   codex: 'Codex has not reported usage yet.',
   gemini: 'Gemini reports token counts only, and none have arrived yet.',
-  kimi: `Kimi Code shows context use after its first reply; it exposes no rate-limit or cache data to ${APP_NAME}.`,
+  kimi: 'Kimi Code has not reported usage yet.',
 };
 
 /** Latest data of one source for one session (fields merge: a report only replaces what it carries). */
@@ -83,11 +83,14 @@ export class UsageStore {
     for (const p of PROVIDER_IDS) this.#lastSent.set(p, JSON.stringify(this.build(p)));
   }
 
-  /** Record one report for a session. `at` defaults to now (status-line files pass their mtime). */
+  /**
+   * Record one report for a session. `at` defaults to now (status-line files pass their mtime).
+   * `keepLimit`: the report is not agent activity (an account read), so it clears no limit hit.
+   */
   report(
     s: { sessionId: string; provider: ProviderId; backend: BackendId },
     r: UsageReport,
-    opts: { at?: number; needsSession?: boolean } = {},
+    opts: { at?: number; needsSession?: boolean; keepLimit?: boolean } = {},
   ): void {
     const at = opts.at ?? this.clock.now();
     const key = `${r.source}:${s.sessionId}`;
@@ -113,7 +116,7 @@ export class UsageStore {
     this.#entries.set(key, e);
     // An explicit limit is set by a report that carries one and cleared by a later report without.
     if (r.limitHit) this.#limits.set(s.provider, { hit: r.limitHit, at });
-    else if (hasData(r) && (this.#limits.get(s.provider)?.at ?? Infinity) < at)
+    else if (!opts.keepLimit && hasData(r) && (this.#limits.get(s.provider)?.at ?? Infinity) < at)
       this.#limits.delete(s.provider);
     this.changed(s.provider);
   }

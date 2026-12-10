@@ -7,6 +7,7 @@ value is omitted or `null` and nothing is estimated.
 |---|---|
 | `claude-statusline.ts` | `parseClaudeStatusLine(json)` and `claudeStatusLineSetting({ sessionId, dataDir, cwd? })` for W3's `--settings` file |
 | `statuslineShim.ts` | `STATUSLINE_SHIM_SOURCE` (the `usage-statusline.mjs` wrapper, as a string so it survives bundling) and `ensureShim(dataDir)` |
+| `account.ts` | `AccountUsage`: Codex and Kimi plan limits, asked from each CLI (see below) |
 | `claude-watcher.ts` | watches `<dataDir>/usage/claude/<sessionId>.json` drop files |
 | `acp.ts` | `readAcpUsage(raw, backend)`: tolerant readers for `BackendSink.usage(raw)` |
 | `envelope.ts` | `usageEnvelopeSchema` / `UsageEnvelope`: the generic envelope below |
@@ -19,6 +20,14 @@ W3 merges `claudeStatusLineSetting(...)` as `statusLine` into the session's `--s
 Claude's JSON to the drop dir first and then runs the user's own `statusLine` (read-only, Claude's precedence,
 5 s timeout), relaying its stdout and exit code. See `docs/archive/handover/W7-usage-source.md`.
 
+## Account limits (Codex, Kimi)
+
+Neither CLI sends plan limits over ACP, so `account.ts` starts one short-lived process per read:
+`codex app-server` (`account/rateLimits/read`) and `kimi web --json --port 0` (loopback server with a
+one-run token, `GET /api/v1/oauth/usage`). No model call; the CLI uses its own login. Reads start with the
+first `usage.snapshot`, repeat every 5 minutes, follow a turn of that provider and the Refresh button.
+Commands come from `resolveAccountLaunch` (agents/launch.ts); mock mode has none.
+
 ## Raw shapes `readAcpUsage` accepts
 
 - ACP `usage_update`: `{ sessionUpdate: 'usage_update', used, size, cost?: { amount, currency } }` (also wrapped in `{ update }`)
@@ -27,7 +36,7 @@ Claude's JSON to the drop dir first and then runs the user's own `statusLine` (r
 - Limit hit: `{ limitHit: { windowId?, message?, retryAfter? | resetsAt? } }`, or a rate-limit error (`code`/`status` 429, or `type`/`kind` naming a rate/usage limit or quota) with `message` and `retryAfter` (seconds) or `resetsAt`
 - The generic envelope (below)
 
-Per backend: `kimi-acp` is always dropped (n/a). `gemini-cli-acp` keeps only context and limit hits. Spend is
+Per backend: `kimi-acp` sessions give context and limit hits only (its windows come from the account read). `gemini-cli-acp` keeps only context and limit hits. Spend is
 shown only when the backend's login method is `api-key`.
 
 ## Generic envelope (mock agent, W0)
