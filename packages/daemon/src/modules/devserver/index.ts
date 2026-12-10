@@ -202,7 +202,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
 
   async function killTree(r: Run): Promise<void> {
     const p = r.proc;
-    if (!p || p.exitCode !== null || p.signalCode !== null) return;
+    // No pid: the spawn failed, nothing runs (and kill() would signal pid 0, our own process group).
+    if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
     const exited = new Promise<void>((resolve) => p.once('exit', () => resolve()));
     const send = (sig: NodeJS.Signals) => {
       try {
@@ -262,7 +263,13 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
     r.proc = proc;
     proc.stdout?.on('data', (d: Buffer) => append(r, d.toString()));
     proc.stderr?.on('data', (d: Buffer) => append(r, d.toString()));
-    proc.on('error', (e) => append(r, `failed to start: ${e.message}\n`));
+    proc.on('error', (e) => {
+      append(r, `failed to start: ${e.message}\n`);
+      // A spawn failure never emits 'exit': settle the run here, or it stays "starting" and blocks every restart.
+      if (proc.pid !== undefined || r.proc !== proc) return;
+      r.status = 'crashed';
+      publish(r);
+    });
     proc.on('exit', (code, signal) => {
       if (r.proc !== proc) return;
       r.exitCode = code ?? undefined;

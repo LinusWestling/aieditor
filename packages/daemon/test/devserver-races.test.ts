@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import type { DevServerState } from '@aieditor/shared';
@@ -111,6 +111,34 @@ describe('devserver process races', () => {
 
     await stopDaemon();
     await eventually(() => pids.every((p) => !alive(p)), { what: 'every spawned server to be stopped' });
+  });
+
+  it('a dev server whose spawn fails ends crashed, can be restarted, and shutdown does not hang', async () => {
+    // A working directory the shell cannot enter: the spawn itself fails (no pid, no 'exit' event).
+    const locked = path.join(repoDir, 'locked');
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      const configs = [
+        { id: 'web', name: 'web', port: await freePort(), command: 'sleep 30', cwd: 'locked' },
+      ];
+      expect((await t.call('devserver.saveConfigs', { repoId, configs })).ok).toBe(true);
+      expect((await t.call('devserver.start', { repoId, configId: 'web' })).ok).toBe(true);
+      await eventually(async () => (await states()).find((s) => s.configId === 'web')?.status === 'crashed', {
+        what: 'the failed spawn to settle as crashed',
+      });
+      // Not stuck as "already running": a second start spawns (and fails) again.
+      expect((await t.call('devserver.start', { repoId, configId: 'web' })).ok).toBe(true);
+      await eventually(async () => (await states()).find((s) => s.configId === 'web')?.status === 'crashed', {
+        what: 'the second attempt to settle',
+      });
+      await Promise.race([
+        stopDaemon(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('shutdown hung')), 5_000)),
+      ]);
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 
   it('concurrent state reads bind one proxy for a detected server, closed on shutdown', async () => {
