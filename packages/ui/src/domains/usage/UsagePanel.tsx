@@ -5,10 +5,10 @@ import { IconButton, Toggle } from '../../design/controls.tsx';
 import { Dot } from '../../design/Dot.tsx';
 import { Avatar, Icon, providerVar } from '../../design/Icon.tsx';
 import { Meter } from '../../design/Meter.tsx';
-import { useSettings } from '../../domains/settings/data.ts';
+import { useSettings } from '../settings/data.ts';
+import { useUsage } from './data.ts';
 import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
 import { type CacheInfo, fmtCache, fmtTtl, type PlanProgress } from './statusbar.ts';
-import { useUsage } from './useUsage.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 

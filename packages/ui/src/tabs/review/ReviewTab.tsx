@@ -1,6 +1,7 @@
 import type { GitStatus } from '@aieditor/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useApp } from '../../state/app.tsx';
+import { type ReviewOpen, takeReviewOpen } from '../../state/reviewLink.ts';
 import { useUnsaved } from '../../state/unsaved.ts';
 import { CommitBar } from './CommitBar.tsx';
 import { ConflictView } from './ConflictView.tsx';
@@ -17,7 +18,7 @@ import { useReviewActions } from './useReviewActions.ts';
 import { useReviewFiles } from './useReviewFiles.ts';
 import { useReviewCommands, useReviewKeys } from './useReviewKeys.ts';
 import { useReviewPrefs } from './useReviewPrefs.ts';
-import { type ReviewOpen, sendReviewCmd, takeReviewOpen } from './util.ts';
+import { sendReviewCmd } from './util.ts';
 import './review.css';
 
 /**

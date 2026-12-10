@@ -3,8 +3,8 @@ import { useAction } from '../../api/action.ts';
 import { useRpc } from '../../api/hooks.ts';
 import { Checkbox, IconButton } from '../../design/controls.tsx';
 import { Modal } from '../../design/Modal.tsx';
+import { DiffView } from '../../domains/git/DiffView.tsx';
 import { useApp } from '../../state/app.tsx';
-import { DiffView } from './DiffView.tsx';
 import type { useGit } from './useGit.ts';
 import { relTime } from './util.ts';
 

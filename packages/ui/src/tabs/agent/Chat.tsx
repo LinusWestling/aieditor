@@ -15,6 +15,8 @@ import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { useModels } from '../../domains/agents/data.ts';
+import { SpawnCards } from '../../domains/sessions/components/SpawnCard.tsx';
 import { useSessionActions, useSpawnRequests, useTranscript } from '../../domains/sessions/data.ts';
 import {
   changedFilesTotals,
@@ -24,27 +26,20 @@ import {
   worktreeLabel,
   yoloSpans,
 } from '../../domains/sessions/logic.ts';
-import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
+import { makeRel } from '../../domains/sessions/timeline.ts';
+import { UsageStrip } from '../../domains/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
-import { openInReview } from '../review/util.ts';
+import { openInReview } from '../../state/reviewLink.ts';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
-import {
-  AutoDelegateControl,
-  HubItemCard,
-  reportedChildren,
-  requestHandoff,
-  SpawnCards,
-} from './hub/index.ts';
+import { AutoDelegateControl, HubItemCard, reportedChildren, requestHandoff } from './hub/index.ts';
 import { ModelControl } from './ModelControl.tsx';
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { RelaunchNotice } from './RelaunchNotice.tsx';
 import { RevertModal } from './RevertModal.tsx';
 import { YoloTag } from './SessionTree.tsx';
-import { makeRel } from './timeline/group.ts';
 import { Timeline } from './timeline/Timeline.tsx';
-import { useModels } from './useSessions.ts';
 import { useStickToBottom } from './useStickToBottom.ts';
 
 const wtLabel = (s: SessionSummary, repoPath: string | undefined) => worktreeLabel(s.worktreePath, repoPath);

@@ -11,12 +11,12 @@ import { useEscape } from '../../design/hooks/useEscape.ts';
 import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
-import { INSTALL } from '../../features/agents/AgentConnect.tsx';
+import { INSTALL } from '../../domains/agents/AgentConnect.tsx';
+import { useModels } from '../../domains/agents/data.ts';
+import { providerStatus } from '../../domains/agents/providerStatus.ts';
+import { agentParts } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
 import { effortLabel } from './effort.ts';
-import { providerStatus } from './providerStatus.ts';
-import { agentParts } from './sidebar.ts';
-import { useModels } from './useSessions.ts';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
 /** Width of the menu (agent.css .ag-model-pop). */

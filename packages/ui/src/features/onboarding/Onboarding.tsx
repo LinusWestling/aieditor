@@ -9,14 +9,14 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { useAgentStatus } from '../../domains/agents/data.ts';
+import { useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
-import { useRemoteStatus } from '../remote/useRemote.ts';
-import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
 
-import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
+import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
 import { RemoteOnboardingPair, RemoteOnboardingRemote } from '../settings/remoteSlot.tsx';
 
 const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
@@ -231,7 +231,7 @@ function loginText(a: AgentBackendInfo): string {
 }
 
 function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  const { agents, pending, recheck } = useAgents();
+  const { agents, pending, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const providers = Object.keys(PROVIDERS) as ProviderId[];
   const ready = (p: ProviderId) =>

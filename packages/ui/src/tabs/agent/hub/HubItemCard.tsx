@@ -1,10 +1,10 @@
 import { type ChatItem, PROVIDERS, type SessionSummary } from '@aieditor/shared';
 import { useRpc } from '../../../api/hooks.ts';
 import { Icon, providerVar } from '../../../design/Icon.tsx';
+import { useWorktreeActions, useWorktrees } from '../../../domains/git/worktrees.ts';
 import { HubReport } from '../../../domains/sessions/components/HubReport.tsx';
-import { useWorktreeActions, useWorktrees } from '../../../features/worktrees/useWorktrees.ts';
+import { TaskQuote } from '../../../domains/sessions/components/SpawnCard.tsx';
 import { useApp } from '../../../state/app.tsx';
-import { TaskQuote } from './SpawnCard.tsx';
 
 type HubItem = Extract<ChatItem, { kind: 'hub' }>;
 

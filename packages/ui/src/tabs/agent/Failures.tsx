@@ -5,6 +5,7 @@ import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useSessionActions } from '../../domains/sessions/data.ts';
 import { useApp } from '../../state/app.tsx';
+import { runInTerminal } from '../../state/terminalLink.ts';
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -74,16 +75,6 @@ export function CrashCard({
       )}
     </div>
   );
-}
-
-/**
- * Ask the terminal drawer (W3) to run a CLI's own login. The drawer sets `accepted` when it takes it;
- * without a drawer the card falls back to showing the command.
- */
-export function runInTerminal(command: string[], cwd: string, title: string): boolean {
-  const detail = { command, cwd, title, accepted: false };
-  window.dispatchEvent(new CustomEvent('app:terminal-run', { detail }));
-  return detail.accepted;
 }
 
 /**

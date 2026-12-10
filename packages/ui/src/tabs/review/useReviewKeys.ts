@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { REVIEW_OPEN } from '../../state/reviewLink.ts';
 import type { ChangedFile } from './changes.ts';
 import type { View } from './ReviewBar.tsx';
 import { type ReviewItem, type Selection, type Sidebar, stageStep, step } from './selection.ts';
 import type { useGit } from './useGit.ts';
-import { REVIEW_CMD, REVIEW_OPEN, type ReviewCmd } from './util.ts';
+import { REVIEW_CMD, type ReviewCmd } from './util.ts';
 
 type GitResult = ReturnType<ReturnType<typeof useGit>>;
 

@@ -1,18 +1,18 @@
 import type { ChatItem, PermissionRequest, ProviderId, ToolCall } from '@aieditor/shared';
 import { useState } from 'react';
 import { Icon } from '../../../design/Icon.tsx';
+import { ChatImages } from '../../../domains/sessions/components/ChatImages.tsx';
 import { HubReport } from '../../../domains/sessions/components/HubReport.tsx';
 import { KindLabel } from '../../../domains/sessions/components/KindLabel.tsx';
+import { Markdown } from '../../../domains/sessions/components/Markdown.tsx';
 import {
   PermissionButtons,
   usePermissionAnswer,
 } from '../../../domains/sessions/components/PermissionButtons.tsx';
 import { UserMessageStatus, useUnsent } from '../../../domains/sessions/components/UserMessageStatus.tsx';
+import { UserMessageText } from '../../../domains/sessions/components/UserMessageText.tsx';
 import { toolMeta } from '../../../domains/sessions/logic.ts';
-import { ChatImages } from '../../../tabs/agent/timeline/ChatImages.tsx';
-import type { UserItem } from '../../../tabs/agent/timeline/group.ts';
-import { Markdown } from '../../../tabs/agent/timeline/Markdown.tsx';
-import { UserMessageText } from '../../../tabs/agent/timeline/UserMessageText.tsx';
+import type { UserItem } from '../../../domains/sessions/timeline.ts';
 import { shortPath } from '../logic.ts';
 import type { PhoneNav } from '../PhoneMain.tsx';
 

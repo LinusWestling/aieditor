@@ -6,7 +6,7 @@ import type { ApiClient } from './client.ts';
 /**
  * "Fetch a snapshot over RPC, then follow events", written once. A store is shared by every component that
  * reads it (one per ApiClient, and per key for keyed data such as a transcript), loads when the first reader
- * subscribes and again on every reconnect. Copy of the `features/usage/useUsage.ts` pattern.
+ * subscribes and again on every reconnect. Copy of the `domains/usage/data.ts` pattern.
  */
 
 export interface LiveSnapshot<S> {

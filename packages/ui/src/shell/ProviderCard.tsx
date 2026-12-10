@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 import { IconButton } from '../design/controls.tsx';
 import { Avatar, providerVar } from '../design/Icon.tsx';
 import { Meter } from '../design/Meter.tsx';
-import { ConnectButtons, type useConnect } from '../features/agents/AgentConnect.tsx';
-import { fmtMoney, fmtReset, roundPct } from '../features/usage/format.ts';
+import { ConnectButtons, type useConnect } from '../domains/agents/AgentConnect.tsx';
+import { fmtMoney, fmtReset, roundPct } from '../domains/usage/format.ts';
 
 /**
  * One installed agent in the profile menu (sh-profile): avatar, status pill, the one action it needs, the

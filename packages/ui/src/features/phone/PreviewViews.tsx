@@ -3,9 +3,9 @@ import { useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { baseName } from '../../domains/git/logic.ts';
+import { DevServerPane } from '../../domains/preview/DevServerPane.tsx';
+import { FileViewer } from '../../domains/preview/FileViewer.tsx';
 import { useApp } from '../../state/app.tsx';
-import { DevServerPane } from '../../tabs/preview/DevServerPane.tsx';
-import { FileViewer } from '../../tabs/preview/FileViewer.tsx';
 import { BackButton } from './PhoneHeader.tsx';
 import type { PhoneNav } from './PhoneMain.tsx';
 

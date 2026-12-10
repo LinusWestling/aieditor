@@ -10,7 +10,7 @@ import { Empty } from '../../design/layout.tsx';
 import { Menu } from '../../design/Popover.tsx';
 import { useApp } from '../../state/app.tsx';
 import './terminal.css';
-import { XtermView } from './XtermView.tsx';
+import { XtermView } from '../../domains/terminal/XtermView.tsx';
 
 /**
  * Terminal drawer (D15, sh-terminal): slides up under any tab, one shell per repo or worktree,

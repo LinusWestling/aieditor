@@ -1,7 +1,7 @@
 import { APP_NAME, type RecentRepo, type SessionSummary } from '@aieditor/shared';
+import { isLive } from '../../domains/sessions/archive.ts';
+import { buildTree, subCounts } from '../../domains/sessions/list.ts';
 import { repoLabel } from '../../state/repoLabel.ts';
-import { isLive } from './archive.ts';
-import { buildTree, subCounts } from './sidebar.ts';
 
 /**
  * The sidebar's "All repositories" scope: sessions grouped under one quiet heading per repository, with a live

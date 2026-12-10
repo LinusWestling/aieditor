@@ -23,16 +23,18 @@ the other files listed in `modules/README.md` as contracts (`agents/backend.ts`,
 1. `design/` — component kit, hooks, CSS tokens. Imports nothing from the app.
 2. `api/` — `client.ts` (ApiClient), `live.ts` (live stores: snapshot + events), `action.ts` (`useAction`).
 3. `domains/<domain>/` — `data.ts` (hooks on `api/live.ts`), `logic.ts` (pure, tested), `components/` shared
-   by screens. Domains: sessions, agents (+ knowledge), settings, git, usage.
-4. Screens — `tabs/` (agent, review, preview), `features/` (palette, settings, usage, remote, terminal, worktrees,
-   onboarding, agents, `phone/`), `shell/` (TopBar, Shell, overlays). `state/` holds app-wide context (repo, tab, theme).
+   by screens. Domains: sessions, agents (+ knowledge), settings, git, usage, remote, preview, terminal.
+4. Screens — `tabs/` (agent, review, preview), `features/` (palette, settings, remote, terminal, worktrees,
+   onboarding, `phone/`), `shell/` (TopBar, Shell). `state/` holds app-wide context (repo, tab, theme, overlays,
+   update) and the cross-screen request channels (`previewLink`, `reviewLink`, `terminalLink`).
 
 ## Dependency direction
 - `shared` imports no workspace package. `ui` imports `shared` only. Biome `noRestrictedImports` enforces both.
 - UI: `design` ← `api` ← `domains` ← screens ← `shell/` (the shell mounts screens). Domains never import screens.
-  Screens never import each other: a piece two screens need moves into `domains/<domain>/`. Existing edges
-  (`features/phone` → `tabs/agent`, `features/usage` ↔ `tabs/agent`, `features/settings` → `shell/overlays`) are
-  debt; don't add new ones. `design/` imports only React, `react-dom` and `@aieditor/shared` types.
+  Screens never import each other: a piece two screens need moves into `domains/<domain>/`. One edge is kept on
+  purpose (`features/onboarding` → `features/settings/remoteSlot.tsx`, the build-time slot for the optional remote
+  UI; see `scripts/boundaries-allowlist.json`); don't add new ones. `design/` imports only React, `react-dom` and
+  `@aieditor/shared` types.
 - Daemon: modules talk through `DaemonContext`, the event bus and the declared entry points. A module never imports
   another module's internals. Construction and wiring happen only in `daemon.ts` and `modules/index.ts`.
 - Production code never contains test doubles; they live in `test/support/`.

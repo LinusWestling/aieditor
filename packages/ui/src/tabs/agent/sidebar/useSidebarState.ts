@@ -2,7 +2,7 @@ import type { SessionSummary } from '@aieditor/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePref } from '../../../design/hooks/usePref.ts';
 import { readRepoFolds, writeRepoFolds } from '../scope.ts';
-import { COLLAPSED_KEY, parseCollapsed } from '../sidebar.ts';
+import { COLLAPSED_KEY, parseCollapsed } from './layout.ts';
 
 /**
  * What the user opened and closed in the sessions sidebar: folded repository groups and folded parents

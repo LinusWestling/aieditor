@@ -9,12 +9,12 @@ import {
 import { useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { Empty } from '../../design/layout.tsx';
+import { groupArchived } from '../../domains/sessions/archive.ts';
+import { childKind } from '../../domains/sessions/list.ts';
 import { treeOrder } from '../../domains/sessions/logic.ts';
+import { useUsage } from '../../domains/usage/data.ts';
+import { orderWindows } from '../../domains/usage/format.ts';
 import { ProviderUsageRows } from '../../domains/usage/ProviderUsageRows.tsx';
-import { groupArchived } from '../../tabs/agent/archive.ts';
-import { childKind } from '../../tabs/agent/sidebar.ts';
-import { orderWindows } from '../usage/format.ts';
-import { useUsage } from '../usage/useUsage.ts';
 import { phoneStateDot } from './logic.ts';
 import type { PhoneNav } from './PhoneMain.tsx';
 
