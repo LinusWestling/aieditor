@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Modal } from './Modal.tsx';
+import { Modal } from '../../design/Modal.tsx';
 
 /** One-field dialog (branch name). */
 export function PromptModal({
@@ -25,7 +25,7 @@ export function PromptModal({
     <Modal
       title={title}
       onClose={onClose}
-      width={460}
+      size="s"
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>

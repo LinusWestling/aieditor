@@ -1,75 +1,18 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
-import type { ConflictFile, GitStatus } from '@aieditor/shared';
-import { useEffect, useMemo, useState } from 'react';
+import type { GitStatus } from '@aieditor/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRpc } from '../../api/hooks.ts';
+import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
+import { baseName } from '../../domains/git/logic.ts';
 import { useApp } from '../../state/app.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
+import { Col, Snippet } from './ConflictParts.tsx';
 import { around, parseConflicts, takeBlock } from './conflict.ts';
 import { pushToast } from './gitToast.tsx';
-import { highlight } from './highlight.tsx';
 import { useNarrow } from './useDiffSet.ts';
 import type { useGit } from './useGit.ts';
-import { baseName } from './util.ts';
-
-function Snippet({
-  lines,
-  first,
-  mark,
-}: {
-  lines: Array<{ text: string; hit: boolean }>;
-  first: number;
-  mark: '+' | '';
-}) {
-  return (
-    <div className="code" data-testid="snippet">
-      {lines.map((l, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: static snippet
-        <div key={i} className={`ln ${l.hit ? 'add' : ''}`}>
-          <i>{first + i}</i>
-          <s>{l.hit ? mark : ''}</s>
-          <span>{highlight(l.text)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function Col({
-  title,
-  acts,
-  mid,
-  place,
-  children,
-}: {
-  title: React.ReactNode;
-  acts?: React.ReactNode;
-  mid?: boolean;
-  /** Grid placement overrides (stacked layout on narrow windows). */
-  place?: React.CSSProperties;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="col"
-      style={{
-        background: mid ? 'var(--hover)' : undefined,
-        borderRight: '1px solid var(--line)',
-        display: 'flex',
-        flexDirection: 'column',
-        minWidth: 0,
-        minHeight: 0,
-        ...place,
-      }}
-    >
-      <div className="ph" style={{ height: 40, padding: '0 var(--s3)' }}>
-        {title}
-        <span className="sp" />
-        {acts}
-      </div>
-      <div className="fill">{children}</div>
-    </div>
-  );
-}
 
 const theirsName = (status: GitStatus): string =>
   /Merge (?:remote-tracking )?branch '([^']+)'/.exec(status.operation?.message ?? '')?.[1] ?? 'theirs';
@@ -84,8 +27,7 @@ export function ConflictView({
   run: ReturnType<typeof useGit>;
   onAskAgent: (prompt: string) => void;
 }) {
-  const { api, repo } = useApp();
-  const [files, setFiles] = useState<ConflictFile[] | undefined>();
+  const { repo } = useApp();
   const [selPath, setSelPath] = useState<string | null>(null);
   const [result, setResult] = useState('');
   const [rev, setRev] = useState(0);
@@ -96,11 +38,16 @@ export function ConflictView({
   const stacked = useNarrow(1100);
   const sig = `${status.counts.conflicted}:${status.entries.map((e) => `${e.path}${e.index}${e.worktree}`).join('|')}`;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reload when status changes
+  // The conflicted files, loaded again whenever the status changes (useRpc drops answers a newer load superseded).
+  const conflicts = useRpc('git.conflicts', repo ? { repoId: repo.id } : null);
+  const files = conflicts.error ? [] : conflicts.data;
+  const { reload } = conflicts;
+  const loadedSig = useRef(sig);
   useEffect(() => {
-    if (!repo) return;
-    api.call('git.conflicts', { repoId: repo.id }).then(setFiles, () => setFiles([]));
-  }, [api, repo, sig]);
+    if (loadedSig.current === sig) return;
+    loadedSig.current = sig;
+    reload();
+  }, [sig, reload]);
 
   const file = files?.find((f) => f.path === selPath);
   useEffect(() => {
@@ -183,7 +130,7 @@ export function ConflictView({
 
   return (
     <>
-      <aside className="panel side" style={{ width: 240 }} data-testid="conflict-sidebar">
+      <aside className="panel side cf-side" data-testid="conflict-sidebar">
         <div className="ph">
           <span className="cap ell">
             {isMerge ? `Merging ${theirs}` : `${status.operation?.kind ?? 'Conflicts'} in progress`}
@@ -231,7 +178,7 @@ export function ConflictView({
             </div>
           </div>
         </div>
-        <div className="row" style={{ padding: 'var(--s3)', borderTop: '1px solid var(--line)' }}>
+        <div className="row cf-foot">
           {isMerge && (
             <button
               type="button"
@@ -265,13 +212,9 @@ export function ConflictView({
       </aside>
       <section className="panel grow" data-testid="conflict-view">
         {!file ? (
-          <div className="empty">
-            <div className="glyph">
-              <Icon name="check" />
-            </div>
-            <div className="xl">{files ? 'All conflicts are resolved' : 'Loading…'}</div>
-            {files && <div className="t2 sm">Complete the merge from the left, or abort it.</div>}
-          </div>
+          <Empty tone="t2" icon="check" title={files ? 'All conflicts are resolved' : 'Loading…'}>
+            {files && 'Complete the merge from the left, or abort it.'}
+          </Empty>
         ) : (
           <>
             <div className="ph">
@@ -281,24 +224,22 @@ export function ConflictView({
                   <span className="t3 xs">
                     {blocks.length ? `conflict ${idx + 1} of ${blocks.length}` : 'no conflicts left'}
                   </span>
-                  <button
-                    type="button"
-                    className="btn icon sm ghost"
-                    title="Previous conflict"
+                  <IconButton
+                    icon="cl"
+                    label="Previous conflict"
+                    size="s"
+                    ghost
                     onClick={() => go(-1)}
                     data-testid="prev-conflict"
-                  >
-                    <Icon name="cl" size="s" />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn icon sm ghost"
-                    title="Next conflict"
+                  />
+                  <IconButton
+                    icon="cr"
+                    label="Next conflict"
+                    size="s"
+                    ghost
                     onClick={() => go(1)}
                     data-testid="next-conflict"
-                  >
-                    <Icon name="cr" size="s" />
-                  </button>
+                  />
                 </>
               )}
               <span className="sp" />
@@ -331,42 +272,43 @@ export function ConflictView({
               )}
             </div>
             {nonText ? (
-              <div className="empty" data-testid="conflict-nontext">
-                <div className="glyph">
-                  <Icon name="warn" />
-                </div>
-                <div className="xl">
-                  {file.kind === 'deleted-by-them' || file.kind === 'deleted-by-us'
+              <Empty
+                tone="t2"
+                icon="warn"
+                iconTone="warn"
+                testId="conflict-nontext"
+                title={
+                  file.kind === 'deleted-by-them' || file.kind === 'deleted-by-us'
                     ? `Modified on one side, deleted on the other`
                     : file.kind === 'both-deleted'
                       ? 'Deleted on both sides'
-                      : 'Added on one side only'}
-                </div>
-                <div className="row" style={{ marginTop: 'var(--s2)' }}>
-                  {file.kind !== 'both-deleted' && (
-                    <button
-                      type="button"
-                      className="btn pri"
-                      onClick={() => void resolve((keepSide === 'ours' ? file.ours : file.theirs) ?? '')}
-                    >
-                      Keep the file
+                      : 'Added on one side only'
+                }
+                action={
+                  <>
+                    {file.kind !== 'both-deleted' && (
+                      <button
+                        type="button"
+                        className="btn pri"
+                        onClick={() => void resolve((keepSide === 'ours' ? file.ours : file.theirs) ?? '')}
+                      >
+                        Keep the file
+                      </button>
+                    )}
+                    <button type="button" className="btn danger" onClick={() => void resolve('', true)}>
+                      Delete the file
                     </button>
-                  )}
-                  <button type="button" className="btn danger" onClick={() => void resolve('', true)}>
-                    Delete the file
-                  </button>
-                </div>
-              </div>
+                  </>
+                }
+              />
             ) : (
               <div
+                className="cf-grid"
                 style={{
-                  flex: 1,
-                  display: 'grid',
                   gridTemplateColumns: stacked
                     ? `repeat(${showBase ? 3 : 2}, minmax(0, 1fr))`
                     : `${showBase ? '1fr ' : ''}1fr 1.15fr 1fr`,
                   gridTemplateRows: stacked ? 'minmax(120px, 34%) minmax(0, 1fr)' : undefined,
-                  minHeight: 0,
                 }}
               >
                 {showBase && (
@@ -415,9 +357,7 @@ export function ConflictView({
                   title={
                     <>
                       <b className="sm">Result</b>
-                      <span className="chip ac" style={{ height: 18 }}>
-                        editable
-                      </span>
+                      <span className="chip ac cf-chip">editable</span>
                     </>
                   }
                   acts={

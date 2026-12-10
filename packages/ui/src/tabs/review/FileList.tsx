@@ -1,15 +1,11 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
 import type { GitDiffFile, GitStatus } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
+import { baseName, dirName } from '../../domains/git/logic.ts';
 import { type ChangedFile, stagedPaths } from './changes.ts';
 import { FileTree, indent } from './FileTree.tsx';
-import { baseName, dirName, stateClass, stateLetter } from './util.ts';
-
-export type Side = 'staged' | 'unstaged' | 'base';
-export interface Selection {
-  path: string;
-  side: Side;
-}
+import type { Selection, Side } from './selection.ts';
+import { stateClass, stateLetter } from './util.ts';
 
 function Counts({ f }: { f: GitDiffFile | undefined }) {
   if (!f) return <span className="n" />;
@@ -116,7 +112,7 @@ function FlatRows<T extends { path: string }>({
         const heading = d !== last && d !== '.';
         last = d;
         return (
-          <div key={it.path} className="stack" style={{ gap: 0 }}>
+          <div key={it.path} className="stack flat-group">
             {heading && (
               <div className="dirh">
                 <Icon name="folder" size="s" />

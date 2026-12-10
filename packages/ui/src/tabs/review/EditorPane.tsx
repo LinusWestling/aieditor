@@ -2,6 +2,7 @@ import type { FileContent } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { CodeEditor, type CursorInfo, languageFor } from './CodeEditor.tsx';
 import { pushToast } from './gitToast.tsx';
@@ -143,14 +144,14 @@ export function EditorPane({
   }, [save]);
 
   const lang = useMemo(() => languageFor(path).name, [path]);
-  if (error) return <div className="empty t3 sm">{error}</div>;
-  if (!file) return <div className="empty t3 sm">Loading…</div>;
+  if (error) return <Empty>{error}</Empty>;
+  if (!file) return <Empty>Loading…</Empty>;
   if (file.binary)
     return (
-      <div className="empty t3 sm" style={{ flexDirection: 'column', gap: 'var(--s2)' }}>
+      <Empty>
         <span>This is a binary or very large file, so it can't be edited here.</span>
         <span className="xs">Use the Preview tab to look at it.</span>
-      </div>
+      </Empty>
     );
   const eol = text.includes('\r\n') ? 'CRLF' : 'LF';
   return (
@@ -168,7 +169,7 @@ export function EditorPane({
           </button>
         </div>
       )}
-      <div className="fill" style={{ paddingTop: 'var(--s2)' }}>
+      <div className="fill editor-body">
         <CodeEditor
           docKey={`${key}:${rev}`}
           value={text}
@@ -184,17 +185,7 @@ export function EditorPane({
           onCursor={setCursor}
         />
       </div>
-      <div
-        className="row t3 xs"
-        style={{
-          height: 30,
-          padding: '0 var(--s4)',
-          borderTop: '1px solid var(--line)',
-          flex: 'none',
-          gap: 'var(--s4)',
-        }}
-        data-testid="editor-status"
-      >
+      <div className="row t3 xs editor-status" data-testid="editor-status">
         <span>{lang}</span>
         <span>UTF-8</span>
         <span>{eol}</span>

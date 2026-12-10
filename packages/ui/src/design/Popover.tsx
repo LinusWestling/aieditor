@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useEscape } from './hooks/useEscape.ts';
 import { Icon } from './Icon.tsx';
@@ -90,6 +90,8 @@ export interface MenuItem {
   danger?: boolean;
   disabled?: boolean;
   testid?: string;
+  /** A separator line above this item. */
+  divider?: boolean;
 }
 
 /**
@@ -149,21 +151,23 @@ export function Menu({
   return createPortal(
     <div ref={ref} className="pop" style={{ ...pos, width }} role="menu" data-testid={testId}>
       {items.map((it) => (
-        <button
-          key={it.testid ?? it.label}
-          type="button"
-          role="menuitem"
-          className={`it${it.danger ? ' danger' : ''}`}
-          disabled={it.disabled}
-          data-testid={it.testid}
-          onClick={() => {
-            onClose();
-            it.run();
-          }}
-        >
-          {it.icon && <Icon name={it.icon} size="s" />}
-          {it.label}
-        </button>
+        <Fragment key={it.testid ?? it.label}>
+          {it.divider && <hr className="d" />}
+          <button
+            type="button"
+            role="menuitem"
+            className={`it${it.danger ? ' danger' : ''}`}
+            disabled={it.disabled}
+            data-testid={it.testid}
+            onClick={() => {
+              onClose();
+              it.run();
+            }}
+          >
+            {it.icon && <Icon name={it.icon} size="s" />}
+            {it.label}
+          </button>
+        </Fragment>
       ))}
     </div>,
     host,

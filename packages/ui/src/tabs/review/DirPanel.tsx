@@ -75,7 +75,7 @@ export function DirPanel({
           {files === null && <span className="t3 sm">Loading…</span>}
           {files?.length === 0 && <span className="t3 sm">Empty.</span>}
           {files?.map((f) => (
-            <div key={f.path} className="mono sm row" style={{ gap: 6, height: 24 }}>
+            <div key={f.path} className="mono sm row dir-entry">
               {f.type === 'dir' && <Icon name="folder" size="s" />}
               {f.name}
               {f.type === 'dir' ? '/' : ''}
