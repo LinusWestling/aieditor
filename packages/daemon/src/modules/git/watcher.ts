@@ -2,7 +2,8 @@ import { type FSWatcher, watch } from 'node:fs';
 import path from 'node:path';
 import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
-import { fullStatus, gitDirs, type RepoRef } from './ops.ts';
+import type { RepoRef } from './action.ts';
+import { fullStatus, gitDirs } from './checkoutStatus.ts';
 
 const DEBOUNCE_MS = 200;
 const MAX_WATCHED = 8;
