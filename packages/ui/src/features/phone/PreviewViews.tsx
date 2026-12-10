@@ -5,6 +5,8 @@ import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { DevServerPane } from '../../tabs/preview/DevServerPane.tsx';
 import { FileViewer } from '../../tabs/preview/FileViewer.tsx';
+import { baseName } from './logic.ts';
+import { BackButton } from './PhoneHeader.tsx';
 import type { PhoneNav } from './PhoneMain.tsx';
 
 const KIND_ICON: Record<string, string> = {
@@ -53,26 +55,17 @@ export function PreviewHome({ nav, sessions }: { nav: PhoneNav; sessions: Sessio
         <div className="pscroll pad" data-testid="ph-preview">
           <div className="cap">Agent outputs</div>
           {outputs.length ? (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--s3)' }}>
+            <div className="pgrid2 gap-3">
               {outputs.slice(0, 8).map((o) => {
                 const p = prov(o.sessionId);
                 return (
-                  <button
-                    type="button"
-                    key={o.id}
-                    className="card"
-                    style={{ overflow: 'hidden', padding: 0 }}
-                    onClick={() => nav.view(o)}
-                  >
-                    <div
-                      className="thumb"
-                      style={{ height: 80, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    >
+                  <button type="button" key={o.id} className="card pthumb" onClick={() => nav.view(o)}>
+                    <div className="thumb">
                       <Icon name={KIND_ICON[o.kind] ?? 'file'} />
                     </div>
-                    <div className="row xs" style={{ padding: 'var(--s2)' }}>
+                    <div className="row xs pthumb-ft">
                       {p && <Avatar provider={p} size="s" />}
-                      <span className="mono ell">{o.path.split('/').pop()}</span>
+                      <span className="mono ell">{baseName(o.path)}</span>
                     </div>
                   </button>
                 );
@@ -81,9 +74,7 @@ export function PreviewHome({ nav, sessions }: { nav: PhoneNav; sessions: Sessio
           ) : (
             <div className="t3 sm">Files your agents write show up here.</div>
           )}
-          <div className="cap" style={{ marginTop: 'var(--s2)' }}>
-            Live
-          </div>
+          <div className="cap mt-2">Live</div>
           {phoneCfgs.length ? (
             phoneCfgs.map((c) => {
               const st = states.data?.find((s) => s.configId === c.id);
@@ -105,9 +96,7 @@ export function PreviewHome({ nav, sessions }: { nav: PhoneNav; sessions: Sessio
               computer.
             </div>
           )}
-          <div className="cap" style={{ marginTop: 'var(--s2)' }}>
-            Files
-          </div>
+          <div className="cap mt-2">Files</div>
           {files.slice(0, 40).map((f) => (
             <button type="button" key={f.id} className="card pad row" onClick={() => nav.view(f)}>
               <Icon name={KIND_ICON[f.kind] ?? 'file'} size="s" />
@@ -126,18 +115,8 @@ export function ViewPage({ item, nav }: { item: PreviewItem; nav: PhoneNav }) {
   return (
     <>
       <div className="phd">
-        <button
-          type="button"
-          className="btn icon ghost"
-          style={{ marginLeft: -8 }}
-          onClick={nav.back}
-          aria-label="Back"
-        >
-          <Icon name="cl" size="l" />
-        </button>
-        <div className="ttl grow mono ell" style={{ fontSize: 'var(--t-md)' }}>
-          {item.path.split('/').pop()}
-        </div>
+        <BackButton onBack={nav.back} />
+        <div className="ttl grow mono ell pmd">{baseName(item.path)}</div>
       </div>
       <div className="pbody">
         <div className="pviewer" data-testid="ph-view">
@@ -154,22 +133,14 @@ export function DevPage({ nav }: { nav: PhoneNav }) {
   return (
     <>
       <div className="phd">
-        <button
-          type="button"
-          className="btn icon ghost"
-          style={{ marginLeft: -8 }}
-          onClick={nav.back}
-          aria-label="Back"
-        >
-          <Icon name="cl" size="l" />
-        </button>
+        <BackButton onBack={nav.back} />
         <div className="grow">
           <div className="ttl">Dev server</div>
           <div className="t3 xs">via the preview proxy · logs are read-only</div>
         </div>
       </div>
       <div className="pbody">
-        <div className="pscroll" style={{ display: 'flex', flexDirection: 'column' }} data-testid="ph-dev">
+        <div className="pscroll pcol" data-testid="ph-dev">
           <DevServerPane />
         </div>
       </div>

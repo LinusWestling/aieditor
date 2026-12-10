@@ -2,12 +2,17 @@ import type { GitOpResult, GitStatus, PreviewItem } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { usePermissions, useSpawnRequests } from '../../domains/sessions/data.ts';
 import { type TabId, useApp } from '../../state/app.tsx';
-import { Chat, NewSession, SessionList } from './AgentViews.tsx';
-import { usePermissions, useSessions, useSpawns } from './data.ts';
+import { CommitPage } from './CommitPage.tsx';
+import { PhoneChat } from './chat/PhoneChat.tsx';
+import { useRepoSessions } from './data.ts';
+import { NewSession } from './NewSession.tsx';
 import { DevPage, PreviewHome, ViewPage } from './PreviewViews.tsx';
 import { ProfilePage } from './ProfilePage.tsx';
-import { branchLine, ChangesPage, CommitPage, FileDiffPage } from './ReviewViews.tsx';
+import { ChangesPage, FileDiffPage } from './ReviewViews.tsx';
+import { branchLine } from './review.ts';
+import { SessionList } from './SessionList.tsx';
 
 type Route =
   | { v: 'home' }
@@ -54,9 +59,9 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
     };
   });
   const [result, setResult] = useState<GitOpResult | null>(null);
-  const sessions = useSessions();
+  const sessions = useRepoSessions();
   const perms = usePermissions();
-  const spawns = useSpawns();
+  const spawns = useSpawnRequests();
   const statusRpc = useRpc('git.status', repo && repo.kind === 'repo' ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
@@ -97,7 +102,6 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
     <button
       type="button"
       className="me-btn"
-      style={{ ['--v' as string]: '0%', border: 0 }}
       onClick={() => push({ v: 'profile' })}
       aria-label="Account"
       data-testid="ph-me"
@@ -150,30 +154,21 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   if (route.v === 'profile') page = <ProfilePage nav={nav} onUnpaired={onUnpaired} />;
   else if (tab === 'agent') {
     if (route.v === 'chat')
-      page = (
-        <Chat
-          key={route.id}
-          sessionId={route.id}
-          staleReq={route.req ?? null}
-          perms={perms}
-          sessions={sessions.list}
-          nav={nav}
-        />
-      );
+      page = <PhoneChat key={route.id} sessionId={route.id} staleReq={route.req ?? null} nav={nav} />;
     else if (route.v === 'new') page = <NewSession nav={nav} initialPrompt={route.prompt} />;
     else
       page = (
         <>
           <div className="phd">
-            <div className="grow" style={{ minWidth: 0 }}>
-              <label className="ttl row" style={{ gap: 4, position: 'relative' }}>
+            <div className="grow">
+              <label className="ttl row rel gap-1">
                 {repo ? labelOf(repo) : 'No repository'}
                 <Icon name="cd" size="s" />
                 <select
                   aria-label="Repository"
                   value={repo?.id ?? ''}
                   onChange={(e) => api.call('repo.get', { repoId: e.target.value }).then(setRepo, () => {})}
-                  style={{ position: 'absolute', inset: 0, opacity: 0 }}
+                  className="poverlay"
                 >
                   {(recent.data ?? []).map((r) => (
                     <option key={r.id} value={r.id}>
@@ -199,7 +194,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
             {me}
           </div>
           <div className="pbody">
-            <SessionList sessions={sessions.list} perms={perms} spawns={spawns} nav={nav} />
+            <SessionList sessions={sessions} perms={perms} spawns={spawns} nav={nav} />
           </div>
         </>
       );
@@ -211,7 +206,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   } else {
     if (route.v === 'view') page = <ViewPage item={route.item} nav={nav} />;
     else if (route.v === 'dev') page = <DevPage nav={nav} />;
-    else page = <PreviewHome nav={nav} sessions={sessions.list} />;
+    else page = <PreviewHome nav={nav} sessions={sessions} />;
   }
 
   return (
