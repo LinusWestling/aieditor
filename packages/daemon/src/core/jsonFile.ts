@@ -15,7 +15,7 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
 }
 
 /** Atomic write (temp file + rename), mode 0600: data dir files can hold device hashes. */
-export function writeJson(file: string, value: unknown): Promise<void> {
+export async function writeJson(file: string, value: unknown): Promise<void> {
   const content = `${JSON.stringify(value, null, 2)}\n`;
   const previous = pendingWrites.get(file) ?? Promise.resolve();
   const write = previous
