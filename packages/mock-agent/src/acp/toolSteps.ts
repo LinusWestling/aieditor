@@ -5,8 +5,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { REPO_CONFIG_DIR } from '@aieditor/shared';
-import { applyEdit, deleteFile, insideCwd, OutsideCwdError, readText } from '../files.ts';
-import { readsOutside } from '../scenario/policy.ts';
+import { applyEdit, deleteFile, readText } from '../files.ts';
+import { editsOutside, readsOutside } from '../scenario/policy.ts';
 import type { Step } from '../scenarios.ts';
 import type { Turn } from './runner.ts';
 import { toolCall } from './toolCall.ts';
@@ -78,13 +78,7 @@ export async function editStep(
   t: Target,
   signal: AbortSignal,
 ): Promise<void> {
-  let outside = false;
-  try {
-    insideCwd(t.rec.cwd, step.path);
-  } catch (e) {
-    if (!(e instanceof OutsideCwdError)) throw e;
-    outside = true;
-  }
+  const outside = editsOutside(t.rec.cwd, step);
   const file = outside ? step.path : abs(t, step.path);
   await toolCall(
     turn,

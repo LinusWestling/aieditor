@@ -4,7 +4,7 @@
  */
 import { RPC, RpcError } from '../jsonrpc.ts';
 import { fillArgs, hubBranch, hubFollowUp, savedResult } from '../scenario/hub.ts';
-import { findHubSpec, type McpCallResult, McpClient } from '../scenario/mcpClient.ts';
+import type { McpCallResult } from '../scenario/mcpClient.ts';
 import type { Step } from '../scenarios.ts';
 import type { MockAcpAgent } from './agent.ts';
 import type { Turn } from './runner.ts';
@@ -90,7 +90,6 @@ async function fail(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type:
       const u = t.rec.usage;
       u.sessionPct = 100;
       u.sessionResetsAt = resetsAt;
-      turn.emitUsage(t);
       throw new RpcError(
         RPC.quotaExceeded,
         step.message ?? `You've hit your usage limit. Upgrade or try again at ${clock(resetsAt)}.`,
@@ -109,34 +108,11 @@ async function fail(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type:
 
 /* ---------------- hub (MCP client of the daemon's hub server) ---------------- */
 
-const clients = new Map<string, McpClient>();
-const savedResults = new Map<string, Record<string, unknown>>();
-
-function clientFor(agent: MockAcpAgent, t: Target): McpClient | null {
-  const spec = findHubSpec(t.rec.mcpServers);
-  if (!spec) return null;
-  let c = clients.get(t.rec.id);
-  if (!c) {
-    const info = agent.persona.agentInfo;
-    c = new McpClient(spec, t.rec.cwd, { name: info.name, version: info.version });
-    clients.set(t.rec.id, c);
-  }
-  return c;
-}
-
-/** Close every hub connection (agent shutdown, tests). */
-export function closeHubClients(): void {
-  for (const c of clients.values()) c.close();
-  clients.clear();
-  savedResults.clear();
-}
-
 /** One scenario hub step = one tool call, plus the follow-up `wait` calls when `follow` is set. */
 async function hub(agent: MockAcpAgent, turn: Turn, step: Extract<Step, { type: 'hub' }>, t: Target) {
-  const client = clientFor(agent, t);
+  const client = agent.hubClient(t);
   if (!client) return hubOffline(turn, step, t);
-  const saved = savedResults.get(t.rec.id) ?? {};
-  savedResults.set(t.rec.id, saved);
+  const saved = agent.hubSavedResults(t.rec.id);
   let tool = step.tool;
   let args = fillArgs(step.args, saved) as Record<string, unknown>;
   let title = step.title ?? tool;

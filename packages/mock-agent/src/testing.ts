@@ -127,6 +127,7 @@ export function startInProcess(
     },
   });
   client.close = () => {
+    client.agent.closeHubClients();
     toAgent.end();
     fromAgent.end();
   };

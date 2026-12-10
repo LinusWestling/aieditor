@@ -1,5 +1,6 @@
 /** Step classification both transports apply the same way. */
 import path from 'node:path';
+import { insideCwd, OutsideCwdError } from '../files.ts';
 import type { Step } from '../scenarios.ts';
 
 /** Steps plan mode holds back until the plan is approved. */
@@ -28,6 +29,17 @@ export function describeStep(s: Step): string {
       return `Hub: ${s.title ?? s.tool}`;
     default:
       return s.type;
+  }
+}
+
+/** An edit that resolves outside the checkout, including through a symlink. */
+export function editsOutside(cwd: string, step: Extract<Step, { type: 'edit' }>): boolean {
+  try {
+    insideCwd(cwd, step.path);
+    return false;
+  } catch (e) {
+    if (e instanceof OutsideCwdError) return true;
+    throw e;
   }
 }
 
