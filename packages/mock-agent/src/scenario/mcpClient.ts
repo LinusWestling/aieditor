@@ -1,13 +1,23 @@
 /**
  * The mock as an MCP client of the hub (ARCHITECTURE §4.4): it spawns the stdio server it was
- * given in session/new.mcpServers (normally the daemon's hub-shim) and calls the hub tools on it,
- * exactly like a real CLI would. HTTP servers (type 'http') are spoken to with plain POSTs.
+ * given (ACP session/new.mcpServers or the TUI's --mcp-config; normally the daemon's hub-shim) and
+ * calls the hub tools on it, exactly like a real CLI would. HTTP servers (type 'http') are spoken to with plain POSTs.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import { HUB_MCP_NAME } from '@aieditor/shared';
 import { Peer, RPC, RpcError } from '../jsonrpc.ts';
-import type { McpServerSpec } from './session.ts';
+
+/** An MCP server as ACP `session/new.mcpServers` and Claude's `--mcp-config` describe it. */
+export interface McpServerSpec {
+  name: string;
+  command?: string;
+  args?: string[];
+  env?: { name: string; value: string }[];
+  type?: 'http' | 'sse' | 'stdio';
+  url?: string;
+  headers?: { name: string; value: string }[];
+}
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
@@ -152,33 +162,4 @@ export class McpClient {
 /** The hub among a session's MCP servers: by name, else the only server passed. */
 export function findHubSpec(servers: McpServerSpec[]): McpServerSpec | undefined {
   return servers.find((s) => s.name === HUB_MCP_NAME) ?? (servers.length === 1 ? servers[0] : undefined);
-}
-
-/**
- * Resolve `{{name.path.0.field}}` placeholders in scenario args against saved hub results.
- * A string that is only one placeholder keeps the value's type. With `only`, placeholders whose first
- * segment is not `only` are left as written (filled later).
- */
-export function fillArgs(value: unknown, saved: Record<string, unknown>, only?: string): unknown {
-  const skip = (p: string) => only !== undefined && p.trim().split('.')[0] !== only;
-  if (typeof value === 'string') {
-    const whole = value.match(/^\{\{([^}]+)\}\}$/);
-    if (whole) return skip(whole[1] as string) ? value : lookup(saved, whole[1] as string);
-    return value.replace(/\{\{([^}]+)\}\}/g, (m, p: string) =>
-      skip(p) ? m : String(lookup(saved, p) ?? ''),
-    );
-  }
-  if (Array.isArray(value)) return value.map((v) => fillArgs(v, saved, only));
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillArgs(v, saved, only)]));
-  return value;
-}
-
-function lookup(root: Record<string, unknown>, p: string): unknown {
-  let cur: unknown = root;
-  for (const key of p.trim().split('.')) {
-    if (cur === null || typeof cur !== 'object') return undefined;
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return cur;
 }
