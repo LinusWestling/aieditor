@@ -1,0 +1,181 @@
+import { randomUUID } from 'node:crypto';
+import type { BackendSink } from '../backend.ts';
+import type { HookPayload } from './hooks.ts';
+import {
+  parseSubagentLine,
+  readSubagentMeta,
+  type SubagentEntry,
+  subagentDirFor,
+  subagentFile,
+  subagentTitle,
+} from './subagent.ts';
+import { modelAlias, TranscriptTail } from './transcript.ts';
+
+interface Child {
+  id: string;
+  sink: BackendSink;
+  /** Follows the sub-agent's own transcript file (subagent.ts); absent when its path is unknown. */
+  tail?: TranscriptTail<SubagentEntry>;
+  /** The final report shown from SubagentStop (text → item id) until the file's copy arrives. */
+  fallbacks: Map<string, string>;
+  /** Reply texts the file delivered, so SubagentStop's copy of the final report is not a duplicate. */
+  seen: Set<string>;
+  title: string;
+  /** Started and not yet stopped: a restart now would kill it. */
+  live: boolean;
+}
+
+const now = () => new Date().toISOString();
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/**
+ * Claude's sub-agents as child sessions, keyed by the hooks' `agent_id`: each gets its own sink and
+ * follows its own transcript file; SubagentStop's final report fills in when the file lags behind.
+ */
+export class SubagentSessions {
+  readonly #children = new Map<string, Child>();
+  readonly #sink: BackendSink;
+
+  constructor(sink: BackendSink) {
+    this.#sink = sink;
+  }
+
+  has(agentId: string): boolean {
+    return this.#children.has(agentId);
+  }
+
+  /** The child session a hook from this sub-agent belongs to. */
+  child(agentId: string | undefined): { sink: BackendSink; sessionId: string } | undefined {
+    const child = agentId ? this.#children.get(agentId) : undefined;
+    return child ? { sink: child.sink, sessionId: child.id } : undefined;
+  }
+
+  /** Started and not yet stopped. */
+  live(): { id: string; title: string }[] {
+    return [...this.#children.values()].filter((c) => c.live);
+  }
+
+  /**
+   * SubagentStart: a child session for `agentId`. `input` is the Agent / Task call that spawned it
+   * (empty when none matched); `transcriptPath` the parent's transcript, next to which its file lives.
+   */
+  start(
+    agentId: string,
+    agentType: string | undefined,
+    input: Record<string, unknown>,
+    transcriptPath: string | null | undefined,
+  ): void {
+    const model = str(input.model);
+    const title = subagentTitle({ ...pick(input), agentType });
+    const childId = this.#sink.subSession(agentId, title, {
+      ...(agentType ? { agentType } : {}),
+      ...(model ? { model: modelAlias(model) } : {}),
+      ...(str(input.effort) ? { effort: str(input.effort) as string } : {}),
+    });
+    const sink = this.#sink.childSink(childId);
+    const child: Child = { id: childId, sink, fallbacks: new Map(), seen: new Set(), title, live: true };
+    this.#children.set(agentId, child);
+    // The sub-agent's own transcript: its task prompt, replies and thinking (tool cards come from hooks).
+    if (transcriptPath) {
+      child.tail = new TranscriptTail<SubagentEntry>((e) => this.#onEntry(child, e), 400, parseSubagentLine);
+      child.tail.follow(subagentFile(subagentDirFor(transcriptPath), agentId));
+    }
+    sink.state('running');
+    // No tool input matched: Claude's own meta.json (written at spawn) has the description and model.
+    if (transcriptPath && !input.description && !input.prompt) {
+      void readSubagentMeta(subagentDirFor(transcriptPath), agentId).then((m) => {
+        if (!m) return;
+        const metaTitle = m.description ? subagentTitle({ description: m.description }) : undefined;
+        if (metaTitle) child.title = metaTitle;
+        sink.info({
+          ...(metaTitle ? { title: metaTitle } : {}),
+          ...(m.model ? { model: modelAlias(m.model) } : {}),
+        });
+      });
+    }
+  }
+
+  #onEntry(child: Child, e: SubagentEntry): void {
+    if (e.kind === 'tool_use' || e.kind === 'tool_result') return;
+    if (e.kind === 'user') {
+      child.sink.item('append', { kind: 'user', id: e.id, at: e.at, text: e.text, source: 'desktop' });
+      return;
+    }
+    const { model, ...item } = e;
+    if (e.kind === 'thought') {
+      child.sink.item('append', item);
+      return;
+    }
+    child.seen.add(e.text.trim());
+    const shown = child.fallbacks.get(e.text.trim());
+    if (shown) {
+      // Already shown from SubagentStop (the file lagged behind the hook): same reply, same item.
+      child.fallbacks.delete(e.text.trim());
+      child.sink.item('replace', { ...item, id: shown, ...(model ? { model: modelAlias(model) } : {}) });
+      return;
+    }
+    child.sink.item('append', { ...item, ...(model ? { model: modelAlias(model) } : {}) });
+  }
+
+  /** SubagentStop: reads the rest of its file, then marks it done. False when the agent is unknown. */
+  async stop(p: HookPayload): Promise<boolean> {
+    const agentId = str(p.agent_id);
+    const child = agentId ? this.#children.get(agentId) : undefined;
+    if (!child) return false;
+    const file = str(p.agent_transcript_path);
+    if (file && child.tail?.path !== file) {
+      child.tail ??= new TranscriptTail<SubagentEntry>(
+        (e) => this.#onEntry(child, e),
+        400,
+        parseSubagentLine,
+      );
+      child.tail.follow(file);
+    }
+    await child.tail?.poll();
+    child.tail?.stop();
+    // The final report (what the parent's Task call returns): from the file when it had it, else from the hook.
+    const last = str(p.last_assistant_message);
+    if (last?.trim() && !child.seen.has(last.trim())) {
+      const id = randomUUID();
+      child.fallbacks.set(last.trim(), id);
+      child.sink.item('append', { kind: 'agent', id, at: now(), text: last });
+    }
+    child.sink.state('done');
+    child.live = false;
+    return true;
+  }
+
+  /** Sub-agents a restart / exit is about to kill: stopped, not left "running", and the chat says so. */
+  interrupt(cause: 'restart' | 'exit' | 'close'): void {
+    const kids = [...this.#children.values()].filter((c) => c.live);
+    if (!kids.length) return;
+    const line =
+      cause === 'restart' ? 'parent restarted' : cause === 'exit' ? 'parent exited' : 'parent closed';
+    for (const c of kids) {
+      c.live = false;
+      c.tail?.stop();
+      c.sink.state('stopped', `Interrupted (${line})`);
+    }
+    const by =
+      cause === 'restart' ? 'a restart' : cause === 'exit' ? 'Claude exiting' : 'the session closing';
+    const titles = kids.map((c) => c.title).join(', ');
+    this.#sink.item('append', {
+      kind: 'system',
+      id: randomUUID(),
+      at: now(),
+      level: 'info',
+      text: `${kids.length === 1 ? '1 sub-agent was' : `${kids.length} sub-agents were`} stopped by ${by}: ${titles}`,
+    });
+  }
+
+  /** The session closed: no file is followed any more. */
+  stopTails(): void {
+    for (const c of this.#children.values()) c.tail?.stop();
+  }
+}
+
+function pick(input: Record<string, unknown>): { description?: string; prompt?: string } {
+  const description = str(input.description);
+  const prompt = str(input.prompt);
+  return { ...(description ? { description } : {}), ...(prompt ? { prompt } : {}) };
+}

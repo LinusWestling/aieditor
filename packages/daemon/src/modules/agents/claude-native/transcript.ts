@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises';
+import { CLAUDE_MODEL_ALIASES } from '@aieditor/shared';
 
 /**
  * Best-effort reader for Claude Code's transcript JSONL (research §2). The format is internal
@@ -48,6 +49,11 @@ export function parseTranscriptLine(line: string, o: { sidechain?: boolean } = {
     }
   });
   return out;
+}
+
+/** `claude-haiku-5-5` → `haiku` (the chips and turn headers speak aliases); unknown ids stay as they are. */
+export function modelAlias(id: string): string {
+  return CLAUDE_MODEL_ALIASES.find((a) => a.id !== 'opusplan' && id.includes(`-${a.id}-`))?.id ?? id;
 }
 
 /** True for prompts Claude Code injects itself (background task completion), not the user's. */
