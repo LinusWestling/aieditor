@@ -225,7 +225,7 @@ const handlers = {
     if (process.env.FIXTURE_STEERING === 'fallback') return { outcome: 'promptRequired' };
     update(p.sessionId, {
       sessionUpdate: 'agent_message_chunk',
-      content: { type: 'text', text: 'Steered: ' + p.prompt[0]?.text },
+      content: { type: 'text', text: `Steered: ${p.prompt[0]?.text}` },
     });
     return { outcome: 'injected' };
   },

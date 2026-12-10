@@ -1,8 +1,12 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
-    "includes": ["**", "!**/dist", "!**/node_modules", "!**/*.css", "!**/*.md"]
+    "includes": ["**", "!**/dist", "!**/node_modules", "!**/*.css", "!**/*.md", "!docs"]
   },
   "formatter": {
     "enabled": true,
@@ -11,15 +15,106 @@
     "lineWidth": 110
   },
   "javascript": {
-    "formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "all" }
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
   },
   "linter": {
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "suspicious": { "noExplicitAny": "error" },
-      "style": { "noNonNullAssertion": "off" },
-      "a11y": { "noStaticElementInteractions": "off", "useKeyWithClickEvents": "off" }
+      "suspicious": {
+        "noExplicitAny": "error"
+      },
+      "style": {
+        "noNonNullAssertion": "off"
+      },
+      "a11y": {
+        "noStaticElementInteractions": "off",
+        "useKeyWithClickEvents": "off"
+      }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "packages/*/src/**/*.{ts,tsx,mts,cts}",
+        "apps/*/src/**/*.{ts,tsx,mts,cts}",
+        "!**/*.test.{ts,tsx}"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noExcessiveLinesPerFile": {
+              "level": "warn",
+              "options": {
+                "maxLines": 600
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/ui/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@aieditor/daemon": "The UI imports @aieditor/shared only (AGENTS.md: dependency direction).",
+                  "@aieditor/mock-agent": "The UI imports @aieditor/shared only (AGENTS.md: dependency direction).",
+                  "@aieditor/desktop": "The UI imports @aieditor/shared only; use the DesktopBridge type from shared."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "@aieditor/daemon/**",
+                      "@aieditor/mock-agent/**",
+                      "@aieditor/desktop/**",
+                      "**/daemon/src/**",
+                      "**/mock-agent/src/**",
+                      "**/desktop/src/**"
+                    ],
+                    "message": "The UI imports @aieditor/shared only (AGENTS.md: dependency direction)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/shared/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@aieditor/*",
+                      "@aieditor/*/**",
+                      "**/daemon/src/**",
+                      "**/ui/src/**",
+                      "**/mock-agent/src/**",
+                      "**/desktop/src/**"
+                    ],
+                    "message": "shared imports nothing from the workspace (AGENTS.md)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
