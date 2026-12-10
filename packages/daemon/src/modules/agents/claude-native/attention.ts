@@ -61,5 +61,6 @@ export class AttentionFeed {
 
   stop(): void {
     if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
   }
 }

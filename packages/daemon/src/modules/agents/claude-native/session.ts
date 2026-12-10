@@ -176,6 +176,7 @@ export class NativeSession implements BackendSession, HookTarget {
       busy: () => this.#state === 'running' || this.#state === 'waiting',
       closed: () => this.#closed,
       interrupted: async () => {
+        this.#delivery.dropQueuedInClaude();
         this.#tools.cancelOpenCalls();
         this.#endTurn();
         await this.#transcript.poll();
@@ -355,7 +356,7 @@ export class NativeSession implements BackendSession, HookTarget {
       this.#publishPending();
       return;
     }
-    await this.#delivery.waitIdle(`switch to ${model}`);
+    await this.#delivery.waitIdle(`switch to ${model}`, 'model');
     await this.#want('model', model, opts, 'switch model');
   }
 
@@ -370,7 +371,7 @@ export class NativeSession implements BackendSession, HookTarget {
       this.#publishPending();
       return;
     }
-    await this.#delivery.waitIdle(`switch to ${effort} effort`);
+    await this.#delivery.waitIdle(`switch to ${effort} effort`, 'effort');
     await this.#want('effort', effort, opts, 'switch effort');
   }
 
