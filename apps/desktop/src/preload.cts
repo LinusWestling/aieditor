@@ -1,21 +1,12 @@
 // Sandboxed preload (must be CommonJS). Exposes the smallest possible bridge; no Node APIs leak.
+// Types only from @aieditor/shared: the import is erased, so the built preload requires nothing but electron.
+import type { DesktopBridge, MenuEvent, UpdateEvent } from '@aieditor/shared';
+
 const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron');
 
 type Off = () => void;
-interface UpdateEvent {
-  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error';
-  version?: string;
-  notes?: string[];
-  error?: string;
-  /** Set on an error: the page to download the latest build from by hand. */
-  releasesUrl?: string;
-}
-/** `quit`: the user asked to quit (Quit item, window close): show the confirm modal, then call `quit()`. */
-interface MenuEvent {
-  action: 'settings' | 'quit';
-}
 
-contextBridge.exposeInMainWorld('desktopBridge', {
+const bridge = {
   platform: process.platform,
   appVersion: ipcRenderer.sendSync('desktop:appVersion') as string,
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('desktop:pickFolder'),
@@ -47,4 +38,6 @@ contextBridge.exposeInMainWorld('desktopBridge', {
       ipcRenderer.send('desktop:menu-subscribe', -1);
     };
   },
-});
+} satisfies DesktopBridge;
+
+contextBridge.exposeInMainWorld('desktopBridge', bridge);
