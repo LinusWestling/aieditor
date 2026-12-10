@@ -1,4 +1,4 @@
-import { Modal } from './Modal.tsx';
+import { Modal } from '../../design/Modal.tsx';
 
 export type DiscardTarget =
   | { kind: 'hunk'; path: string; added: number; removed: number; label: string; hunkId: string }
@@ -38,7 +38,7 @@ export function DiscardModal({
       title={title}
       glyph="trash"
       danger
-      width={460}
+      size="s"
       onClose={onCancel}
       footer={
         <>

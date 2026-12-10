@@ -252,5 +252,5 @@ export function CodeEditor({
     v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
   }, [scrollToLine, docKey]);
 
-  return <div ref={host} style={{ height: '100%' }} data-testid="code-editor" />;
+  return <div ref={host} className="code-host" data-testid="code-editor" />;
 }

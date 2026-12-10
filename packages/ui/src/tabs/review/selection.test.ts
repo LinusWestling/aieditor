@@ -1,0 +1,94 @@
+import type { GitFileState, GitStatusEntry } from '@aieditor/shared';
+import { describe, expect, it } from 'vitest';
+import { changedFiles } from './changes.ts';
+import { keepSelection, type ReviewItem, requested, stageStep, step } from './selection.ts';
+
+const entry = (path: string, index: GitFileState, worktree: GitFileState): GitStatusEntry =>
+  ({ path, index, worktree }) as GitStatusEntry;
+
+// a.ts: unstaged only · b.ts: staged and unstaged · c.ts: staged only
+const changes = changedFiles(
+  [
+    entry('a.ts', 'unmodified', 'modified'),
+    entry('b.ts', 'modified', 'modified'),
+    entry('c.ts', 'added', 'unmodified'),
+  ],
+  '',
+);
+const byPath = new Map(changes.map((c) => [c.path, c]));
+
+describe('step', () => {
+  it('moves and stops at the ends', () => {
+    expect(step(changes, { path: 'a.ts', side: 'unstaged' }, 1)).toEqual({ path: 'b.ts', side: 'unstaged' });
+    expect(step(changes, { path: 'c.ts', side: 'staged' }, 1)).toEqual({ path: 'c.ts', side: 'staged' });
+    expect(step(changes, { path: 'a.ts', side: 'unstaged' }, -1)).toEqual({ path: 'a.ts', side: 'unstaged' });
+  });
+  it('starts at the first file without a selection, and gives nothing for an empty list', () => {
+    expect(step(changes, null, 1)).toEqual({ path: 'a.ts', side: 'unstaged' });
+    expect(step([], null, 1)).toBeNull();
+  });
+});
+
+describe('keepSelection', () => {
+  it('keeps the same object while it is still valid', () => {
+    const sel = { path: 'b.ts', side: 'staged' as const };
+    expect(keepSelection(changes, sel, 'changes', byPath)).toBe(sel);
+  });
+  it('moves to the side the file still has after staging', () => {
+    expect(keepSelection(changes, { path: 'c.ts', side: 'unstaged' }, 'changes', byPath)).toEqual({
+      path: 'c.ts',
+      side: 'staged',
+    });
+  });
+  it('picks the first file when the selected one is gone, and clears on an empty list', () => {
+    expect(keepSelection(changes, { path: 'gone.ts', side: 'unstaged' }, 'changes', byPath)).toEqual({
+      path: 'a.ts',
+      side: 'unstaged',
+    });
+    expect(keepSelection([], { path: 'a.ts', side: 'unstaged' }, 'changes', byPath)).toBeNull();
+  });
+  it('checks base selections against the base list and leaves the file browser alone', () => {
+    const base: ReviewItem[] = [{ path: 'x.ts', side: 'base', letter: 'M', cls: 'M' }];
+    const sel = { path: 'x.ts', side: 'base' as const };
+    expect(keepSelection(base, sel, 'base', byPath)).toBe(sel);
+    expect(keepSelection(base, { path: 'a.ts', side: 'unstaged' }, 'base', byPath)).toEqual(sel);
+    const any = { path: 'whatever', side: 'unstaged' as const };
+    expect(keepSelection([], any, 'files', byPath)).toBe(any);
+  });
+});
+
+describe('stageStep', () => {
+  it('stages an unstaged file and moves to the next unstaged one', () => {
+    expect(stageStep(changes, { path: 'a.ts', side: 'unstaged' }, byPath)).toEqual({
+      action: 'stage',
+      paths: ['a.ts'],
+      next: { path: 'b.ts', side: 'unstaged' },
+    });
+  });
+  it('unstages a staged file and moves back when it was the last one', () => {
+    expect(stageStep(changes, { path: 'c.ts', side: 'staged' }, byPath)).toEqual({
+      action: 'unstage',
+      paths: ['c.ts'],
+      next: { path: 'b.ts', side: 'staged' },
+    });
+  });
+  it('does nothing for base or stale selections', () => {
+    expect(stageStep(changes, { path: 'a.ts', side: 'base' }, byPath)).toBeNull();
+    expect(stageStep(changes, { path: 'a.ts', side: 'staged' }, byPath)).toBeNull();
+    expect(stageStep(changes, null, byPath)).toBeNull();
+  });
+});
+
+describe('requested', () => {
+  it('prefers the requested side, else the side the first file has', () => {
+    expect(requested({ paths: ['c.ts', 'b.ts'], side: 'unstaged' }, byPath)).toEqual({
+      path: 'b.ts',
+      side: 'unstaged',
+    });
+    expect(requested({ paths: ['c.ts'], side: 'unstaged' }, byPath)).toEqual({
+      path: 'c.ts',
+      side: 'staged',
+    });
+    expect(requested({ paths: ['nope.ts'], side: 'staged' }, byPath)).toBeNull();
+  });
+});

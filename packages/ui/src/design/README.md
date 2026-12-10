@@ -23,15 +23,15 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |
 | `Popover` | Popover.tsx | `.pop` dropped under its trigger inside a `.rel` wrapper; pair with `usePopover` | `width`, `align?`, `maxHeight?`, `testId?` |
 | `PortalPopover` | Popover.tsx | Popover under an anchor, rendered in the app window so clipping panels can't cut it | `anchor`, `width`, `onClose`, `align?`, `testId?` |
-| `Menu` | Popover.tsx | Action menu at a point (context menu) or under an anchor; arrow keys, Escape, blur close | `items: {label, run, icon?, danger?, disabled?, testid?}[]`, `at?` or `anchor?`, `onClose`, `width?` |
+| `Menu` | Popover.tsx | Action menu at a point (context menu) or under an anchor; arrow keys, Escape, blur close | `items: {label, run, icon?, danger?, disabled?, testid?, divider?}[]`, `at?` or `anchor?`, `onClose`, `width?` |
 | `Sheet` | Sheet.tsx | Phone bottom sheet | `onClose`, `gap?`, `testId?` |
 | `Toggle` | controls.tsx | On/off switch (`role=switch`) | `on`, `onChange`, `label`, `size?: 's'`, `disabled?` |
 | `Checkbox` | controls.tsx | Wireframe checkbox (`.chk`) | `on`, `onChange`, `label`, `disabled?` |
 | `Segmented` | controls.tsx | One-of-n switch (`.seg`) | `value`, `options: {value, label, icon?, title?, testid?}[]`, `onChange`, `ariaLabel`, `size?` |
-| `IconButton` | controls.tsx | Icon-only button; `label` is required (aria-label + tooltip) | `icon`, `label`, `ghost?`, `size?: 's'`, button props |
+| `IconButton` | controls.tsx | Icon-only button; `label` is required (aria-label + tooltip) | `icon`, `label`, `ghost?`, `size?: 's'`, `ref?`, button props |
 | `PanelHeader` | layout.tsx | Panel title row (`.ph`) with optional back button | `title`, `onBack?`, `backLabel?`, `actions?` |
 | `Disclosure` | layout.tsx | Collapsible group with a count | `label`, `meta?`, `warn?`, `open`, `onToggle` |
-| `Empty` | layout.tsx | Empty / loading / error state filling its parent | `children`, `tone?: t2\|t3`, `icon?`, `title?`, `action?` |
+| `Empty` | layout.tsx | Empty / loading / error state filling its parent | `children`, `tone?: t2\|t3`, `icon?`, `iconTone?: warn\|bad`, `title?`, `action?` |
 | `Glyph` | layout.tsx | Icon on a tinted tile (52px, or 36px with `size="l"`) | `icon`, `tone?: warn\|bad`, `size?` |
 | `Meter` | Meter.tsx | Usage-limit bar line | `label`, `pct \| null`, `provider`, `resetLabel?` (pre-formatted) |
 

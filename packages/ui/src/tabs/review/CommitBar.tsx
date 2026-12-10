@@ -31,17 +31,8 @@ export function CommitBar({
     if (await onCommit(msg.trim(), push)) setMsg((current) => (current === msg ? '' : current));
   };
   return (
-    <div
-      style={{
-        flex: 'none',
-        padding: 'var(--s3)',
-        borderTop: '1px solid var(--line)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 'var(--s2)',
-      }}
-    >
-      <label className="in ta" style={{ minHeight: 56 }}>
+    <div className="commit-bar">
+      <label className="in ta">
         <textarea
           data-testid="commit-message"
           value={msg}
@@ -55,16 +46,12 @@ export function CommitBar({
             }
           }}
           rows={2}
-          style={{ all: 'unset', width: '100%', minHeight: 40, whiteSpace: 'pre-wrap' }}
         />
       </label>
       <span className="review-commit-status" role="status">
         {progressLabel}
       </span>
-      <div
-        className="row review-commit-actions"
-        style={{ flexWrap: 'wrap', rowGap: 'var(--s2)', justifyContent: 'flex-end' }}
-      >
+      <div className="row review-commit-actions">
         <span className="sp" />
         <button
           type="button"
