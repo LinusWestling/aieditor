@@ -1,4 +1,4 @@
-import type { AgentBackendInfo, BackendId, ModelOption, ProviderId, UsageWindow } from '@aieditor/shared';
+import type { AgentBackendInfo, BackendId, ModelOption, ProviderId } from '@aieditor/shared';
 import { PROVIDERS } from '@aieditor/shared';
 
 /** Backends of a provider worth offering: the ones the computer reports (all of them until it has). */
@@ -46,18 +46,5 @@ export function initialEffort(efforts: string[] | undefined, preferred: string |
   return preferred && efforts?.includes(preferred) ? preferred : '';
 }
 
-/** Session window first, then weekly, then whatever else the CLI reports; nothing is invented. */
-export function orderWindows(windows: UsageWindow[]): UsageWindow[] {
-  const rank = (w: UsageWindow) => (w.id === 'session' ? 0 : w.id === 'weekly' ? 1 : 2);
-  return [...windows].sort((a, b) => rank(a) - rank(b));
-}
-
-/** "14:30" when it resets today, else "Fri 14:30"; empty when not reported or unparsable. */
-export function resetLabel(iso: string | undefined, now: Date = new Date()): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === now.toDateString()) return `↻ ${time}`;
-  return `↻ ${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-}
+// Usage formatting moved to the usage domain; re-exported for the phone call sites.
+export { orderWindows, resetLabel } from '../usage/format.ts';

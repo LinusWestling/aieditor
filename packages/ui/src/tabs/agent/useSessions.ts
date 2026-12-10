@@ -1,11 +1,4 @@
-import type {
-  AgentBackendInfo,
-  ApprovalMode,
-  BackendId,
-  ModelOption,
-  SessionState,
-  SessionSummary,
-} from '@aieditor/shared';
+import type { AgentBackendInfo, BackendId, ModelOption, SessionSummary } from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { useAgents as useDomainAgents } from '../../domains/agents/data.ts';
 import { useSessions } from '../../domains/sessions/data.ts';
@@ -42,14 +35,9 @@ export function useAgents(): {
   return { agents: agents ?? (error ? [] : null), byBackend, reload: load };
 }
 
-/** Close a modal on Escape. */
-export function useEscape(onEscape: () => void) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onEscape();
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [onEscape]);
-}
+// Generic hooks live in the kit; re-exported until the call sites import them from there.
+export { useEscape } from '../../design/hooks/useEscape.ts';
+export { useMedia } from '../../design/hooks/useMedia.ts';
 
 /** Ask the settings surface to open a section; false when nothing listens (then say where it is). */
 export function openSettings(section: 'approvals'): boolean {
@@ -58,62 +46,8 @@ export function openSettings(section: 'approvals'): boolean {
   return detail.accepted;
 }
 
-/** Tree order: roots by creation, each followed by its children (recursively). */
-export function treeOrder(list: SessionSummary[]): Array<{ s: SessionSummary; depth: number }> {
-  const ids = new Set(list.map((s) => s.id));
-  const kids = new Map<string, SessionSummary[]>();
-  const roots: SessionSummary[] = [];
-  for (const s of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    if (s.parentId && ids.has(s.parentId)) kids.set(s.parentId, [...(kids.get(s.parentId) ?? []), s]);
-    else roots.push(s);
-  }
-  const out: Array<{ s: SessionSummary; depth: number }> = [];
-  const walk = (s: SessionSummary, depth: number) => {
-    out.push({ s, depth });
-    for (const k of kids.get(s.id) ?? []) walk(k, depth + 1);
-  };
-  for (const r of roots) walk(r, 0);
-  return out;
-}
-
-export const stateDot = (s: SessionState): string =>
-  ({
-    starting: 'run',
-    running: 'run',
-    waiting: 'wait',
-    idle: 'idle',
-    done: 'done',
-    error: 'err',
-    stopped: 'done',
-  })[s];
-
-export const isBusy = (s: SessionState) => s === 'running' || s === 'starting' || s === 'waiting';
-
-export const MODES: Record<ApprovalMode, { icon: string; label: string; desc: string; short: string }> = {
-  ask: { icon: 'shield', label: 'Ask all', desc: 'Asks before every edit, command and fetch', short: 'Ask' },
-  'accept-edits': {
-    icon: 'edit',
-    label: 'Accept edits',
-    desc: 'Edits apply (revertible). Commands, network and anything outside the repo ask',
-    short: 'Edits',
-  },
-  plan: { icon: 'read', label: 'Plan', desc: 'Reads and proposes a plan. Changes nothing', short: 'Plan' },
-  yolo: { icon: 'bolt', label: 'Yolo', desc: 'No prompts at all: edits, commands, network', short: 'Yolo' },
-};
-export const MODE_ORDER: ApprovalMode[] = ['ask', 'accept-edits', 'plan', 'yolo'];
-
-/** Matches a media query, e.g. the narrow-window rail (sh-narrow). */
-export function useMedia(query: string): boolean {
-  const [m, setM] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => setM(mq.matches);
-    mq.addEventListener('change', on);
-    on();
-    return () => mq.removeEventListener('change', on);
-  }, [query]);
-  return m;
-}
+// Pure sessions logic lives in the domain; re-exported until the call sites import it from there.
+export { isBusy, MODE_ORDER, MODES, stateDot, treeOrder } from '../../domains/sessions/logic.ts';
 
 /* Model lists per backend: seeded from agents.list, else asked once (agents.models may start the CLI once). */
 const modelCache = new Map<BackendId, ModelOption[]>();

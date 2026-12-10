@@ -1,30 +1,11 @@
 import type { FileChange, ToolCall } from '@aieditor/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
+import { KindLabel } from '../../domains/sessions/components/KindLabel.tsx';
+import { toolMeta } from '../../domains/sessions/logic.ts';
 
-const KIND: Record<string, { label: string; icon: string }> = {
-  read: { label: 'read', icon: 'read' },
-  edit: { label: 'edit', icon: 'edit' },
-  delete: { label: 'delete', icon: 'trash' },
-  move: { label: 'move', icon: 'swap' },
-  search: { label: 'search', icon: 'search' },
-  execute: { label: 'shell', icon: 'term' },
-  think: { label: 'think', icon: 'spark' },
-  fetch: { label: 'fetch', icon: 'globe' },
-  hub: { label: 'hub', icon: 'hub' },
-  agent: { label: 'agent', icon: 'agent' },
-  other: { label: 'tool', icon: 'agent' },
-};
-
-export function KindLabel({ kind }: { kind: string }) {
-  const k = KIND[kind] ?? (KIND.other as { label: string; icon: string });
-  return (
-    <span className="kind">
-      <Icon name={k.icon} />
-      {k.label}
-    </span>
-  );
-}
+// The kind label is shared with the phone; re-exported for the old import path.
+export { KindLabel };
 
 /** Diff lines of a unified patch for the inline card (ag-chat) and the revert modal (ag-revert). */
 export function patchRows(
@@ -113,11 +94,6 @@ export function editState(status: ToolCall['status'], reverted: boolean, inWorkt
   }
 }
 
-const sumChanges = (c: FileChange[]) => ({
-  a: c.reduce((n, x) => n + x.additions, 0),
-  d: c.reduce((n, x) => n + x.deletions, 0),
-});
-
 /**
  * One tool call (ag-chat): kind label, title, meta; edits show their diff with hover Revert /
  * Open in review; a running command is the live card with streamed output (ag-output, read-only).
@@ -152,7 +128,7 @@ export function ToolCard({
   const cancelled = call.status === 'cancelled' ? <span className="t3">cancelled</span> : null;
 
   if (changes.length) {
-    const { a, d } = sumChanges(changes);
+    const { add: a, del: d } = toolMeta(call);
     const reverted = changes.length > 0 && changes.every((c) => c.reverted);
     meta = (
       <>

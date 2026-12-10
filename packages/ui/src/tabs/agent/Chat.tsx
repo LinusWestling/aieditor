@@ -11,6 +11,13 @@ import {
 } from '@aieditor/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
+import {
+  changedFilesTotals,
+  sessionChangedFiles,
+  toolCalls,
+  worktreeLabel,
+  yoloSpans,
+} from '../../domains/sessions/logic.ts';
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { openInReview } from '../review/util.ts';
@@ -38,53 +45,10 @@ import { makeRel } from './timeline/group.ts';
 import { Timeline } from './timeline/Timeline.tsx';
 import { isBusy, useEscape, useModels, useTranscript } from './useSessions.ts';
 
-const wtLabel = (s: SessionSummary, repoPath: string | undefined) =>
-  !repoPath || s.worktreePath === repoPath ? 'main checkout' : `wt/${s.worktreePath.split(/[\\/]/).pop()}`;
+const wtLabel = (s: SessionSummary, repoPath: string | undefined) => worktreeLabel(s.worktreePath, repoPath);
 
 /** Edits a session made, for the header's files pill. */
-function changedFiles(items: ChatItem[]) {
-  const files = new Map<string, { a: number; d: number }>();
-  for (const it of items) {
-    // Proposed edits still waiting for approval are not in the files yet.
-    if (
-      it.kind !== 'tool' ||
-      it.toolCall.status === 'awaiting-permission' ||
-      it.toolCall.status === 'pending'
-    )
-      continue;
-    for (const c of it.toolCall.changes ?? []) {
-      if (c.reverted || (it.toolCall.status === 'completed' && c.additions + c.deletions === 0)) continue;
-      const f = files.get(c.path) ?? { a: 0, d: 0 };
-      f.a += c.additions;
-      f.d += c.deletions;
-      files.set(c.path, f);
-    }
-  }
-  let a = 0;
-  let d = 0;
-  for (const f of files.values()) {
-    a += f.a;
-    d += f.d;
-  }
-  return { n: files.size, a, d, paths: [...files.keys()] };
-}
-
-/** Tool calls that ran while the session was in Yolo (ag-yolo marks them "ran without asking"). */
-function yoloSpans(items: ChatItem[]): Set<string> {
-  const out = new Set<string>();
-  let on = false;
-  for (const it of items) {
-    if (it.kind === 'system' && it.code === 'yolo-on') on = true;
-    else if (it.kind === 'system' && it.code === 'yolo-off') on = false;
-    else if (
-      on &&
-      it.kind === 'tool' &&
-      ['execute', 'fetch', 'edit', 'delete', 'move'].includes(it.toolCall.kind)
-    )
-      out.add(it.toolCall.id);
-  }
-  return out;
-}
+const changedFiles = (items: ChatItem[]) => changedFilesTotals(sessionChangedFiles(toolCalls(items)));
 
 export function Chat({
   s,
