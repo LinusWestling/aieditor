@@ -1,151 +1,45 @@
-import {
-  type AgentBackendInfo,
-  type ApprovalMode,
-  type BackendId,
-  type ChatItem,
-  DEFAULT_APPROVAL_MODE,
-  type ModelOption,
-  type PermissionRequest,
-  resolveDefaultMode,
-  type SessionState,
-  type SessionSummary,
+import type {
+  AgentBackendInfo,
+  ApprovalMode,
+  BackendId,
+  ModelOption,
+  SessionState,
+  SessionSummary,
 } from '@aieditor/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useEvent } from '../../api/hooks.ts';
-import { onAgents, publishAgents, recheckOnFocus } from '../../features/agents/agentsSync.ts';
+import { useCallback, useEffect, useState } from 'react';
+import { useAgents as useDomainAgents } from '../../domains/agents/data.ts';
+import { useSessions } from '../../domains/sessions/data.ts';
+import { recheckOnFocus } from '../../features/agents/agentsSync.ts';
 import { useApp } from '../../state/app.tsx';
 
 /**
  * Every session of every repository, kept current by the session.* events. The sidebar filters it to the
  * active repository or shows all of it (scope), so switching scope or repository needs no new request.
  */
-export function useSessionList() {
-  const { api, conn } = useApp();
-  const [list, setList] = useState<SessionSummary[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    if (conn !== 'open') return;
-    let live = true;
-    api.call('session.list', {}).then(
-      (l) => {
-        if (!live) return;
-        setList(l);
-        setLoaded(true);
-      },
-      () => live && setLoaded(true),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn]);
-  useEvent('session.created', (s) => setList((l) => [...l.filter((x) => x.id !== s.id), s]));
-  useEvent('session.updated', (s) => setList((l) => l.map((x) => (x.id === s.id ? s : x))));
-  useEvent('session.removed', ({ sessionId }) => setList((l) => l.filter((x) => x.id !== sessionId)));
+export function useSessionList(): { list: SessionSummary[]; loaded: boolean } {
+  const { list, loaded } = useSessions();
   return { list, loaded };
 }
 
-/** Transcript of one session: session.get + session.item events. */
-export function useTranscript(sessionId: string | null) {
-  const { api, conn } = useApp();
-  const [items, setItems] = useState<ChatItem[]>([]);
-  const [error, setError] = useState<Error | null>(null);
-  useEffect(() => {
-    setItems([]);
-    setError(null);
-    if (!sessionId || conn !== 'open') return;
-    let live = true;
-    api.call('session.get', { sessionId }).then(
-      (r) => live && setItems(r.items),
-      (e: Error) => live && setError(e),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn, sessionId]);
-  useEvent('session.item', (ev) => {
-    if (ev.sessionId !== sessionId) return;
-    setItems((cur) => {
-      const i = cur.findIndex((x) => x.id === ev.item.id);
-      if (i >= 0) {
-        const next = cur.slice();
-        next[i] = ev.item;
-        return next;
-      }
-      return [...cur, ev.item];
-    });
-  });
-  return { items, error };
-}
-
-/** Pending permission requests (all sessions), kept live. */
-export function usePermissions() {
-  const { api, conn } = useApp();
-  const [perms, setPerms] = useState<PermissionRequest[]>([]);
-  useEffect(() => {
-    if (conn !== 'open') return;
-    let live = true;
-    api.call('permission.list', {}).then(
-      (p) => live && setPerms(p),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn]);
-  useEvent('permission.requested', (p) => setPerms((l) => [...l.filter((x) => x.id !== p.id), p]));
-  useEvent('permission.resolved', (r) => setPerms((l) => l.filter((x) => x.id !== r.requestId)));
-  return perms;
-}
-
-/** agents.list with an explicit refresh (re-probe). */
-export function useAgents() {
-  const { api, conn } = useApp();
-  const [agents, setAgents] = useState<AgentBackendInfo[] | null>(null);
-  const load = useCallback(
-    (refresh = false) =>
-      api.call('agents.list', refresh ? { refresh: true } : {}).then((a) => {
-        if (refresh) publishAgents(a);
-        else setAgents(a);
-        return a;
-      }),
-    [api],
-  );
-  useEffect(() => {
-    if (conn === 'open') load().catch(() => setAgents([]));
-  }, [conn, load]);
-  useEffect(() => onAgents(setAgents), []);
-  // Signed in from a browser or another terminal: show it when the window comes back.
-  useEffect(() => (conn === 'open' ? recheckOnFocus(() => load(true)) : undefined), [conn, load]);
-  const byBackend = useMemo(() => {
-    const m = new Map<BackendId, AgentBackendInfo>();
-    for (const a of agents ?? []) m.set(a.backend, a);
-    return m;
-  }, [agents]);
-  return { agents, byBackend, reload: load };
-}
-
-type ModeSettings = Parameters<typeof resolveDefaultMode>[0];
+// Moved to the domain data layer; re-exported until the call sites import them from there.
+export { usePermissions, useTranscript } from '../../domains/sessions/data.ts';
+export { useDefaultMode } from '../../domains/settings/data.ts';
 
 /**
- * Default approval mode for new sessions (Settings → Approvals), kept live. With a backend it is that
- * backend's own default, else its provider's, else the app default (D34).
+ * agents.list in the shape the agent tab uses: `agents` is null while loading and [] when the first load
+ * failed; `reload(true)` re-probes the CLIs.
  */
-export function useDefaultMode(backend?: BackendId): ApprovalMode {
-  const { api, conn } = useApp();
-  const [s, setS] = useState<ModeSettings>({
-    defaultMode: DEFAULT_APPROVAL_MODE,
-    perProviderMode: {},
-    backends: {},
-  });
-  useEffect(() => {
-    if (conn !== 'open') return;
-    api
-      .call('settings.get', {})
-      .then(setS)
-      .catch(() => {});
-  }, [api, conn]);
-  useEvent('settings.changed', setS);
-  return backend ? resolveDefaultMode(s, backend) : s.defaultMode;
+export function useAgents(): {
+  agents: AgentBackendInfo[] | null;
+  byBackend: Map<BackendId, AgentBackendInfo>;
+  reload: (refresh?: boolean) => Promise<AgentBackendInfo[]>;
+} {
+  const { conn } = useApp();
+  const { agents, byBackend, error, reload, recheck } = useDomainAgents();
+  const load = useCallback((refresh = false) => (refresh ? recheck() : reload()), [recheck, reload]);
+  // Signed in from a browser or another terminal: show it when the window comes back.
+  useEffect(() => (conn === 'open' ? recheckOnFocus(recheck) : undefined), [conn, recheck]);
+  return { agents: agents ?? (error ? [] : null), byBackend, reload: load };
 }
 
 /** Close a modal on Escape. */
