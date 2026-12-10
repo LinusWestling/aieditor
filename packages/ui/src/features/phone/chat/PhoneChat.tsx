@@ -11,6 +11,8 @@ import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
 import { useAgents } from '../../../domains/agents/data.ts';
 import { LimitCard } from '../../../domains/sessions/components/LimitCard.tsx';
+import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
+import { SpawnCards } from '../../../domains/sessions/components/SpawnCard.tsx';
 import {
   usePermissions,
   useSessionActions,
@@ -19,11 +21,9 @@ import {
   useTranscript,
 } from '../../../domains/sessions/data.ts';
 import { isBusy, MODES } from '../../../domains/sessions/logic.ts';
+import { orderItems } from '../../../domains/sessions/timeline.ts';
+import { useUsage } from '../../../domains/usage/data.ts';
 import { useApp } from '../../../state/app.tsx';
-import { SpawnCards } from '../../../tabs/agent/hub/SpawnCard.tsx';
-import { NativeAsk, useAttention } from '../../../tabs/agent/native/NativeAttention.tsx';
-import { orderItems } from '../../../tabs/agent/timeline/group.ts';
-import { useUsage } from '../../usage/useUsage.ts';
 import { inWorktree, phoneStateDot } from '../logic.ts';
 import { BackButton } from '../PhoneHeader.tsx';
 import type { PhoneNav } from '../PhoneMain.tsx';

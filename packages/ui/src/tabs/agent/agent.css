@@ -613,7 +613,7 @@ details.ag-thought > summary::-webkit-details-marker {
   padding: 4px 0 0 20px;
 }
 
-/* Markdown (timeline/Markdown.tsx). */
+/* Markdown (domains/sessions/components/Markdown.tsx). */
 .ag-md {
   min-width: 0;
 }
@@ -1262,27 +1262,6 @@ button.sx {
 }
 .sx-dot.done {
   opacity: 0.6;
-}
-.pdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  display: inline-block;
-  background: var(--pc);
-  opacity: 0.85;
-}
-.pdot.cl {
-  --pc: var(--p-cl);
-}
-.pdot.cx {
-  --pc: var(--p-cx);
-}
-.pdot.gm {
-  --pc: var(--p-gm);
-}
-.pdot.km {
-  --pc: var(--p-km);
 }
 .sx-st {
   font-size: var(--t-sm);

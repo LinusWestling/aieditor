@@ -6,7 +6,7 @@ import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Popover } from '../../../design/Popover.tsx';
 import { useSettings } from '../../../domains/settings/data.ts';
 import { useApp } from '../../../state/app.tsx';
-import './hub.css';
+import '../../../domains/sessions/components/hub.css';
 import { liveHubChildren } from './useHub.ts';
 
 /**

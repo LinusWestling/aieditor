@@ -13,10 +13,10 @@ import { Dot } from '../../../design/Dot.tsx';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Disclosure, PanelHeader } from '../../../design/layout.tsx';
 import { Meter } from '../../../design/Meter.tsx';
-import { fmtReset } from '../../../features/usage/format.ts';
 import { useApp } from '../../../state/app.tsx';
 import { desktop } from '../../../state/desktop.ts';
 import { KimiAgentApproval } from '../../settings/KimiAgentApproval.tsx';
+import { fmtReset } from '../../usage/format.ts';
 import { callName, skillKey, useSkills } from './data.ts';
 
 const MCP_GROUPS: Array<[McpServerInfo['scope'][], string]> = [

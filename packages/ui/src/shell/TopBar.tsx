@@ -1,13 +1,13 @@
 import type { GitStatus } from '@aieditor/shared';
 import { usePopover } from '../design/hooks/usePopover.ts';
 import { Icon } from '../design/Icon.tsx';
+import { useHighestUsage } from '../domains/usage/UsageStrip.tsx';
 import { PaletteButton } from '../features/palette/Palette.tsx';
 import { RemotePill } from '../features/remote/RemotePill.tsx';
 import { TerminalButton } from '../features/terminal/Terminal.tsx';
-import { useHighestUsage } from '../features/usage/UsageStrip.tsx';
 import { type TabId, useApp } from '../state/app.tsx';
+import { overlays, useOverlays } from '../state/overlays.ts';
 import { BranchPill } from '../tabs/review/BranchPill.tsx';
-import { overlays, useOverlays } from './overlays.ts';
 import { ProfileMenu } from './ProfileMenu.tsx';
 import { UpdateChip } from './Prompts.tsx';
 import { RepoSwitcher } from './RepoSwitcher.tsx';

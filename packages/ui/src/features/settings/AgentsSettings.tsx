@@ -9,13 +9,13 @@ import { useState } from 'react';
 import { Toggle } from '../../design/controls.tsx';
 import { Dot } from '../../design/Dot.tsx';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
+import { useAgentStatus } from '../../domains/agents/data.ts';
+import { useSettings } from '../../domains/settings/data.ts';
 import { KimiAgentApproval } from '../../domains/settings/KimiAgentApproval.tsx';
-import { overlays } from '../../shell/overlays.ts';
-import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
-import { useUsage } from '../usage/useUsage.ts';
+import { useUsage } from '../../domains/usage/data.ts';
+import { overlays } from '../../state/overlays.ts';
 import { NewSessionDefaults } from './NewSessionDefaults.tsx';
-import { useAgents } from './useAgents.ts';
-import { useSettings } from './useSettings.ts';
 
 /** Where an agent's own "accept edits" mode asks less (or more) than the table above says. The mapping is not changed. */
 const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
@@ -140,7 +140,7 @@ function BackendRow({
 
 /** st-agents: per-agent connection, plan and usage source, plus delegation limits (D22, D24, D31–D33). */
 export function AgentsSettings() {
-  const { agents, pending, recheck } = useAgents();
+  const { agents, pending, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const { usage } = useUsage();
   const { settings, patch } = useSettings();

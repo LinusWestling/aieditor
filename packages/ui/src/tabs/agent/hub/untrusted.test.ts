@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TaskQuote } from './SpawnCard.tsx';
+import { TaskQuote } from '../../../domains/sessions/components/SpawnCard.tsx';
 
 describe('agent-written hub text (ARCHITECTURE §4.5)', () => {
   it('renders as escaped plain text, never as HTML', () => {

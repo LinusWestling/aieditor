@@ -7,20 +7,24 @@ A domain folder holds what more than one screen needs about one subject:
 - `components/` (or top-level `.tsx`): domain components that desktop (`tabs/`, `features/`) and phone
   (`features/phone/`) both render.
 
-A domain imports `design/`, `api/`, `state/` and other domains, never `tabs/`, `features/` or `shell/`.
-Known debt (don't copy): `usage/ProviderUsageRows` and `agents/knowledge/AgentDetail` import
-`features/usage/format.ts`; `agents/knowledge/MemoryView` imports `tabs/agent/sidebar.ts` (`formatAgo`) and
-`tabs/agent/timeline/Markdown.tsx`. Those belong in a domain or `design/`.
+A domain imports `design/`, `api/`, `state/` and other domains, never `tabs/`, `features/` or `shell/`. That
+includes CSS imports: a stylesheet a domain component imports lives in the domain (`sessions/components/hub.css`).
+Known debt: several domain components (`Markdown`, `NativeAttention`, `DiffView`, `FileTree`, `FileViewer`,
+`XtermView` …) are still styled by screen stylesheets (`agent.css`, `native.css`, `review.css`, `preview.css`,
+`terminal.css`); the app ships one CSS bundle, so they always load.
 Before writing a hook, a helper or a component in a screen, look here; when a second screen needs something that
 lives in a screen, move it into its domain.
 
 | Domain | Data hooks | Logic | Components |
 |---|---|---|---|
-| `sessions` | `useSessions`, `useTranscript`, `usePermissions`, `useSpawnRequests`, `useSessionActions` | `stateDot`, `isBusy`, `treeOrder`, `MODES`/`MODE_ORDER`, `worktreeLabel`, `sessionChangedFiles`, `changedFilesTotals`, `failedPrompt`, `kindInfo`, `toolMeta`, `limitCountdown`, `permissionActions` | `components/`: `KindLabel`, `PermissionButtons` (+`usePermissionAnswer`), `HubReport`, `UserMessageStatus` (+`useUnsent`), `LimitCard` |
-| `agents` | `useAgents` (`data.ts`) | `launch.ts`: `backendsFor`, `pickBackend`, `modelChoices`, `initialEffort` | — |
+| `sessions` | `useSessions`, `useTranscript`, `usePermissions`, `useSpawnRequests`, `useSessionActions` | `logic.ts`: `stateDot`, `isBusy`, `treeOrder`, `MODES`/`MODE_ORDER`, `worktreeLabel`, `sessionChangedFiles`, `changedFilesTotals`, `failedPrompt`, `kindInfo`, `toolMeta`, `limitCountdown`, `permissionActions`; `list.ts`: session tree and row text (`buildTree`, `subCounts`, `childKind`, `formatAgo`, `statusText`, `agentLabel` …); `archive.ts` (`isLive`, `groupArchived`, `descendants` …); `timeline.ts` (`orderItems`, `groupTimeline`, `makeRel` …); `slash.ts` (skill tokens, slash menu edits) | `components/`: `KindLabel`, `PermissionButtons` (+`usePermissionAnswer`), `HubReport`, `UserMessageStatus` (+`useUnsent`), `LimitCard`, `Markdown`, `ChatImages`, `UserMessageText`, `NativeAttention` (`useAttention`, `NativeAsk`), `SpawnCard`/`SpawnCards`/`TaskQuote` (+`hub.css`) |
+| `agents` | `useAgents` (raw store), `useAgentList` (agent tab shape, re-checks on focus), `useAgentStatus` (Settings/onboarding shape), `useModels` (`data.ts`); `recheckOnFocus` (`agentsSync.ts`) | `launch.ts`: `backendsFor`, `pickBackend`, `modelChoices`, `initialEffort`; `providerStatus.ts`; `picks.ts`: remembered draft picks (`lastPickFor`, `rememberPick`, `rememberBackend`, `draftProvider`) | `AgentConnect.tsx` (`useConnect`, `ConnectButtons`, `connectState`, install/login lines) |
 | `agents/knowledge` | `useSkills`, `useInstructions`, `useMemory` | `skillKey`, `callName` | `AgentDetail`, `KnowledgeHeader`, `SkillsView`, `MemoryView`, `MemoryForm` |
 | `settings` | `useSettings` (patch with validation toast), `useDefaultMode` | — | `KimiAgentApproval` |
-| `git` | `useBranches` | `baseName`, `dirName` | — |
-| `usage` | — (usage data still in `features/usage/useUsage.ts`) | — | `ProviderUsageRows`, `ProviderLimits`, `handoff.tsx` (`useHandoff`, `HandoffConfirm`) |
+| `git` | `useBranches` (`data.ts`), `useWorktrees`, `useWorktreeActions` (`worktrees.ts`) | `logic.ts`: `baseName`, `dirName`; `tree.ts` (file tree rows); `mergeBack.ts` | `DiffView`, `highlight.tsx`, `FileTree` (+`indent`, `onTreeKeys`), `WorktreeBanner` |
+| `usage` | `useUsage` (`data.ts`) | `format.ts` (`fmtTokens`, `orderWindows`, `resetLabel` …), `statusbar.ts` (meter/cache/activity text) | `UsageStrip` (+`UsagePanel`, `ActivityView`, `stripParts`), `ProviderUsageRows`, `ProviderLimits`, `handoff.tsx` (`useHandoff`, `HandoffConfirm`) |
+| `remote` | `useRemoteStatus`, `useDevices`, `useProviders`, `usePendingPairings` (`data.ts`) | `ago` | — |
+| `preview` | `useSignedUrl`, `useFetched` (`useSignedUrl.ts`) | `runConfigRows.ts` | `DevServerPane` (+`RunConfigModal`), `FileViewer` (+`viewers/`) |
+| `terminal` | — | — | `XtermView` |
 
 Adding a domain: create `domains/<name>/` with `data.ts` and/or `logic.ts` (+ test), add a row here.

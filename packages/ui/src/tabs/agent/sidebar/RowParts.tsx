@@ -1,8 +1,8 @@
 import type { PermissionRequest, SessionSummary } from '@aieditor/shared';
+import { isLive } from '../../../domains/sessions/archive.ts';
 import { usePermissionAnswer } from '../../../domains/sessions/components/PermissionButtons.tsx';
+import { elapsedShort, formatAgo } from '../../../domains/sessions/list.ts';
 import { permissionActions } from '../../../domains/sessions/logic.ts';
-import { isLive } from '../archive.ts';
-import { elapsedShort, formatAgo } from '../sidebar.ts';
 
 type Recent = NonNullable<SessionSummary['recent']>[number];
 

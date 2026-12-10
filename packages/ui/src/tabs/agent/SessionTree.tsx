@@ -5,24 +5,15 @@ import { useNow } from '../../design/hooks/useNow.ts';
 import { readPref, writePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { Menu, type MenuItem } from '../../design/Popover.tsx';
+import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { groupArchived, isLive } from '../../domains/sessions/archive.ts';
+import { buildTree, keeps, sameTitleTags } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
-import { groupArchived, isLive } from './archive.ts';
-import { ProviderDot } from './ProviderDot.tsx';
 import { countsText, groupByRepo, isFolded } from './scope.ts';
+import { clampSide, parseSideWidth, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, WIDTH_KEY } from './sidebar/layout.ts';
 import { type RowEnv, SessionRow } from './sidebar/SessionRow.tsx';
 import { SidebarHead } from './sidebar/SidebarHead.tsx';
 import { useSidebarState } from './sidebar/useSidebarState.ts';
-import {
-  buildTree,
-  clampSide,
-  keeps,
-  parseSideWidth,
-  SIDE_DEFAULT,
-  SIDE_MAX,
-  SIDE_MIN,
-  sameTitleTags,
-  WIDTH_KEY,
-} from './sidebar.ts';
 
 // Kept importable from here: AgentTab, Chat and the timeline tests use these names from this file.
 export { SessionRail } from './sidebar/SessionRail.tsx';

@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusReturn } from '../../design/hooks/useFocusReturn.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { Modal } from '../../design/Modal.tsx';
-import { overlays, runCommand, useOverlays } from '../../shell/overlays.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop, hint } from '../../state/desktop.ts';
+import { overlays, runCommand, useOverlays } from '../../state/overlays.ts';
 import { fuzzy } from './fuzzy.ts';
 import './palette.css';
 

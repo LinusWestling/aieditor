@@ -1,8 +1,10 @@
 import { type AgentBackendInfo, type ApprovalMode, PROVIDERS, type ProviderId } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
 import { Modal } from '../../design/Modal.tsx';
+import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
+import { useDefaultMode } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { MODE_ORDER, MODES, openSettings, useDefaultMode } from './useSessions.ts';
+import { openSettings } from './useSessions.ts';
 
 export function ModePill({
   mode,

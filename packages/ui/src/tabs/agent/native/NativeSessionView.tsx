@@ -12,15 +12,15 @@ import { Dot } from '../../../design/Dot.tsx';
 import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
+import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
 import { usePermissions, useSessionActions, useTranscript } from '../../../domains/sessions/data.ts';
 import { failedPrompt, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
-import { XtermView } from '../../../features/terminal/XtermView.tsx';
-import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
+import { XtermView } from '../../../domains/terminal/XtermView.tsx';
+import { UsageStrip } from '../../../domains/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from '../Composer.tsx';
 import { YoloConfirm } from '../Modes.tsx';
 import { ActivityRail } from './ActivityRail.tsx';
-import { NativeAsk, useAttention } from './NativeAttention.tsx';
 import './native.css';
 
 /**
