@@ -76,11 +76,13 @@ export class LiveSessionRegistry implements SessionRegistry {
   #hub: ((s: SessionSummary) => HubLaunch | null) | null = null;
   #usage: ((s: SessionSummary, raw: unknown) => void) | null = null;
   #waiters = new Set<() => void>();
+  /** stopAll ran (quit): no CLI starts any more (D14). */
+  #stopping = false;
 
   constructor(deps: LiveRegistryDeps) {
     this.#deps = deps;
     this.#store = new SessionStore(deps.dataDir, deps.log);
-    this.#catalog = new BackendCatalog(deps.dataDir);
+    this.#catalog = new BackendCatalog(deps.dataDir, deps.log);
     this.#approvals = new Approvals(deps.bus);
     this.#delivery = new PromptDelivery({
       dataDir: deps.dataDir,
@@ -246,7 +248,11 @@ export class LiveSessionRegistry implements SessionRegistry {
         if (e.closing || e.summary.archived) return;
         this.#update(e, { state, statusLine });
       },
-      item: (op, item) => this.#item(e, op, item),
+      item: (op, item) => {
+        // Same as `state`: a stopped CLI's late output does not land in an archived or closing session.
+        if (e.closing || e.summary.archived) return;
+        this.#item(e, op, item);
+      },
       toolCall: (call: ToolCall) =>
         this.#deps.bus.emit('toolcall.updated', { ...call, sessionId: e.summary.id }),
       permission: (req) => this.#approvals.add({ ...req, sessionId: e.summary.id }),
@@ -351,6 +357,7 @@ export class LiveSessionRegistry implements SessionRegistry {
   /* ---------------- lifecycle ---------------- */
 
   async create(req: CreateSessionRequest): Promise<SessionSummary> {
+    if (this.#stopping) fail('conflict', 'the app is shutting down');
     const { backendId, mode, effort } = await this.#catalog.select(req, this.#deps.settings.get());
     const parent = req.parentId ? this.#entry(req.parentId) : undefined;
     const t = now();
@@ -386,7 +393,7 @@ export class LiveSessionRegistry implements SessionRegistry {
       this.#system(e, 'warn', 'This session runs in Yolo: no approval prompts.', 'yolo-on');
     if (req.prompt) {
       this.#item(e, 'append', { kind: 'user', id: randomUUID(), at: t, text: req.prompt, source: 'desktop' });
-      e.pendingPrompt = req.prompt;
+      e.pendingPrompts = [{ text: req.prompt, source: 'desktop' }];
     }
     this.#store.save(e, true);
     // Start in the background: the RPC returns at once and the UI follows session.* events.
@@ -396,6 +403,8 @@ export class LiveSessionRegistry implements SessionRegistry {
 
   /** Every backend start goes through here: `e.starting` is set while it runs and cleared when it settles. */
   #launch(e: Entry, resumeExternalId?: string, replayHistory = false): Promise<void> {
+    // Quitting: nothing starts (a prompt stays pending for the next run).
+    if (this.#stopping) return Promise.resolve();
     e.starting = this.#start(e, resumeExternalId, replayHistory).finally(() => {
       e.starting = undefined;
     });
@@ -429,8 +438,9 @@ export class LiveSessionRegistry implements SessionRegistry {
         },
         this.#sink(e),
       );
-      if (e.closing) {
-        await live.close();
+      // Archived, closed or quit while it started: that caller is waiting for this start, so stop it here.
+      if (e.closing || this.#stopping) {
+        await live.close().catch((err) => this.#deps.log.warn('close failed', { error: String(err) }));
         return;
       }
       e.live = live;
@@ -440,6 +450,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     } catch (err) {
       // Not delivered: keep hub messages for the next prompt or resume.
       this.#delivery.keepHeldHub(e);
+      if (e.closing || this.#stopping) return;
       const data =
         err instanceof RpcFailure ? (err.data as { code?: string; stderr?: string } | undefined) : undefined;
       const msg = err instanceof Error ? err.message : String(err);
@@ -544,8 +555,11 @@ export class LiveSessionRegistry implements SessionRegistry {
 
   async close(sessionId: string): Promise<void> {
     const e = this.#entry(sessionId);
-    for (const child of this.list({ parentId: sessionId })) await this.close(child.id).catch(() => {});
+    // Before any await: a start that settles meanwhile closes its own CLI (#start).
     e.closing = true;
+    for (const child of this.list({ parentId: sessionId })) await this.close(child.id).catch(() => {});
+    if (e.stopTimer) clearTimeout(e.stopTimer);
+    e.stopTimer = undefined;
     this.#delivery.stopRetry(e);
     this.#approvals.cancel(sessionId);
     const live = e.live;
@@ -572,12 +586,16 @@ export class LiveSessionRegistry implements SessionRegistry {
     this.#delivery.stopRetry(e);
     this.#approvals.cancel(sessionId);
     // CLI sub-agents have no process of their own: their root's CLI is stopped above or stays as is.
-    const live = e.live;
-    if (live) {
-      // `closing` keeps the exit from reading as a crash; the entry stays.
-      e.closing = true;
+    // `closing` keeps the exit from reading as a crash and makes a start under way close its CLI; the entry stays.
+    e.closing = true;
+    try {
+      await e.starting?.catch(() => {});
+      const live = e.live;
       e.live = undefined;
-      await live.close().catch((err) => this.#deps.log.warn('archive: close failed', { error: String(err) }));
+      await live
+        ?.close()
+        .catch((err) => this.#deps.log.warn('archive: close failed', { error: String(err) }));
+    } finally {
       e.closing = false;
     }
     this.#settleTools(e);
@@ -625,9 +643,11 @@ export class LiveSessionRegistry implements SessionRegistry {
   ): Promise<SessionSummary> {
     return new Promise((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
+      const onAbort = () => done(() => reject(new RpcFailure('conflict', 'aborted')));
       const done = (f: () => void) => {
         this.#waiters.delete(check);
         if (timer) clearTimeout(timer);
+        opts.signal?.removeEventListener('abort', onAbort);
         f();
       };
       const check = () => {
@@ -637,13 +657,11 @@ export class LiveSessionRegistry implements SessionRegistry {
       };
       if (opts.timeoutMs)
         timer = setTimeout(() => done(() => reject(new RpcFailure('conflict', 'timeout'))), opts.timeoutMs);
-      opts.signal?.addEventListener(
-        'abort',
-        () => done(() => reject(new RpcFailure('conflict', 'aborted'))),
-        {
-          once: true,
-        },
-      );
+      if (opts.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
       this.#waiters.add(check);
       check();
     });
@@ -756,11 +774,16 @@ export class LiveSessionRegistry implements SessionRegistry {
   /* ---------------- shutdown (D14) ---------------- */
 
   async stopAll(): Promise<void> {
-    const live = this.#store.all().filter((e) => e.live);
+    this.#stopping = true;
+    // Starts under way too: each closes its CLI when it settles (#start), and is awaited here.
+    const live = this.#store.all().filter((e) => e.live || e.starting);
     await Promise.all(
       live.map(async (e) => {
         e.closing = true;
         this.#delivery.stopRetry(e);
+        if (e.stopTimer) clearTimeout(e.stopTimer);
+        e.stopTimer = undefined;
+        await e.starting?.catch(() => {});
         await e.live?.close().catch(() => {});
         e.live = undefined;
         this.#settleTools(e);

@@ -13,6 +13,7 @@ import {
 } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
+import type { Logger } from '../../core/log.ts';
 import type { AgentBackend, EffortInfo } from '../agents/backend.ts';
 import { type CreateSessionRequest, defaultBackend } from './registry.ts';
 
@@ -32,15 +33,26 @@ export class BackendCatalog {
   #efforts = new Map<BackendId, EffortInfo>();
   #effortProbed = new Set<BackendId>();
   #modelsFile: string;
+  /** Writes of the models file, one after another (each writes the latest lists). */
+  #saving: Promise<void> = Promise.resolve();
+  #log: Logger;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, log: Logger) {
     this.#modelsFile = path.join(dataDir, 'agent-models.json');
+    this.#log = log;
   }
 
-  /** Model lists remembered from earlier runs. */
+  /** Model lists remembered from earlier runs. An unreadable cache is a cache miss, not a failed load. */
   async load(): Promise<void> {
-    const cached = await readJson<Partial<Record<BackendId, ModelOption[]>> | null>(this.#modelsFile, null);
-    for (const [b, list] of Object.entries(cached ?? {}))
+    const cached = await readJson<Partial<Record<BackendId, ModelOption[]>> | null>(
+      this.#modelsFile,
+      null,
+    ).catch((err) => {
+      this.#log.warn('ignoring unreadable model cache', { file: this.#modelsFile, error: String(err) });
+      return null;
+    });
+    if (!cached || typeof cached !== 'object') return;
+    for (const [b, list] of Object.entries(cached))
       if (Array.isArray(list)) this.#models.set(b as BackendId, list);
   }
 
@@ -64,7 +76,9 @@ export class BackendCatalog {
     const prev = this.#models.get(id);
     if (prev && JSON.stringify(prev) === JSON.stringify(list)) return;
     this.#models.set(id, list);
-    void writeJson(this.#modelsFile, Object.fromEntries(this.#models)).catch(() => {});
+    this.#saving = this.#saving
+      .then(() => writeJson(this.#modelsFile, Object.fromEntries(this.#models)))
+      .catch((err) => this.#log.warn('saving the model cache failed', { error: String(err) }));
   }
 
   /** The models a backend offers: cached, else probed once (ACP session/new), Claude native: its aliases. */
