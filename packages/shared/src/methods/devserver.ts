@@ -1,0 +1,37 @@
+/** Dev servers (D11, D16). */
+import { z } from 'zod';
+import type { DevServerConfig, DevServerState } from '../domain/system.ts';
+import { def } from './def.ts';
+import { repoId, repoOnly } from './schemas.ts';
+
+export const devserverMethods = {
+  'devserver.configs': def<DevServerConfig[]>()(repoOnly, 'device'),
+  'devserver.saveConfigs': def<DevServerConfig[]>()(
+    z
+      .object({
+        repoId,
+        configs: z.array(
+          z
+            .object({
+              id: z.string().min(1).max(64),
+              name: z.string().min(1).max(100),
+              command: z.string().min(1).max(2000),
+              cwd: z.string().max(4096).optional(),
+              port: z.number().int().min(1).max(65535),
+              env: z.record(z.string(), z.string()).optional(),
+              phone: z.boolean().optional(),
+            })
+            .strict(),
+        ),
+      })
+      .strict(),
+    'desktop',
+  ),
+  'devserver.state': def<DevServerState[]>()(repoOnly, 'device'),
+  'devserver.start': def<DevServerState>()(z.object({ repoId, configId: z.string() }).strict(), 'device'),
+  'devserver.stop': def<DevServerState>()(z.object({ repoId, configId: z.string() }).strict(), 'device'),
+  'devserver.logs': def<string>()(
+    z.object({ repoId, configId: z.string(), tail: z.number().int().max(10_000).optional() }).strict(),
+    'device',
+  ),
+} as const;

@@ -1,0 +1,127 @@
+/** Git (D10). */
+import { z } from 'zod';
+import type {
+  ConflictFile,
+  FileContent,
+  GitBranch,
+  GitCommit,
+  GitDiffFile,
+  GitMergePreview,
+  GitOpResult,
+  GitStash,
+  GitStatus,
+} from '../domain/git.ts';
+import { def } from './def.ts';
+import { gitRef, relPath, repoId, repoOnly } from './schemas.ts';
+
+const hunkSel = z.object({ path: relPath, hunkIds: z.array(z.string()).min(1) }).strict();
+
+export const gitMethods = {
+  'git.status': def<GitStatus>()(repoOnly, 'device'),
+  'git.diff': def<GitDiffFile[]>()(
+    z
+      .object({
+        repoId,
+        path: relPath.optional(),
+        staged: z.boolean().optional(),
+        /** Diff vs a base ref (cr-vsbase). */
+        base: gitRef.optional(),
+        contextLines: z.number().int().min(0).max(100).optional(),
+        /** Diff of one commit (or `stash@{n}`) against its first parent (cr-log, cr-stash). */
+        commit: gitRef.optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  'git.stage': def<GitOpResult>()(
+    z.object({ repoId, paths: z.array(relPath).optional(), hunks: z.array(hunkSel).optional() }).strict(),
+    'desktop',
+  ),
+  'git.unstage': def<GitOpResult>()(
+    z.object({ repoId, paths: z.array(relPath).optional(), hunks: z.array(hunkSel).optional() }).strict(),
+    'desktop',
+  ),
+  'git.discard': def<GitOpResult>()(
+    z.object({ repoId, paths: z.array(relPath).optional(), hunks: z.array(hunkSel).optional() }).strict(),
+    'desktop',
+  ),
+  'git.commit': def<GitOpResult>()(
+    z
+      .object({
+        repoId,
+        message: z.string().min(1).max(20_000),
+        /** Phone commit (NOTES §5 q5): commit all tracked changes instead of the staged set. */
+        all: z.boolean().optional(),
+        amend: z.boolean().optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  'git.fetch': def<GitOpResult>()(z.object({ repoId, remote: gitRef.optional() }).strict(), 'device'),
+  'git.pull': def<GitOpResult>()(z.object({ repoId, ffOnly: z.boolean().optional() }).strict(), 'desktop'),
+  'git.push': def<GitOpResult>()(
+    z.object({ repoId, setUpstream: z.boolean().optional(), remote: gitRef.optional() }).strict(),
+    'device',
+  ),
+  'git.branches': def<GitBranch[]>()(repoOnly, 'device'),
+  'git.checkout': def<GitOpResult>()(z.object({ repoId, ref: gitRef }).strict(), 'desktop'),
+  'git.branch.create': def<GitOpResult>()(
+    z.object({ repoId, name: gitRef, from: gitRef.optional(), checkout: z.boolean().optional() }).strict(),
+    'desktop',
+  ),
+  /** Delete a local branch. Without `force` git refuses a branch that is not merged (`git branch -d`). */
+  'git.branch.delete': def<GitOpResult>()(
+    z.object({ repoId, name: gitRef, force: z.boolean().optional() }).strict(),
+    'desktop',
+  ),
+  'git.log': def<GitCommit[]>()(
+    z
+      .object({
+        repoId,
+        ref: gitRef.optional(),
+        path: relPath.optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+        skip: z.number().int().min(0).optional(),
+        /** All branches instead of the current one (cr-log "All branches"). */
+        all: z.boolean().optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  'git.show': def<FileContent>()(z.object({ repoId, ref: gitRef, path: relPath }).strict(), 'device'),
+  'git.stash.list': def<GitStash[]>()(repoOnly, 'device'),
+  'git.stash.push': def<GitOpResult>()(
+    z
+      .object({ repoId, message: z.string().max(500).optional(), includeUntracked: z.boolean().optional() })
+      .strict(),
+    'desktop',
+  ),
+  'git.stash.pop': def<GitOpResult>()(
+    z.object({ repoId, index: z.number().int().min(0) }).strict(),
+    'desktop',
+  ),
+  'git.stash.apply': def<GitOpResult>()(
+    z.object({ repoId, index: z.number().int().min(0) }).strict(),
+    'desktop',
+  ),
+  'git.stash.drop': def<GitOpResult>()(
+    z.object({ repoId, index: z.number().int().min(0) }).strict(),
+    'desktop',
+  ),
+  'git.merge': def<GitOpResult>()(z.object({ repoId, ref: gitRef }).strict(), 'desktop'),
+  'git.merge.preview': def<GitMergePreview>()(z.object({ repoId, ref: gitRef }).strict(), 'desktop'),
+  'git.merge.abort': def<GitOpResult>()(repoOnly, 'desktop'),
+  'git.conflicts': def<ConflictFile[]>()(repoOnly, 'desktop'),
+  'git.resolve': def<GitOpResult>()(
+    z
+      .object({
+        repoId,
+        path: relPath,
+        content: z.string().max(10_000_000),
+        /** Resolve a modify/delete conflict by deleting the file (`content` is ignored). */
+        remove: z.boolean().optional(),
+      })
+      .strict(),
+    'desktop',
+  ),
+} as const;

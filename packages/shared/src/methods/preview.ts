@@ -1,0 +1,23 @@
+/** File preview (D11, D16). */
+import { z } from 'zod';
+import type { PreviewItem } from '../domain/system.ts';
+import { def } from './def.ts';
+import { relPath, repoId, repoOnly } from './schemas.ts';
+
+export const previewMethods = {
+  'preview.list': def<PreviewItem[]>()(repoOnly, 'device'),
+  /** Short-lived, path-scoped URL for the file viewer. */
+  'preview.url': def<{ url: string; expiresAt: string }>()(
+    z.object({ repoId, path: relPath }).strict(),
+    'device',
+  ),
+  /**
+   * Where does a file named by a `preview:` link live? Absolute paths are looked up as given; relative ones are
+   * tried in this repo, in repositories nested inside it, then in the other recent repos. `repoId` is set when the
+   * folder is a known repository (otherwise the desktop app opens it from `abs`).
+   */
+  'preview.locate': def<{ abs: string; repoId: string | null } | null>()(
+    z.object({ repoId, path: relPath }).strict(),
+    'device',
+  ),
+} as const;
