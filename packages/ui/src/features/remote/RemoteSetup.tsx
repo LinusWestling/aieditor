@@ -1,8 +1,10 @@
 import { APP_NAME, type RemoteProviderId, type RemoteSetupStep } from '@aieditor/shared';
 import { useState } from 'react';
+import { useAction } from '../../api/action.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { useProviders, useRemoteStatus } from './useRemote.ts';
+import './remote.css';
 
 type Choice = RemoteProviderId | 'none';
 
@@ -51,7 +53,7 @@ export function RemoteSetup({
   onSkip?: () => void;
   bare?: boolean;
 }) {
-  const { api, toast } = useApp();
+  const { api } = useApp();
   const status = useRemoteStatus();
   const providers = useProviders();
   const ts = providers.info.tailscale;
@@ -63,18 +65,14 @@ export function RemoteSetup({
   const [host, setHost] = useState('');
   const [email, setEmail] = useState('');
 
-  const enable = async (provider: RemoteProviderId) => {
-    try {
-      await api.call('remote.enable', {
-        provider,
-        ...(provider === 'cloudflare'
-          ? { hostname: host.trim(), ...(email.trim() ? { accessEmail: email.trim() } : {}) }
-          : {}),
-      });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
+  const [enable] = useAction(async (provider: RemoteProviderId) => {
+    await api.call('remote.enable', {
+      provider,
+      ...(provider === 'cloudflare'
+        ? { hostname: host.trim(), ...(email.trim() ? { accessEmail: email.trim() } : {}) }
+        : {}),
+    });
+  });
 
   const tsOn = status.provider === 'tailscale' && status.state === 'on';
   const cfOn = status.provider === 'cloudflare' && status.state === 'on';
@@ -93,16 +91,10 @@ export function RemoteSetup({
       return 'todo';
     };
     return (
-      <div
-        className="stack"
-        style={{ gap: 'var(--s3)', flex: 1, minHeight: 0 }}
-        data-testid="remote-setup-cf"
-      >
+      <div className="stack rsetup" data-testid="remote-setup-cf">
         <div>
           <div className={bare ? 'lg' : 'xxl'}>Cloudflare Tunnel + Access</div>
-          <div className="t2" style={{ marginTop: 4 }}>
-            Needs a domain whose DNS is on Cloudflare.
-          </div>
+          <div className="t2 sub">Needs a domain whose DNS is on Cloudflare.</div>
         </div>
         <label className="field">
           <span className="lbl">Hostname</span>
@@ -127,7 +119,7 @@ export function RemoteSetup({
             />
           </span>
         </label>
-        <div className="card pad stack" style={{ gap: 'var(--s2)' }}>
+        <div className="card pad stack">
           <Ck state={cf?.installed ? 'ok' : 'bad'}>
             <span className="mono">cloudflared</span>{' '}
             {cf?.installed ? `found${cf.version ? ` · ${cf.version}` : ''}` : 'not installed'}
@@ -143,23 +135,11 @@ export function RemoteSetup({
           </Ck>
         </div>
         {status.provider === 'cloudflare' && status.actionUrl && (
-          <div className="chip warn" style={{ alignSelf: 'flex-start' }}>
+          <div className="chip warn">
             Finish in your browser: <span className="mono xs ell">{status.actionUrl}</span>
           </div>
         )}
-        {failed && (
-          <div
-            className="chip bad"
-            style={{
-              alignSelf: 'flex-start',
-              whiteSpace: 'normal',
-              height: 'auto',
-              padding: 'var(--s2) var(--s3)',
-            }}
-          >
-            {status.error}
-          </div>
-        )}
+        {failed && <div className="chip bad fit">{status.error}</div>}
         {!cf?.installed && (
           <div className="t2 sm">
             Install <span className="mono">cloudflared</span> from Cloudflare’s site or your package manager,
@@ -170,7 +150,7 @@ export function RemoteSetup({
           </div>
         )}
         <div className="t3 sm">The tunnel stays closed until the Access test passes.</div>
-        <div className={bare ? 'row' : 'ft'} style={bare ? { justifyContent: 'flex-end' } : undefined}>
+        <div className={bare ? 'row end' : 'ft'}>
           <button type="button" className={`btn ghost${bare ? '' : ' lg'}`} onClick={() => setCfView(false)}>
             Back
           </button>
@@ -187,7 +167,7 @@ export function RemoteSetup({
               type="button"
               className={`btn pri${bare ? '' : ' lg'}`}
               disabled={!cf?.installed || !host.trim() || starting}
-              onClick={() => enable('cloudflare')}
+              onClick={() => void enable('cloudflare')}
             >
               {starting && status.provider === 'cloudflare' ? 'Setting up…' : failed ? 'Try again' : 'Set up'}
             </button>
@@ -197,16 +177,14 @@ export function RemoteSetup({
     );
   }
   return (
-    <div className="stack" style={{ gap: 'var(--s3)', flex: 1, minHeight: 0 }} data-testid="remote-setup">
+    <div className="stack rsetup" data-testid="remote-setup">
       {!bare && (
         <div>
           <div className="xxl">Reach it from your phone</div>
-          <div className="t2" style={{ marginTop: 4 }}>
-            Optional. Works only while {APP_NAME} is open on this computer.
-          </div>
+          <div className="t2 sub">Optional. Works only while {APP_NAME} is open on this computer.</div>
         </div>
       )}
-      <div className="stack" style={{ gap: 'var(--s3)', flex: 1, minHeight: 0 }}>
+      <div className="stack rsetup">
         {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
         <div
           className={`opt${choice === 'tailscale' ? ' on' : ''}`}
@@ -217,7 +195,7 @@ export function RemoteSetup({
           onKeyDown={(e) => e.key === ' ' && setChoice('tailscale')}
         >
           <span className={`radio${choice === 'tailscale' ? ' on' : ''}`} />
-          <div className="grow stack" style={{ gap: 6 }}>
+          <div className="grow stack">
             <div className="row">
               <b>Tailscale</b>
               <span className="chip">no domain needed</span>
@@ -306,7 +284,7 @@ export function RemoteSetup({
         </div>
       </div>
       {bare ? (
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <div className="row end">
           {choice === 'tailscale' && tsOn ? (
             <span className="chip ok">Remote access is on</span>
           ) : choice === 'tailscale' ? (
@@ -316,7 +294,7 @@ export function RemoteSetup({
                 type="button"
                 className="btn pri"
                 disabled={!ts.ready || !ts.httpsReady || starting}
-                onClick={() => enable('tailscale')}
+                onClick={() => void enable('tailscale')}
                 data-testid="remote-enable-ts"
               >
                 {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
@@ -344,7 +322,7 @@ export function RemoteSetup({
               type="button"
               className="btn pri lg"
               disabled={!ts?.ready || !ts.httpsReady || starting}
-              onClick={() => enable('tailscale')}
+              onClick={() => void enable('tailscale')}
               data-testid="remote-enable-ts"
             >
               {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on'}

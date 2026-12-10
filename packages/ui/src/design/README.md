@@ -8,7 +8,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 - `tokens.css` — colours, radii, spacing (`--s1` 4 · `--s1h` 6 · `--s2` 8 · `--s3` 12 · … `--s8` 32), type, provider hues (`--p-cl/cx/gm/km`), `--ok`/`--cold`.
 - `components.css` — wireframe classes (`.btn .chip .pop .it .veil .modal .tog .chk .seg .dot .glyph .empty .ph` …) and the utilities below.
 - `app.css` — app-shell layout and the phone breakpoints.
-- Utilities: `.bare` (unstyled button), `.rel`, `.min0`, `.gap-1/-1h/-2/-3`, `.mt-2`, `.scroll`, `.pre-wrap`, `.ttl.plain` (sans title in a mono card), `.glyph.l` (36px tile), `.modal.s/m/l/xl` (460/520/580/640 px).
+- Utilities: `.bare` (unstyled button), `.rel`, `.min0`, `.gap-1/-1h/-2/-3`, `.mt-2`, `.scroll`, `.pre-wrap`, `.ttl.plain` (sans title in a mono card), `.glyph.l` (36px tile), `.modal.s/m/l/xl` (460/520/580/640 px), `input.bare` (text cursor), `.veil.top`.
 - Inline `style` only for dynamic values (positions, `--v`, `--pc`).
 
 ## Components
@@ -19,7 +19,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `providerHue` / `providerVar` | Icon.tsx | Provider colour class (`cl`) / CSS value (`var(--p-cl)`) | `provider` |
 | `ProviderDot` | ProviderDot.tsx | Tiny hued provider dot (`.pdot`, styled in agent.css for now) | `provider` |
 | `Dot` | Dot.tsx | Status dot; decorative, say the state in text too | `tone: run\|wait\|done\|idle\|err\|warn\|ok\|cold` |
-| `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `testId?` |
+| `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `bare?` (children fill it, no header), `top?` (near the top, palette), `className?`, `testId?` |
 | `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |
 | `Popover` | Popover.tsx | `.pop` dropped under its trigger inside a `.rel` wrapper; pair with `usePopover` | `width`, `align?`, `maxHeight?`, `testId?` |
 | `PortalPopover` | Popover.tsx | Popover under an anchor, rendered in the app window so clipping panels can't cut it | `anchor`, `width`, `onClose`, `align?`, `testId?` |

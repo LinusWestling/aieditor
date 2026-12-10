@@ -3,7 +3,7 @@
 .qrbox{flex:none;width:196px;height:196px;padding:8px;background:#fff;border-radius:14px;display:flex}
 .qrbox svg{width:100%;height:100%;display:block}
 .qr-ph{width:100%;height:100%;border-radius:8px;background:#eef0f5}
-.rmodal{width:720px;max-height:calc(100% - 64px)}
+.rmodal{max-height:calc(100% - 64px)}
 .rmodal>.bd{overflow:auto}
 .rmodal .ft{display:flex;gap:var(--s2);justify-content:flex-end;margin-top:var(--s2)}
 .sh3{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s4)}
@@ -11,3 +11,27 @@
 .pill .n{font-size:var(--t-xs)}
 .chip.wrap{white-space:normal;height:auto;padding:var(--s1) var(--s3);line-height:1.4}
 .rmodal button.btn:disabled{opacity:.45;cursor:default;filter:saturate(.6)}
+.rmodal>.hd .ttl{display:flex;align-items:center;gap:var(--s2)}
+.rset{gap:var(--s2)}
+.rset>.sh3:first-child{margin-top:0}
+.rset>.opt{align-items:center}
+.rset>.card{overflow:hidden}
+.rset .tbl td.end{text-align:right}
+.rpair{gap:var(--s3)}
+.rpair.done{align-items:flex-start}
+.rpair .chip.warn,.rsetup .chip.warn,.rsetup .chip.bad.fit{align-self:flex-start}
+.rpair-main{gap:var(--s8);align-items:flex-start}
+.rpair-steps{gap:var(--s4)}
+.rpair-steps>.row{align-items:flex-start}
+.rpair-steps .stack{gap:var(--s2)}
+.rpair-code{font-size:22px;letter-spacing:.06em}
+.rpair-code.expired{text-decoration:line-through}
+.words .w{display:contents}
+.rsetup{gap:var(--s3);flex:1;min-height:0}
+.rsetup .sub{margin-top:4px}
+.rsetup .card.stack{gap:var(--s2)}
+.rsetup .chip.bad.fit{white-space:normal;height:auto;padding:var(--s2) var(--s3)}
+.rsetup .row.end{justify-content:flex-end}
+.rsetup .opt .stack{gap:6px}
+.rback{align-self:flex-start}
+.rsub{gap:var(--s3)}

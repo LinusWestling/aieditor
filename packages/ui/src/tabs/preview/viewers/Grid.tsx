@@ -18,16 +18,15 @@ export function Grid({ rows, filter }: { rows: string[][]; filter: string }) {
   }, [rows, filter, sort]);
   const cols = Math.max(header.length, ...rows.slice(1, 50).map((r) => r.length));
   return (
-    <div className="fill" style={{ overflow: 'auto' }}>
-      <table className="tbl mono" style={{ fontSize: 'var(--t-sm)' }} data-testid="pv-grid">
+    <div className="fill pv-scroll">
+      <table className="tbl mono pv-grid" data-testid="pv-grid">
         <thead>
           <tr>
-            <th style={{ width: 44 }}>#</th>
+            <th className="n">#</th>
             {Array.from({ length: cols }, (_, c) => (
               <th
                 // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
                 key={c}
-                style={{ cursor: 'pointer', userSelect: 'none' }}
                 onClick={() =>
                   setSort((s) =>
                     s?.col === c ? (s.dir === 1 ? { col: c, dir: -1 } : null) : { col: c, dir: 1 },
@@ -57,7 +56,7 @@ export function Grid({ rows, filter }: { rows: string[][]; filter: string }) {
         </tbody>
       </table>
       {body.length > MAX_ROWS && (
-        <div className="t3 xs" style={{ padding: 'var(--s3)' }}>
+        <div className="t3 xs pv-grid-more">
           Showing the first {MAX_ROWS} of {body.length} rows.
         </div>
       )}
@@ -67,13 +66,13 @@ export function Grid({ rows, filter }: { rows: string[][]; filter: string }) {
 
 export function GridFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <label className="in" style={{ width: 170, height: 26, minHeight: 26 }}>
+    <label className="in pv-find s">
       <Icon name="search" size="s" />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Filter rows…"
-        style={{ all: 'unset', flex: 1, minWidth: 0, fontSize: 'var(--t-xs)' }}
+        className="bare grow"
       />
     </label>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Empty } from '../../../design/layout.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import { parseCsv } from './csv.ts';
 import { Grid, GridFilter } from './Grid.tsx';
@@ -21,6 +22,6 @@ export function CsvViewer({ item, url, setTools }: ViewerProps) {
       </>,
     );
   }, [rows, filter, setTools]);
-  if (error) return <div className="empty t2">Could not load: {error}</div>;
+  if (error) return <Empty tone="t2">Could not load: {error}</Empty>;
   return <Grid rows={rows} filter={filter} />;
 }
