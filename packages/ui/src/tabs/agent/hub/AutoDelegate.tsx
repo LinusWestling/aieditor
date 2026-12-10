@@ -1,8 +1,12 @@
 import type { SessionSummary } from '@aieditor/shared';
-import { useRpc } from '../../../api/hooks.ts';
+import { attempt } from '../../../api/action.ts';
+import { IconButton, Segmented, Toggle } from '../../../design/controls.tsx';
+import { usePopover } from '../../../design/hooks/usePopover.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
-import { usePopover } from '../../../shell/usePopover.ts';
+import { Popover } from '../../../design/Popover.tsx';
+import { useSettings } from '../../../domains/settings/data.ts';
 import { useApp } from '../../../state/app.tsx';
+import './hub.css';
 import { liveHubChildren } from './useHub.ts';
 
 /**
@@ -25,30 +29,22 @@ export function AutoDelegateControl({
 }) {
   const { api, toast } = useApp();
   const pop = usePopover();
-  const settings = useRpc('settings.get', {});
-  const limits = settings.data?.hub ?? { maxDepth: 2, maxRunningChildren: 4 };
+  const { settings, patch } = useSettings();
+  const limits = settings?.hub ?? { maxDepth: 2, maxRunningChildren: 4 };
   const running = liveHubChildren(sessions, session.id, reported).length;
   const isDesktop = api.role === 'desktop';
 
-  const toggle = async () => {
-    try {
-      await api.call('hub.autoDelegate.set', { sessionId: session.id, enabled: !session.autoDelegate });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
-  const setLimit = async (key: 'maxDepth' | 'maxRunningChildren', v: number) => {
-    try {
-      await api.call('settings.set', { patch: { hub: { ...limits, [key]: v } } });
-      settings.reload();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
+  const toggle = () =>
+    void attempt(
+      () => api.call('hub.autoDelegate.set', { sessionId: session.id, enabled: !session.autoDelegate }),
+      toast,
+    );
+  const setLimit = (key: 'maxDepth' | 'maxRunningChildren', v: number) =>
+    void patch({ hub: { ...limits, [key]: v } });
   const atLimit = running >= limits.maxRunningChildren;
 
   return (
-    <div ref={pop.ref} style={{ position: 'relative', display: 'flex', gap: 'var(--s2)' }}>
+    <div ref={pop.ref} className="rel row">
       {session.autoDelegate && (
         <button type="button" className="chip ac" onClick={pop.toggle} data-testid="autodelegate-chip">
           <Icon name="hub" size="s" />
@@ -56,33 +52,22 @@ export function AutoDelegateControl({
         </button>
       )}
       {menuButton && (
-        <button type="button" className="btn icon sm ghost" title="Session menu" onClick={pop.toggle}>
-          <Icon name="more" />
-        </button>
+        <IconButton icon="more" label="Session menu" ghost className="sm" onClick={pop.toggle} />
       )}
       {pop.open && (
-        <div
-          className="pop"
-          style={{ right: 0, top: 30, width: 310, padding: 'var(--s4)', gap: 'var(--s3)' }}
-          data-testid="autodelegate-pop"
-        >
+        <Popover align="right" width={310} className="hub-auto-pop" testId="autodelegate-pop">
           <div className="row">
             <b>Auto-delegate</b>
             <span className="sp" />
-            <button
-              type="button"
-              className={`tog${session.autoDelegate ? ' on' : ''}`}
-              aria-pressed={session.autoDelegate}
-              aria-label="Auto-delegate"
-              onClick={toggle}
-            />
+            <Toggle on={session.autoDelegate} onChange={toggle} label="Auto-delegate" />
           </div>
           <div className="t2 sm">This session may start sessions without asking, within limits.</div>
-          <div className="stack" style={{ gap: 6 }}>
+          <div className="stack gap-1h">
             <div className="row sm">
               <span className="t2">Max depth</span>
               <span className="sp" />
-              <Seg
+              <Limit
+                label="Max depth"
                 values={[1, 2]}
                 value={limits.maxDepth}
                 disabled={!isDesktop}
@@ -92,7 +77,8 @@ export function AutoDelegateControl({
             <div className="row sm">
               <span className="t2">Max running children</span>
               <span className="sp" />
-              <Seg
+              <Limit
+                label="Max running children"
                 values={[2, 4, 6]}
                 value={limits.maxRunningChildren}
                 disabled={!isDesktop}
@@ -108,7 +94,7 @@ export function AutoDelegateControl({
             </div>
           </div>
           <hr className="d" />
-          <div className="row xs t2" style={{ gap: 6, alignItems: 'flex-start' }}>
+          <div className="row xs t2 gap-1h hub-auto-kimi">
             <Avatar provider="kimi" size="s" />
             <span>Kimi spawns always ask: its membership covers interactive use only.</span>
           </div>
@@ -116,39 +102,32 @@ export function AutoDelegateControl({
             Children never inherit auto-delegate. Their shell and network actions follow their own approval
             mode.
           </div>
-        </div>
+        </Popover>
       )}
     </div>
   );
 }
 
-function Seg({
+/** One limit as a segmented number choice; picking the current value does nothing. */
+function Limit({
+  label,
   values,
   value,
   disabled,
   onPick,
 }: {
+  label: string;
   values: number[];
   value: number;
   disabled?: boolean;
   onPick: (v: number) => void;
 }) {
   return (
-    <span className="seg">
-      {values.map((v) => (
-        // biome-ignore lint/a11y/useSemanticElements: the design system styles `.seg span` segments
-        <span
-          key={v}
-          role="button"
-          tabIndex={disabled ? -1 : 0}
-          aria-pressed={v === value}
-          aria-disabled={disabled}
-          className={v === value ? 'on' : ''}
-          onClick={() => !disabled && v !== value && onPick(v)}
-        >
-          {v}
-        </span>
-      ))}
-    </span>
+    <Segmented
+      ariaLabel={label}
+      value={String(value)}
+      options={values.map((v) => ({ value: String(v), label: v, disabled }))}
+      onChange={(v) => Number(v) !== value && onPick(Number(v))}
+    />
   );
 }

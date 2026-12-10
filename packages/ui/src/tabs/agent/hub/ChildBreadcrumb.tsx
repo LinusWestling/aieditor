@@ -15,12 +15,11 @@ export function ChildBreadcrumb({
   return (
     <button
       type="button"
-      className="acc"
-      style={{ cursor: 'pointer', background: 'none', border: 0, padding: 0, font: 'inherit' }}
+      className="bare"
       onClick={() => onOpenSession(session.parentId as string)}
       data-testid="child-breadcrumb"
     >
-      ↑ {parent?.title ?? 'parent session'}
+      <span className="acc">↑ {parent?.title ?? 'parent session'}</span>
     </button>
   );
 }

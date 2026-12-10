@@ -1,8 +1,9 @@
 import type { ChatImage } from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
+import { IconButton } from '../../../design/controls.tsx';
+import { useEscape } from '../../../design/hooks/useEscape.ts';
 import { Icon } from '../../../design/Icon.tsx';
 import { useApp } from '../../../state/app.tsx';
-import { useEscape } from '../useSessions.ts';
 
 /** Signed URL of an attached image; `retry` mints a new one (they expire after 30 min). */
 function useImageUrl(sessionId: string, imageId: string) {
@@ -99,9 +100,7 @@ function Lightbox({
           <Icon name="download" size="s" />
           Save
         </a>
-        <button type="button" className="btn icon sm ghost" title="Close" onClick={onClose}>
-          <Icon name="x" size="s" />
-        </button>
+        <IconButton icon="x" label="Close" size="s" ghost onClick={onClose} />
       </div>
       {url && <img src={url} alt={image.name} onError={retry} onClick={(e) => e.stopPropagation()} />}
     </div>

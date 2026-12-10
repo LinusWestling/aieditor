@@ -30,10 +30,14 @@ export function createEscapeStack() {
 
 const stack = createEscapeStack();
 
+/** An Escape for the layers: not the one that cancels an IME composition (e.g. in a filter box). */
+export const isLayerEscape = (e: Pick<KeyboardEvent, 'key' | 'isComposing'>): boolean =>
+  e.key === 'Escape' && !e.isComposing;
+
 // Capture phase, and the key stops here: with the terminal focused (native Claude) xterm would
 // otherwise swallow Escape and send it to the agent, interrupting its turn.
 const onKey = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape' || stack.size === 0) return;
+  if (!isLayerEscape(e) || stack.size === 0) return;
   e.stopPropagation();
   e.preventDefault();
   stack.handle(e.key);

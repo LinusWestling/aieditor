@@ -1,6 +1,7 @@
 import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/shared';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import { UserMessageStatus } from '../../../domains/sessions/components/UserMessageStatus.tsx';
 import { useSkills } from '../SlashMenu.tsx';
 import { skillNames } from '../slash.ts';
 import { ToolCard } from '../ToolCard.tsx';
@@ -132,28 +133,8 @@ function UserBubble({
       <div className="ag-bubble me" title={t.full}>
         <UserMessageText text={item.text} knownSkills={knownSkills} />
       </div>
-      {d === 'queued' ? (
-        <span className="ag-deliv" data-testid="msg-queued">
-          <Icon name="clock" size="s" />
-          Queued · sent when the step ends
-        </span>
-      ) : d === 'unconfirmed' ? (
-        <span className="ag-deliv warn-t">Delivery unconfirmed</span>
-      ) : d === 'not-sent' ? (
-        <span className="ag-deliv warn-t" data-testid="msg-not-sent">
-          <Icon name="warn" size="s" />
-          Not sent
-          {onUnsent && (
-            <>
-              <button type="button" className="btn sm" onClick={() => onUnsent(item.id, 'send')}>
-                Send now
-              </button>
-              <button type="button" className="btn sm ghost" onClick={() => onUnsent(item.id, 'discard')}>
-                Discard
-              </button>
-            </>
-          )}
-        </span>
+      {d === 'queued' || d === 'unconfirmed' || d === 'not-sent' ? (
+        <UserMessageStatus itemId={item.id} delivery={d} onUnsent={onUnsent} />
       ) : (
         <span className="ag-ts">
           {item.source === 'device' ? 'from phone · ' : ''}
@@ -251,7 +232,7 @@ function DefaultItem({
               {it.entries.filter((e) => e.status === 'completed').length}/{it.entries.length}
             </span>
           </div>
-          <div className="bd stack" style={{ gap: 4 }}>
+          <div className="bd stack gap-1">
             {it.entries.map((e, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: plan entries have no ids
               <div key={j} className="row sm ag-plan-row">

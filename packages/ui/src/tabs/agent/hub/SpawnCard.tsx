@@ -1,8 +1,12 @@
 import { PROVIDERS, type ProviderId, type SpawnRequest } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
+import { attempt, useAction } from '../../../api/action.ts';
+import { Checkbox, Toggle } from '../../../design/controls.tsx';
+import { usePopover } from '../../../design/hooks/usePopover.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
-import { usePopover } from '../../../shell/usePopover.ts';
+import { Popover } from '../../../design/Popover.tsx';
 import { useApp } from '../../../state/app.tsx';
+import './hub.css';
 import { providerStatus } from '../providerStatus.ts';
 import { useAgents } from '../useSessions.ts';
 
@@ -26,44 +30,35 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
   const [autoDelegate, setAutoDelegate] = useState(!!req.parentAutoDelegate);
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
   // Agent picker: closes on outside click and Escape.
   const pick = usePopover();
 
   useEffect(() => setAutoDelegate(!!req.parentAutoDelegate), [req.parentAutoDelegate]);
 
-  const respond = async (approve: boolean, extra: { note?: string; queue?: boolean } = {}) => {
-    setBusy(true);
-    try {
-      await api.call('hub.spawn.respond', {
-        requestId: req.id,
-        approve,
-        ...(approve
-          ? {
-              provider,
-              model: model.trim(),
-              effort: levels.includes(effort) ? effort : '',
-              worktree: ownWorktree ? ('new' as const) : ('parent' as const),
-              ...(task !== req.task ? { task } : {}),
-            }
-          : {}),
-        ...extra,
-      });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [respond, busy] = useAction((approve: boolean, extra: { note?: string; queue?: boolean } = {}) =>
+    api.call('hub.spawn.respond', {
+      requestId: req.id,
+      approve,
+      ...(approve
+        ? {
+            provider,
+            model: model.trim(),
+            effort: levels.includes(effort) ? effort : '',
+            worktree: ownWorktree ? ('new' as const) : ('parent' as const),
+            ...(task !== req.task ? { task } : {}),
+          }
+        : {}),
+      ...extra,
+    }),
+  );
   const toggleAuto = async () => {
     const next = !autoDelegate;
     setAutoDelegate(next);
-    try {
-      await api.call('hub.autoDelegate.set', { sessionId: req.parentSessionId, enabled: next });
-    } catch (e) {
-      setAutoDelegate(!next);
-      toast((e as Error).message, 'error');
-    }
+    const r = await attempt(
+      () => api.call('hub.autoDelegate.set', { sessionId: req.parentSessionId, enabled: next }),
+      toast,
+    );
+    if (!r.ok) setAutoDelegate(!next);
   };
 
   const parent = req.parentProvider ? PROVIDERS[req.parentProvider].label : 'An agent';
@@ -74,6 +69,8 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
   const maxKids = req.maxRunningChildren ?? 4;
   const maxDepth = req.maxDepth ?? 2;
   const footer = `${running} of ${maxKids} children · depth ${req.depth} of ${maxDepth}`;
+  // The phone stacks caption over control.
+  const field = phone ? 'field one' : 'field';
 
   if (limit && !queued && provider === req.provider && !kimi) {
     // ag-auto: auto-delegate never goes past the limit; the human decides.
@@ -87,7 +84,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
           <span className="sp" />
           <span className="chip mono">hub.spawn_session</span>
         </div>
-        <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+        <div className="bd stack gap-3">
           <div className="sm">
             {parent} asked to start{' '}
             <b>
@@ -141,7 +138,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
         )}
         {!phone && <span className="chip mono">hub.spawn_session</span>}
       </div>
-      <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+      <div className="bd stack gap-3">
         {kimi && (
           <div className="note-k" data-testid="kimi-note">
             <Icon name="lock" size="s" />
@@ -152,16 +149,13 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
           </div>
         )}
         {limit && !queued && !kimi && <div className="note-k">{req.reason}</div>}
-        <div className="field" style={phone ? { gridTemplateColumns: '1fr' } : undefined}>
-          <span className="lbl t2 sm" style={{ paddingTop: 5 }}>
-            Agent
-          </span>
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <div ref={pick.ref} style={{ position: 'relative' }}>
+        <div className={field}>
+          <span className="lbl t2 sm hub-lbl">Agent</span>
+          <div className="row wrap">
+            <div ref={pick.ref} className="rel">
               <button
                 type="button"
-                className="pill"
-                style={{ height: 28 }}
+                className="pill hub-pill"
                 onClick={() => pick.toggle()}
                 data-testid="spawn-agent"
               >
@@ -170,7 +164,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
                 <Icon name="cd" size="s" />
               </button>
               {pick.open && (
-                <div className="pop" style={{ top: 32, left: 0, width: 200 }}>
+                <Popover width={200}>
                   {PROVIDER_IDS.map((p) => (
                     <button
                       type="button"
@@ -185,12 +179,11 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
                       {PROVIDERS[p].label}
                     </button>
                   ))}
-                </div>
+                </Popover>
               )}
             </div>
             <input
-              className="in mono"
-              style={{ height: 28, width: 150 }}
+              className="in mono hub-in hub-model"
               placeholder="default model"
               value={model}
               onChange={(e) => setModel(e.target.value)}
@@ -198,8 +191,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
             />
             {levels.length > 0 && (
               <select
-                className="in"
-                style={{ height: 28 }}
+                className="in hub-in"
                 value={levels.includes(effort) ? effort : ''}
                 onChange={(e) => setEffort(e.target.value)}
                 aria-label="Effort"
@@ -216,10 +208,8 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
             {provider === req.provider && <span className="t3 xs">suggested by {parent}</span>}
           </div>
         </div>
-        <div className="field" style={phone ? { gridTemplateColumns: '1fr' } : undefined}>
-          <span className="lbl t2 sm" style={{ paddingTop: 5 }}>
-            Task
-          </span>
+        <div className={field}>
+          <span className="lbl t2 sm hub-lbl">Task</span>
           <textarea
             className="in ta"
             value={task}
@@ -229,18 +219,11 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
             data-testid="spawn-task"
           />
         </div>
-        <div className="field" style={phone ? { gridTemplateColumns: '1fr' } : undefined}>
-          <span className="lbl t2 sm" style={{ paddingTop: 3 }}>
-            Workspace
-          </span>
-          <label className="row sm" style={{ cursor: 'pointer' }}>
-            <button
-              type="button"
-              className={`chk${ownWorktree ? ' on' : ''}`}
-              aria-pressed={ownWorktree}
-              aria-label="Own worktree"
-              onClick={() => setOwnWorktree((o) => !o)}
-            />
+        <div className={field}>
+          <span className="lbl t2 sm hub-lbl at-chk">Workspace</span>
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control (a button) */}
+          <label className="row sm hub-chk-row">
+            <Checkbox on={ownWorktree} onChange={setOwnWorktree} label="Own worktree" />
             {ownWorktree ? 'Own worktree' : 'Same checkout as the parent'}
             {ownWorktree && (
               <span className="mono t3 ell">
@@ -251,16 +234,11 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
           </label>
         </div>
         {!kimi && !queued && (
-          <div
-            className="row"
-            style={{ padding: 'var(--s2) var(--s3)', borderRadius: 'var(--r2)', background: 'var(--hover)' }}
-          >
-            <button
-              type="button"
-              className={`tog${autoDelegate ? ' on' : ''}`}
-              aria-pressed={autoDelegate}
-              aria-label="Auto-delegate for this session"
-              onClick={toggleAuto}
+          <div className="row hub-auto">
+            <Toggle
+              on={autoDelegate}
+              onChange={() => void toggleAuto()}
+              label="Auto-delegate for this session"
             />
             <div>
               <div className="sm b">Auto-delegate for this session</div>
@@ -273,8 +251,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
         {noting && (
           <div className="row">
             <input
-              className="in"
-              style={{ flex: 1 }}
+              className="in grow"
               placeholder="Why not? The agent sees this note."
               value={note}
               // biome-ignore lint/a11y/noAutofocus: opened by the user's click on "Deny with note…"
@@ -332,11 +309,7 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
 export function TaskQuote({ text, max }: { text: string; max?: number }) {
   const shown = max && text.length > max ? `${text.slice(0, max)}…` : text;
   return (
-    <div
-      className="in ta sm"
-      style={{ whiteSpace: 'pre-wrap', minHeight: 0, wordBreak: 'break-word' }}
-      data-untrusted="true"
-    >
+    <div className="in ta sm hub-quote" data-untrusted="true">
       {shown}
     </div>
   );

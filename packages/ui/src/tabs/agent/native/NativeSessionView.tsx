@@ -2,27 +2,24 @@ import {
   type AgentBackendInfo,
   APP_NAME,
   type ApprovalMode,
-  type ChatItem,
-  type PermissionRequest,
   type SessionSummary,
   type TerminalInfo,
-  type ToolCall,
-  type ToolKind,
 } from '@aieditor/shared';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent } from '../../../api/hooks.ts';
+import { IconButton } from '../../../design/controls.tsx';
+import { Dot } from '../../../design/Dot.tsx';
+import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
-import {
-  failedPrompt,
-  sessionChangedFiles,
-  stateDot,
-  worktreeLabel,
-} from '../../../domains/sessions/logic.ts';
+import { Empty } from '../../../design/layout.tsx';
+import { usePermissions, useSessionActions, useTranscript } from '../../../domains/sessions/data.ts';
+import { failedPrompt, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
 import { XtermView } from '../../../features/terminal/XtermView.tsx';
 import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from '../Composer.tsx';
 import { YoloConfirm } from '../Modes.tsx';
+import { ActivityRail } from './ActivityRail.tsx';
 import { NativeAsk, useAttention } from './NativeAttention.tsx';
 import './native.css';
 
@@ -51,62 +48,35 @@ export function NativeSessionView({
   info?: AgentBackendInfo | undefined;
   onSelect?: (sessionId: string) => void;
 }) {
-  const { api, conn, setTab, toast } = useApp();
+  const { api, conn, setTab } = useApp();
   const desktop = api.role === 'desktop';
-  const [hidden, setHidden] = useState(() => readHidden());
-  const items = useItems(s.id);
+  const [hidden, setHidden] = usePref(HIDE_KEY, false, (raw) => raw === '1' || raw === 'true');
+  const { items } = useTranscript(s.id);
+  const actions = useSessionActions(s.id);
   const attention = useAttention(s.id);
   const composer = useRef<ComposerHandle>(null);
   const [yoloAsk, setYoloAsk] = useState(false);
   const termHost = useRef<HTMLDivElement>(null);
   const focusTerminal = () =>
     termHost.current?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')?.focus();
-  const send = async (text: string, images?: ComposerImage[]) => {
-    try {
-      await api.call('session.prompt', { sessionId: s.id, text, ...(images ? { images } : {}) });
-      return true;
-    } catch (e) {
-      toast((e as Error).message, 'error');
-      return false;
-    }
-  };
-  const stop = () =>
-    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+  const send = (text: string, images?: ComposerImage[]) => actions.prompt(text, images);
+  const stop = () => void actions.cancel();
   const setMode = async (m: ApprovalMode, confirmYolo = false) => {
     if (m === 'yolo' && !confirmYolo) return setYoloAsk(true);
-    try {
-      await api.call('session.setMode', {
-        sessionId: s.id,
-        mode: m,
-        ...(confirmYolo ? { confirmYolo } : {}),
-      });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
+    await actions.setMode(m, { confirmYolo });
   };
   const children = useMemo(() => sessions.filter((x) => x.parentId === s.id), [sessions, s.id]);
-  const perms = usePerms(useMemo(() => new Set([s.id, ...children.map((c) => c.id)]), [s.id, children]));
+  const perms = usePermissions(
+    useMemo(() => new Set([s.id, ...children.map((c) => c.id)]), [s.id, children]),
+  );
   const terminal = useSessionTerminal(desktop ? s : null);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(HIDE_KEY, hidden ? '1' : '0');
-    } catch {}
-  }, [hidden]);
-
-  const tools = useMemo(() => items.flatMap((it) => (it.kind === 'tool' ? [it.toolCall] : [])), [items]);
+  const tools = useMemo(() => toolCalls(items), [items]);
   const failed = useMemo(() => failedPrompt(items), [items]);
   const sideAnswer = items.findLast(
     (it) => it.kind === 'user' || (it.kind === 'system' && it.code === 'claude-side-answer'),
   );
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const resend = (text: string) =>
-    api.call('session.prompt', { sessionId: s.id, text }).catch((e: Error) => toast(e.message, 'error'));
-
-  const respond = (p: PermissionRequest, optionId: string) =>
-    api
-      .call('permission.respond', { requestId: p.id, optionId })
-      .catch((e: Error) => toast(e.message, 'error'));
 
   const where = s.worktreePath ? worktreeLabel(s.worktreePath) : '';
   const meta = ['native', s.model ?? 'default model', where].filter(Boolean).join(' · ');
@@ -122,45 +92,35 @@ export function NativeSessionView({
           {headerExtra}
           {modeControl}
           {desktop && (
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title={hidden ? 'Show activity' : 'Hide activity'}
+            <IconButton
+              icon="panel"
+              label={hidden ? 'Show activity' : 'Hide activity'}
+              size="s"
+              ghost
               aria-pressed={!hidden}
               data-testid="native-toggle-rail"
-              onClick={() => setHidden((h) => !h)}
-            >
-              <Icon name="panel" size="s" />
-            </button>
+              onClick={() => setHidden(!hidden)}
+            />
           )}
         </div>
         {failed && failed.id !== dismissed && (
           <div className="banner warn native-notice" role="alert" data-testid="native-notice">
             <Icon name="warn" size="s" />
-            <span className="ell" style={{ flex: 1 }}>
-              {failed.text}
-            </span>
+            <span className="ell native-notice-txt">{failed.text}</span>
             {failed.prompt !== undefined && (
               <button
                 type="button"
                 className="btn sm"
                 onClick={() => {
                   setDismissed(failed.id);
-                  void resend(failed.prompt as string);
+                  void actions.prompt(failed.prompt as string);
                 }}
               >
                 <Icon name="send" size="s" />
                 Send again
               </button>
             )}
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title="Dismiss"
-              onClick={() => setDismissed(failed.id)}
-            >
-              <Icon name="x" size="s" />
-            </button>
+            <IconButton icon="x" label="Dismiss" size="s" ghost onClick={() => setDismissed(failed.id)} />
           </div>
         )}
         <NativeAsk
@@ -171,10 +131,10 @@ export function NativeSessionView({
         />
         <div className="fill native-term" ref={termHost}>
           {!desktop ? (
-            <div className="empty t3 sm">
+            <Empty>
               <Icon name="monitor" />
               <span>Claude Code runs in a terminal on your desktop. Approvals and activity are below.</span>
-            </div>
+            </Empty>
           ) : terminal ? (
             <XtermView key={terminal.id} terminalId={terminal.id} autoFocus alwaysDark />
           ) : (
@@ -226,7 +186,7 @@ export function NativeSessionView({
         >
           {perms.length > 0 ? (
             <>
-              <span className="dot wait" />
+              <Dot tone="wait" />
               <span className="t3 xs native-vert">
                 {perms.length} approval{perms.length === 1 ? '' : 's'}
               </span>
@@ -245,7 +205,6 @@ export function NativeSessionView({
           perms={perms}
           subs={children}
           wide={!desktop}
-          onRespond={respond}
           onSelect={onSelect}
           onReview={() => setTab('review')}
         />
@@ -255,288 +214,27 @@ export function NativeSessionView({
 }
 
 const HIDE_KEY = `${APP_NAME}.native.hideRail`;
-function readHidden(): boolean {
-  try {
-    return localStorage.getItem(HIDE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function TermPlaceholder({ s, connected }: { s: SessionSummary; connected: boolean }) {
-  const { api, toast } = useApp();
+  const actions = useSessionActions(s.id);
   const ended = s.state === 'error' || s.state === 'stopped' || s.state === 'done';
-  if (!connected) return <div className="empty t3 sm">Reconnecting…</div>;
-  if (!ended) return <div className="empty t3 sm">Starting Claude Code…</div>;
+  if (!connected) return <Empty>Reconnecting…</Empty>;
+  if (!ended) return <Empty>Starting Claude Code…</Empty>;
   return (
-    <div className="empty t3 sm">
+    <Empty
+      action={
+        <button type="button" className="btn sm" onClick={() => void actions.retry()}>
+          <Icon name="refresh" size="s" />
+          Start again
+        </button>
+      }
+    >
       <span>Claude Code is not running{s.statusLine ? ` · ${s.statusLine}` : ''}.</span>
-      <button
-        type="button"
-        className="btn sm"
-        onClick={() =>
-          api.call('session.retry', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'))
-        }
-      >
-        <Icon name="refresh" size="s" />
-        Start again
-      </button>
-    </div>
-  );
-}
-
-/* ---------------- activity rail ---------------- */
-
-function ActivityRail({
-  s,
-  tools,
-  perms,
-  subs,
-  wide,
-  onRespond,
-  onSelect,
-  onReview,
-}: {
-  s: SessionSummary;
-  tools: ToolCall[];
-  perms: PermissionRequest[];
-  subs: SessionSummary[];
-  wide: boolean;
-  onRespond: (p: PermissionRequest, optionId: string) => void;
-  onSelect?: (id: string) => void;
-  onReview: () => void;
-}) {
-  const { api, toast } = useApp();
-  const now = tools.filter((t) => t.status === 'running' || t.status === 'pending');
-  const recent = tools.slice(-40).reverse();
-  const files = sessionChangedFiles(tools);
-  const lastRevertible = [...tools].reverse().find((t) => t.changes?.some((c) => c.revertible && c.patch));
-
-  const revert = async () => {
-    if (!lastRevertible) return;
-    const names = (lastRevertible.changes ?? []).map((c) => c.path).join(', ');
-    if (!window.confirm(`Revert Claude’s last edit to ${names}? Claude is told on its next turn.`)) return;
-    try {
-      await api.call('session.revertEdit', { sessionId: s.id, toolCallId: lastRevertible.id });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
-
-  return (
-    <aside className={`panel rail native-rail${wide ? ' wide' : ''}`} data-testid="native-rail">
-      <div className="ph">
-        <span className="cap">Activity</span>
-        <span className="sp" />
-        <span className="t3 xs">hooks + transcript</span>
-      </div>
-      <div className="fill">
-        <div className="list" style={{ gap: 'var(--s1)' }}>
-          {perms.map((p) => (
-            <ApprovalCard key={p.id} p={p} onRespond={onRespond} />
-          ))}
-          {now.length > 0 && (
-            <>
-              <div className="cap native-cap">Now</div>
-              {now.map((t) => (
-                <ToolRow key={t.id} t={t} />
-              ))}
-            </>
-          )}
-          <div className="cap native-cap">Tool calls</div>
-          {recent.length === 0 ? (
-            <div className="t3 xs native-none">Nothing yet. Type in the terminal to start.</div>
-          ) : (
-            recent.map((t) => <ToolRow key={t.id} t={t} />)
-          )}
-          {subs.length > 0 && (
-            <>
-              <div className="cap native-cap">Sub-agents</div>
-              {subs.map((c) => (
-                <button type="button" key={c.id} className="frow native-btn" onClick={() => onSelect?.(c.id)}>
-                  <span className={`dot ${stateDot(c.state)}`} />
-                  <span className="nm sm">{c.title}</span>
-                  {c.statusLine && <span className="t3 xs ell native-sl">{c.statusLine}</span>}
-                </button>
-              ))}
-            </>
-          )}
-          {files.length > 0 && (
-            <>
-              <div className="cap native-cap">Changed files</div>
-              {files.map((f) => (
-                <button
-                  type="button"
-                  key={f.path}
-                  className="frow native-btn"
-                  title="Open in Code review"
-                  onClick={onReview}
-                >
-                  <span className={`gst ${f.added ? 'A' : 'M'}`}>{f.added ? 'A' : 'M'}</span>
-                  <span className={`nm mono xs${f.reverted ? ' native-reverted' : ''}`}>{f.path}</span>
-                  {f.reverted ? (
-                    <span className="t3 xs">reverted</span>
-                  ) : (
-                    <span className="n">
-                      <span className="a">+{f.additions}</span> <span className="d">−{f.deletions}</span>
-                    </span>
-                  )}
-                </button>
-              ))}
-              <div className="row" style={{ padding: 'var(--s2)', gap: 'var(--s2)' }}>
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={!lastRevertible}
-                  title={
-                    lastRevertible
-                      ? 'Revert Claude’s last edit'
-                      : 'Nothing to revert from here: use Code review'
-                  }
-                  onClick={revert}
-                >
-                  <Icon name="undo" size="s" />
-                  Revert
-                </button>
-                <button type="button" className="btn sm" onClick={onReview}>
-                  Review
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </aside>
-  );
-}
-
-function ApprovalCard({
-  p,
-  onRespond,
-}: {
-  p: PermissionRequest;
-  onRespond: (p: PermissionRequest, optionId: string) => void;
-}) {
-  const allow =
-    p.options.find((o) => o.kind === 'allow_once') ?? p.options.find((o) => o.kind.startsWith('allow'));
-  const deny =
-    p.options.find((o) => o.kind === 'reject_once') ?? p.options.find((o) => o.kind.startsWith('reject'));
-  const what = p.detail.command ?? p.detail.url ?? p.detail.paths?.join(', ') ?? p.detail.tool ?? '';
-  return (
-    <div className="tc ask native-ask" data-testid="native-approval">
-      <div className="h">
-        <span className="dot wait" />
-        <span className="ttl">{p.title || 'Approval needed'}</span>
-        {p.agentId && <span className="t3 xs">sub-agent</span>}
-      </div>
-      {what && <div className="cmd">{what}</div>}
-      <div className="bd acts" style={{ borderTop: 0 }}>
-        {allow && (
-          <button type="button" className="btn pri sm" onClick={() => onRespond(p, allow.id)}>
-            Allow once
-          </button>
-        )}
-        {deny && (
-          <button type="button" className="btn sm" onClick={() => onRespond(p, deny.id)}>
-            Deny
-          </button>
-        )}
-        <span className="t3 xs">answers Claude’s own prompt</span>
-      </div>
-    </div>
-  );
-}
-
-const KIND_LABEL: Record<ToolKind, [string, string]> = {
-  read: ['read', 'read'],
-  edit: ['edit', 'edit'],
-  delete: ['edit', 'delete'],
-  move: ['edit', 'move'],
-  search: ['search', 'search'],
-  execute: ['term', 'shell'],
-  think: ['agent', 'think'],
-  fetch: ['globe', 'fetch'],
-  hub: ['hub', 'hub'],
-  agent: ['agent', 'agent'],
-  other: ['more', 'tool'],
-};
-
-function ToolRow({ t }: { t: ToolCall }) {
-  const [icon, label] = KIND_LABEL[t.kind] ?? KIND_LABEL.other;
-  const dot =
-    t.status === 'awaiting-permission'
-      ? 'wait'
-      : t.status === 'running' || t.status === 'pending'
-        ? 'run'
-        : t.status === 'failed'
-          ? 'err'
-          : 'done';
-  const ch = t.changes?.[0];
-  return (
-    <div className="frow native-tool" title={t.title}>
-      <span className={`dot ${dot}`} />
-      <span className="kind">
-        <Icon name={icon} />
-        {label}
-      </span>
-      <span className="nm mono xs">{t.title}</span>
-      {ch && (
-        <span className="n">
-          <span className="a">+{ch.additions}</span> <span className="d">−{ch.deletions}</span>
-        </span>
-      )}
-    </div>
+    </Empty>
   );
 }
 
 /* ---------------- data ---------------- */
-
-function useItems(sessionId: string): ChatItem[] {
-  const { api, conn } = useApp();
-  const [items, setItems] = useState<ChatItem[]>([]);
-  useEffect(() => {
-    setItems([]);
-    if (conn !== 'open') return;
-    let live = true;
-    api.call('session.get', { sessionId }).then(
-      (r) => live && setItems(r.items),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn, sessionId]);
-  useEvent('session.item', (ev) => {
-    if (ev.sessionId !== sessionId) return;
-    setItems((cur) => {
-      const i = cur.findIndex((x) => x.id === ev.item.id);
-      if (i < 0) return [...cur, ev.item];
-      const next = cur.slice();
-      next[i] = ev.item;
-      return next;
-    });
-  });
-  return items;
-}
-
-function usePerms(ids: Set<string>): PermissionRequest[] {
-  const { api, conn } = useApp();
-  const [all, setAll] = useState<PermissionRequest[]>([]);
-  useEffect(() => {
-    if (conn !== 'open') return;
-    let live = true;
-    api.call('permission.list', {}).then(
-      (p) => live && setAll(p),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, conn]);
-  useEvent('permission.requested', (p) => setAll((l) => [...l.filter((x) => x.id !== p.id), p]));
-  useEvent('permission.resolved', (r) => setAll((l) => l.filter((x) => x.id !== r.requestId)));
-  return useMemo(() => all.filter((p) => ids.has(p.sessionId)), [all, ids]);
-}
 
 /** The PTY of this session; a restart (mode switch, Start again) opens a new one. */
 function useSessionTerminal(s: SessionSummary | null): TerminalInfo | null {

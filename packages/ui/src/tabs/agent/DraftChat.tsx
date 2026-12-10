@@ -199,7 +199,7 @@ export function DraftChat({
   };
 
   return (
-    <section className="panel grow ag-main ag-draft" style={{ position: 'relative' }} data-testid="agent-tab">
+    <section className="panel grow ag-main ag-draft rel" data-testid="agent-tab">
       <div className="ag-draft-hero">
         <div className="ag-draft-h">What should we work on?</div>
         {!repo && <div className="t3 sm">Open a repository first</div>}
