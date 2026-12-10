@@ -134,13 +134,3 @@ export const SESSION_STATE_LABEL: Record<SessionState, string> = {
   error: 'Error',
   stopped: 'Stopped',
 };
-
-export const SESSION_STATE_DOT: Record<SessionState, string> = {
-  starting: 'run',
-  running: 'run',
-  waiting: 'wait',
-  idle: 'idle',
-  done: 'done',
-  error: 'err',
-  stopped: 'done',
-};

@@ -168,7 +168,14 @@ export function ReviewMain({
               : 'This file was deleted: nothing to edit.'}
           </Empty>
         );
-      return <EditorPane key={editPath} path={editPath} onDirty={onDirty} onSaved={onFilesChanged} />;
+      return (
+        <EditorPane
+          key={`${repo.id}:${editPath}`}
+          path={editPath}
+          onDirty={onDirty}
+          onSaved={onFilesChanged}
+        />
+      );
     }
     if (status.clean && sidebar === 'changes') {
       return (

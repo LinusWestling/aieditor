@@ -1,8 +1,11 @@
-/** Last path segment; a directory entry (`app/`) keeps its trailing slash so it never reads as empty. */
+/**
+ * Last path segment, on either separator (Windows, D19); a directory entry (`app/`) keeps its trailing slash so it
+ * never reads as empty.
+ */
 export const baseName = (p: string): string => {
-  const dir = p.endsWith('/');
+  const dir = /[\\/]$/.test(p);
   const t = dir ? p.slice(0, -1) : p;
-  return t.slice(t.lastIndexOf('/') + 1) + (dir ? '/' : '');
+  return t.slice(Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\')) + 1) + (dir ? p.slice(-1) : '');
 };
 
 /** Parent folder of a repo-relative path; `.` at the top. */
