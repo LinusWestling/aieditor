@@ -1,4 +1,5 @@
 import type { GitStatus } from '@aieditor/shared';
+import { usePopover } from '../design/hooks/usePopover.ts';
 import { Icon } from '../design/Icon.tsx';
 import { PaletteButton } from '../features/palette/Palette.tsx';
 import { RemotePill } from '../features/remote/RemotePill.tsx';
@@ -10,7 +11,6 @@ import { overlays, useOverlays } from './overlays.ts';
 import { ProfileMenu } from './ProfileMenu.tsx';
 import { UpdateChip } from './Prompts.tsx';
 import { RepoSwitcher } from './RepoSwitcher.tsx';
-import { usePopover } from './usePopover.ts';
 
 /** The shell's top bar (sh-* screens): repo + branch, the 3 tabs, palette, terminal, remote, profile. */
 export function TopBar({ status }: { status: GitStatus | undefined }) {
@@ -29,7 +29,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
   return (
     <div className="top">
       <div className="l">
-        <div ref={switcher.ref} style={{ position: 'relative' }}>
+        <div ref={switcher.ref} className="rel">
           <button
             type="button"
             className="pill"
@@ -72,7 +72,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
         <PaletteButton />
         <TerminalButton />
         <RemotePill />
-        <div ref={profile.ref} style={{ position: 'relative' }}>
+        <div ref={profile.ref} className="rel">
           <button
             type="button"
             className={`me-btn${warn ? ' warn' : ''}`}

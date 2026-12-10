@@ -1,51 +1,19 @@
-import { APP_NAME, type InstructionFileInfo, type SkillInfo } from '@aieditor/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { APP_NAME, type InstructionFileInfo } from '@aieditor/shared';
+import { useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { Modal } from '../../design/Modal.tsx';
+import { skillKey, useInstructions, useSkills } from '../../domains/agents/knowledge/data.ts';
 import { useApp } from '../../state/app.tsx';
 
 /** st-skills (D26): one shared skills folder, a link per skill for Claude, `allowed-tools` flagged, AGENTS.md canonical. */
 export function SkillsSettings() {
-  const { api, repo, toast } = useApp();
-  const [skills, setSkills] = useState<SkillInfo[] | undefined>();
-  const [files, setFiles] = useState<InstructionFileInfo[] | undefined>();
-  const [err, setErr] = useState<string | undefined>();
+  const { repo } = useApp();
+  const { skills, error, link, busy } = useSkills(repo?.id);
+  const { files, fix } = useInstructions(repo?.id);
   const [preview, setPreview] = useState<InstructionFileInfo | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setSkills(await api.call('skills.list', repo ? { repoId: repo.id } : {}));
-      setErr(undefined);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    if (repo) api.call('skills.instructions', { repoId: repo.id }).then(setFiles, () => setFiles(undefined));
-  }, [api, repo]);
-  useEffect(() => void load(), [load]);
-
-  const link = async (s: SkillInfo, on: boolean) => {
-    setBusy(`${s.scope}:${s.name}`);
-    try {
-      setSkills(
-        await api.call(on ? 'skills.link' : 'skills.unlink', {
-          repoId: repo?.id,
-          name: s.name,
-          scope: s.scope,
-        }),
-      );
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-    setBusy(null);
-  };
   const applyFix = async (f: InstructionFileInfo) => {
-    if (!repo || f.file === 'AGENTS.md') return;
-    try {
-      setFiles(await api.call('skills.instructions.fix', { repoId: repo.id, file: f.file }));
-      toast(`Updated ${f.file}`);
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
+    await fix(f);
     setPreview(null);
   };
 
@@ -55,8 +23,8 @@ export function SkillsSettings() {
         <span className="chip mono">user · ~/.agents/skills</span>
         {repo && <span className="chip mono">repo · {repo.name}/.agents/skills</span>}
       </div>
-      {err && <div className="note-k">{err}</div>}
-      <div className="card" style={{ overflowX: 'auto' }}>
+      {error && <div className="note-k">{error.message}</div>}
+      <div className="card scroll-x">
         <table className="tbl" data-testid="skills-table">
           <thead>
             <tr>
@@ -94,7 +62,7 @@ export function SkillsSettings() {
               </tr>
             )}
             {skills?.map((s) => (
-              <tr key={`${s.scope}:${s.source ?? ''}:${s.plugin ?? ''}:${s.name}`} data-skill={s.name}>
+              <tr key={skillKey(s)} data-skill={s.name}>
                 <td className="mono" title={s.description}>
                   {s.name}
                 </td>
@@ -105,12 +73,12 @@ export function SkillsSettings() {
                   ) : s.source ? (
                     <span className="t3">{s.source === 'plugin' ? `plugin ${s.plugin}` : 'Claude only'}</span>
                   ) : s.claude === 'linked' ? (
-                    <span className="row" style={{ gap: 6 }}>
+                    <span className="row gap-1h">
                       linked
                       <button
                         type="button"
                         className="btn sm ghost"
-                        disabled={busy === `${s.scope}:${s.name}`}
+                        disabled={busy}
                         onClick={() => link(s, false)}
                       >
                         Unlink
@@ -125,12 +93,7 @@ export function SkillsSettings() {
                       name taken
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={busy === `${s.scope}:${s.name}`}
-                      onClick={() => link(s, true)}
-                    >
+                    <button type="button" className="btn sm" disabled={busy} onClick={() => link(s, true)}>
                       <Icon name="link" size="s" />
                       Link
                     </button>
@@ -140,7 +103,7 @@ export function SkillsSettings() {
                 <td className="t2">reads</td>
                 <td className="t2">reads</td>
                 <td>
-                  <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                  <span className="row gap-1 wrap">
                     {s.allowedTools && s.allowedTools.length > 0 && (
                       <span className="chip warn" title={`allowed-tools: ${s.allowedTools.join(', ')}`}>
                         <Icon name="warn" size="s" />
@@ -198,27 +161,25 @@ export function SkillsSettings() {
         {APP_NAME} only writes these files, or a CLI’s config, after showing you the change.
       </div>
       {preview && (
-        <div className="veil" data-testid="instr-preview">
-          <div className="modal" style={{ width: 560 }}>
-            <div className="hd">
-              <span className="ttl">Change {preview.file}</span>
-            </div>
-            <div className="bd">
-              <pre className="out mono xs" style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
-                {preview.fix}
-              </pre>
-              <div className="t3 xs">This edits the repository’s own file, not any CLI’s configuration.</div>
-            </div>
-            <div className="ft">
+        <Modal
+          title={`Change ${preview.file}`}
+          width={560}
+          onClose={() => setPreview(null)}
+          testId="instr-preview"
+          footer={
+            <>
               <button type="button" className="btn" onClick={() => setPreview(null)}>
                 Cancel
               </button>
-              <button type="button" className="btn pri" onClick={() => applyFix(preview)}>
+              <button type="button" className="btn pri" onClick={() => void applyFix(preview)}>
                 Apply
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <pre className="out mono xs pre-wrap m0">{preview.fix}</pre>
+          <div className="t3 xs">This edits the repository’s own file, not any CLI’s configuration.</div>
+        </Modal>
       )}
     </>
   );

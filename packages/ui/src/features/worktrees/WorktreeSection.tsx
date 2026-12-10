@@ -34,7 +34,7 @@ export function WorktreeSection({ repo, onClose }: { repo: RepoInfo; onClose: ()
             }}
           >
             <Icon name="wt" size="s" />
-            <span className="mono sm ell" style={{ minWidth: 0 }} title={w.branch ?? undefined}>
+            <span className="mono sm ell min0" title={w.branch ?? undefined}>
               {w.isMain ? 'main checkout' : (w.branch ?? 'detached')}
             </span>
             <span className="sp" />

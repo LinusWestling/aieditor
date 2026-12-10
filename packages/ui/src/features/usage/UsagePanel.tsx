@@ -1,13 +1,16 @@
 import { APP_NAME, PROVIDERS, type ProviderId, type ProviderUsage } from '@aieditor/shared';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Icon } from '../../design/Icon.tsx';
-import { useApp } from '../../state/app.tsx';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { IconButton, Toggle } from '../../design/controls.tsx';
+import { Dot } from '../../design/Dot.tsx';
+import { Avatar, Icon, providerVar } from '../../design/Icon.tsx';
+import { Meter } from '../../design/Meter.tsx';
+import { useSettings } from '../../domains/settings/data.ts';
 import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
 import { type CacheInfo, fmtCache, fmtTtl, type PlanProgress } from './statusbar.ts';
 import { useUsage } from './useUsage.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
-const PCOLOR: Record<ProviderId, string> = { claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' };
 
 const loginLabel = (u: ProviderUsage | undefined): string => {
   if (!u) return 'not detected';
@@ -22,39 +25,6 @@ const loginLabel = (u: ProviderUsage | undefined): string => {
   if (status === 'signed-out') return 'not signed in';
   return 'login unknown';
 };
-
-export function Meter({
-  label,
-  pct,
-  resets,
-  provider,
-}: {
-  label: string;
-  pct: number | null;
-  resets?: string;
-  provider: ProviderId;
-}) {
-  if (pct === null)
-    return (
-      <div className="mline">
-        <span>{label}</span>
-        <span className="meter na" />
-        <b className="t3">n/a</b>
-        <span className="rs">not reported</span>
-      </div>
-    );
-  return (
-    <div className="mline">
-      <span>{label}</span>
-      <span
-        className={`meter ${pct >= 90 ? 'warn' : 'p'}`}
-        style={{ ['--v' as string]: `${pct}%`, ['--pc' as string]: `var(--p-${PCOLOR[provider]})` }}
-      />
-      <b>{roundPct(pct)}%</b>
-      <span className="rs">{resets ? `↻ ${fmtReset(resets)}` : ''}</span>
-    </div>
-  );
-}
 
 /** "Max plan · signed in"; the method is dropped when the plan label already says it ("Gemini CLI · API key"). */
 function loginLine(u?: ProviderUsage): string {
@@ -76,7 +46,7 @@ function ProviderCard({
   active: boolean;
   sessionId?: string;
   /** This session's live cache countdown and its actions (the active card only). */
-  live?: { cache: CacheInfo | null; actions: React.ReactNode };
+  live?: { cache: CacheInfo | null; actions: ReactNode };
 }) {
   const sess = sessionId ? u?.bySession?.[sessionId] : undefined;
   // Other providers show their latest session's context (labelled), so a card is never blank.
@@ -87,34 +57,31 @@ function ProviderCard({
   const reported = windows.filter((w) => w.usedPct !== null);
   return (
     <div
-      className="card pad stack"
-      style={{ gap: 6, ...(active ? { boxShadow: 'var(--sel-ring)', borderColor: 'var(--ac-line)' } : {}) }}
+      className={`card pad stack gap-1h${active ? ' us-active' : ''}`}
       data-testid={`usage-card-${provider}`}
     >
       <div className="row">
         <Avatar provider={provider} size="l" />
-        <div className="grow" style={{ minWidth: 0 }}>
+        <div className="grow">
           <div className="row">
             <b className="sm">{PROVIDERS[provider].label}</b>
-            {active && (
-              <span className="chip ac" style={{ height: 18 }}>
-                this session
-              </span>
-            )}
-            {u?.limitHit && (
-              <span className="chip bad" style={{ height: 18 }}>
-                limit hit
-              </span>
-            )}
+            {active && <span className="chip ac us-chip">this session</span>}
+            {u?.limitHit && <span className="chip bad us-chip">limit hit</span>}
           </div>
           <div className="t3 xs ell">{loginLine(u)}</div>
         </div>
       </div>
       {reported.map((w) => (
-        <Meter key={w.id} label={w.label} pct={w.usedPct} resets={w.resetsAt} provider={provider} />
+        <Meter
+          key={w.id}
+          label={w.label}
+          pct={w.usedPct}
+          resetLabel={w.resetsAt ? fmtReset(w.resetsAt) : undefined}
+          provider={provider}
+        />
       ))}
       {u?.spend && (
-        <div className="row xs t2" style={{ marginTop: 2 }}>
+        <div className="row xs t2 us-mt">
           <Icon name="key" size="s" />
           {[
             u.spend.session !== undefined && `${fmtMoney(u.spend.session, u.spend.currency)} this session`,
@@ -133,7 +100,7 @@ function ProviderCard({
             className="meter p"
             style={{
               ['--v' as string]: `${Math.min(100, (u.spend.month / u.spend.budget) * 100)}%`,
-              ['--pc' as string]: `var(--p-${PCOLOR[provider]})`,
+              ['--pc' as string]: providerVar(provider),
             }}
           />
           <b>{roundPct((u.spend.month / u.spend.budget) * 100)}%</b>
@@ -155,8 +122,8 @@ function ProviderCard({
         </div>
       )}
       {cache && (
-        <div className="row xs t2" style={{ marginTop: 2 }}>
-          <span className={`dot ${(live?.cache?.state ?? cache) === 'warm' ? 'ok' : 'cold'}`} />
+        <div className="row xs t2 us-mt">
+          <Dot tone={(live?.cache?.state ?? cache) === 'warm' ? 'ok' : 'cold'} />
           cache {live?.cache?.state ?? cache}
           {live?.cache?.state === 'warm' && (
             <span className="t3">
@@ -172,16 +139,12 @@ function ProviderCard({
       )}
       {live?.actions}
       {(!u?.available || !ctx) && reported.length === 0 && !u?.spend && !cache && (
-        <div className="t3 xs" style={{ marginTop: 2 }}>
+        <div className="t3 xs us-mt">
           {u?.unavailableReason ??
             `${PROVIDERS[provider].label} reports no usage or limits. Shown as n/a rather than estimated.`}
         </div>
       )}
-      {u?.limitHit?.message && (
-        <div className="out mono xs t2" style={{ whiteSpace: 'pre-wrap' }}>
-          {u.limitHit.message}
-        </div>
-      )}
+      {u?.limitHit?.message && <div className="out mono xs t2 pre-wrap">{u.limitHit.message}</div>}
     </div>
   );
 }
@@ -208,21 +171,15 @@ export function UsagePanel({
   onHandoff?: (() => void) | undefined;
 }) {
   const { usage, settings, refresh } = useUsage();
-  const { api, toast } = useApp();
-  const [busy, setBusy] = useState(false);
+  const { patch } = useSettings();
+  const [reload, busy] = useAction(refresh);
   const warn = settings?.usageWarnPct ?? 90;
   const newest = usage
     .map((u) => u.updatedAt)
     .sort()
     .pop();
   const order = [activeProvider, ...ORDER.filter((p) => p !== activeProvider)];
-  const setWarn = async (on: boolean) => {
-    try {
-      await api.call('settings.set', { patch: { usageWarnPct: on ? 90 : 100 } });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
-  };
+  const setWarn = (on: boolean) => void patch({ usageWarnPct: on ? 90 : 100 });
   // The panel opens upward from the strip: never taller than the room above it.
   const ref = useRef<HTMLDivElement>(null);
   const [maxH, setMaxH] = useState<number | undefined>();
@@ -236,46 +193,20 @@ export function UsagePanel({
     return () => window.removeEventListener('resize', fit);
   }, []);
   return (
-    <div
-      ref={ref}
-      className="pop"
-      style={{
-        left: 0,
-        right: 0,
-        bottom: 'calc(100% + 8px)',
-        padding: 'var(--s4)',
-        gap: 'var(--s3)',
-        maxHeight: maxH,
-        overflowY: 'auto',
-        // Opaque: the chat's own cards and hints sit right behind it.
-        background: 'var(--us-bg)',
-      }}
-      data-testid="usage-panel"
-    >
+    <div ref={ref} className="pop us-panel" style={{ maxHeight: maxH }} data-testid="usage-panel">
       <div className="row">
         <b>Usage across providers</b>
         <span className="t3 xs">as each CLI reports it{newest ? ` · updated ${fmtAgo(newest)}` : ''}</span>
         <span className="sp" />
-        <button
-          type="button"
-          className="btn icon sm ghost"
-          title="Refresh"
+        <IconButton
+          icon="refresh"
+          label="Refresh"
+          size="s"
+          ghost
           disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await refresh();
-            } catch (e) {
-              toast((e as Error).message, 'error');
-            }
-            setBusy(false);
-          }}
-        >
-          <Icon name="refresh" size="s" />
-        </button>
-        <button type="button" className="btn icon sm ghost" title="Close" onClick={onClose}>
-          <Icon name="cd" size="s" />
-        </button>
+          onClick={() => void reload()}
+        />
+        <IconButton icon="cd" label="Close" size="s" ghost onClick={onClose} />
       </div>
       {plan && (
         <div className="sb-plan" data-testid="plan-steps">
@@ -299,13 +230,7 @@ export function UsagePanel({
           </ol>
         </div>
       )}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
-          gap: 'var(--s3)',
-        }}
-      >
+      <div className="us-grid">
         {order.map((p) => (
           <ProviderCard
             key={p}
@@ -319,7 +244,7 @@ export function UsagePanel({
                     cache: cache ?? null,
                     actions:
                       onCompact || onHandoff ? (
-                        <div className="row" style={{ marginTop: 4 }}>
+                        <div className="row us-act">
                           {onCompact && (
                             <button
                               type="button"
@@ -343,14 +268,7 @@ export function UsagePanel({
         ))}
       </div>
       <div className="row xs t2">
-        <button
-          type="button"
-          className={`tog${warn < 100 ? ' on' : ''}`}
-          aria-label="Warn me near a limit"
-          aria-pressed={warn < 100}
-          style={{ transform: 'scale(.85)', border: 0 }}
-          onClick={() => setWarn(warn >= 100)}
-        />
+        <Toggle size="s" on={warn < 100} onChange={setWarn} label="Warn me near a limit" />
         Warn me at {warn}% of any window
         <span className="sp" />
         <span className="t3">{APP_NAME} reads these numbers from the CLIs; it never sees your tokens.</span>
