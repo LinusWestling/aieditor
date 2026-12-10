@@ -1,0 +1,116 @@
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { Icon } from './Icon.tsx';
+
+interface ChoiceProps {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  /** Accessible name; there is no visible text inside the control. */
+  label: string;
+  disabled?: boolean;
+  testId?: string;
+}
+
+/** On/off switch (`.tog`); `size="s"` is the compact one. */
+export function Toggle({ on, onChange, label, disabled, size, testId }: ChoiceProps & { size?: 's' }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className={`tog${on ? ' on' : ''}${size ? ` ${size}` : ''}`}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      data-testid={testId}
+    />
+  );
+}
+
+/** Checkbox in the wireframe look (`.chk`), keyboard operable. */
+export function Checkbox({ on, onChange, label, disabled, testId }: ChoiceProps) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: the wireframe checkbox is a styled button, as it was in review/Modal.tsx Chk
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      aria-label={label}
+      className={`chk${on ? ' on' : ''}`}
+      style={{ background: on ? undefined : 'transparent' }}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      data-testid={testId}
+    />
+  );
+}
+
+export interface SegmentOption<T extends string> {
+  value: T;
+  label: ReactNode;
+  icon?: string;
+  title?: string;
+  disabled?: boolean;
+  testid?: string;
+}
+
+/** One-of-n switch (`.seg`) as a labelled group of pressed/unpressed buttons. */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  size,
+  className,
+  testId,
+}: {
+  value: T;
+  options: readonly SegmentOption<T>[];
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  size?: 's';
+  className?: string;
+  testId?: string;
+}) {
+  const cls = ['seg', size, className].filter(Boolean).join(' ');
+  return (
+    <fieldset aria-label={ariaLabel} className={cls} data-testid={testId}>
+      {options.map((o) => (
+        <button
+          type="button"
+          key={o.value}
+          className={value === o.value ? 'on' : undefined}
+          aria-pressed={value === o.value}
+          disabled={o.disabled}
+          title={o.title}
+          onClick={() => onChange(o.value)}
+          data-testid={o.testid}
+        >
+          {o.icon && <Icon name={o.icon} size="s" />}
+          {o.label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+/** Icon-only `.btn.icon`. `label` is required: it becomes aria-label and the tooltip. */
+export function IconButton({
+  icon,
+  label,
+  ghost,
+  size,
+  className,
+  ...rest
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
+  icon: string;
+  label: string;
+  ghost?: boolean;
+  size?: 's';
+}) {
+  const cls = ['btn icon', ghost && 'ghost', size && 'sm', className].filter(Boolean).join(' ');
+  return (
+    <button type="button" title={label} {...rest} aria-label={label} className={cls}>
+      <Icon name={icon} size={size} />
+    </button>
+  );
+}
