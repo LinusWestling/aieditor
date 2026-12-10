@@ -322,11 +322,11 @@ export function CommandPalette({ status }: { status: GitStatus | undefined }) {
 
   useFocusReturn(palette, '[role=dialog]');
   useEffect(() => {
-    if (palette) {
-      setQ('');
-      setSel(0);
-      setTimeout(() => input.current?.focus(), 0);
-    }
+    if (!palette) return;
+    setQ('');
+    setSel(0);
+    const t = setTimeout(() => input.current?.focus(), 0);
+    return () => clearTimeout(t);
   }, [palette]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset the selection whenever the query changes
   useEffect(() => setSel(0), [q]);

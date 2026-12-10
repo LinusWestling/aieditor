@@ -1,6 +1,7 @@
 import type { FileContent } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { latest } from '../../api/latest.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { Empty } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -59,11 +60,17 @@ export function EditorPane({
   const [stale, setStale] = useState(false);
   const current = useRef({ file, text });
   current.current = { file, text };
+  // An older read (previous repo, or an fs.changed reload racing the first load) must never land last: `save`
+  // would write its text to the current file.
+  const [reads] = useState(latest);
+  useEffect(() => () => reads.cancel(), [reads]);
 
   const load = useCallback(
     async (discardDraft: boolean) => {
+      const live = reads.begin();
       try {
         const f = await api.call('fs.read', { repoId, path });
+        if (!live()) return;
         if (discardDraft) drafts.delete(key);
         setFile(f);
         setError(undefined);
@@ -72,8 +79,10 @@ export function EditorPane({
         setRev((r) => r + 1);
         setStale(false);
         onDirty(draft !== undefined && draft !== f.content);
-        setMarks(await loadMarks(api, repoId, path, f.content.split('\n').length));
+        const m = await loadMarks(api, repoId, path, f.content.split('\n').length);
+        if (live()) setMarks(m);
       } catch (e) {
+        if (!live()) return;
         setFile(undefined);
         setError(
           e instanceof ApiError && e.code === 'not_found'
@@ -82,7 +91,7 @@ export function EditorPane({
         );
       }
     },
-    [api, repoId, path, key, onDirty],
+    [api, repoId, path, key, onDirty, reads],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the file changes
   useEffect(() => {

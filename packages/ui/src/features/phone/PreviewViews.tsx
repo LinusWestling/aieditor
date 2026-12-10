@@ -2,10 +2,10 @@ import type { PreviewItem, SessionSummary } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { baseName } from '../../domains/git/logic.ts';
 import { useApp } from '../../state/app.tsx';
 import { DevServerPane } from '../../tabs/preview/DevServerPane.tsx';
 import { FileViewer } from '../../tabs/preview/FileViewer.tsx';
-import { baseName } from './logic.ts';
 import { BackButton } from './PhoneHeader.tsx';
 import type { PhoneNav } from './PhoneMain.tsx';
 

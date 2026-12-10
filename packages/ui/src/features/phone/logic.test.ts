@@ -1,14 +1,6 @@
 import type { AgentBackendInfo, ProviderUsage } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  backendLine,
-  backendName,
-  baseName,
-  inWorktree,
-  phoneStateDot,
-  providerLine,
-  shortPath,
-} from './logic.ts';
+import { backendLine, backendName, inWorktree, phoneStateDot, providerLine, shortPath } from './logic.ts';
 
 const info = (backend: AgentBackendInfo['backend'], over: Partial<AgentBackendInfo> = {}): AgentBackendInfo =>
   ({
@@ -31,8 +23,6 @@ describe('phone logic', () => {
   it('shortens paths on both separators', () => {
     expect(shortPath('/home/me/app/src')).toBe('app/src');
     expect(shortPath('C:\\Users\\me\\app\\src\\')).toBe('app/src');
-    expect(baseName('src/a.ts')).toBe('a.ts');
-    expect(baseName('C:\\x\\b.png')).toBe('b.png');
     expect(inWorktree('/x/app.wt/wt/feat')).toBe(true);
     expect(inWorktree('C:\\x\\wt\\feat')).toBe(true);
     expect(inWorktree('/x/app')).toBe(false);

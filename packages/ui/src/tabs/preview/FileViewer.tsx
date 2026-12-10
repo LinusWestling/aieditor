@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useState } from 'react';
 import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Empty } from '../../design/layout.tsx';
+import { baseName } from '../../domains/git/logic.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
 import { useSignedUrl } from './useSignedUrl.ts';
@@ -52,12 +53,7 @@ export function FileViewer({ item }: { item: PreviewItem }) {
           />
         ) : (
           url && (
-            <a
-              className="btn icon sm ghost"
-              title="Download"
-              href={url}
-              download={item.path.split('/').pop()}
-            >
+            <a className="btn icon sm ghost" title="Download" href={url} download={baseName(item.path)}>
               <Icon name="ext" size="s" />
             </a>
           )

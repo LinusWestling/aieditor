@@ -10,9 +10,6 @@ export const phoneStateDot = (s: SessionState, waiting: boolean): string =>
 /** The last two segments of a path ("app/src"), split on both separators (Windows, D19). */
 export const shortPath = (p: string): string => p.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
 
-/** The last segment of a path, on either separator. */
-export const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-
 /** A worktree checkout (the header says "· worktree"), on either separator. */
 export const inWorktree = (p: string): boolean => /[\\/]wt[\\/]|\.worktrees/.test(p);
 

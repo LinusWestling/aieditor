@@ -5,8 +5,9 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
@@ -71,16 +72,13 @@ function Frame({
 /* ---------------- ob-repo ---------------- */
 function RepoStep({ onNext }: { onNext: () => void }) {
   const { api, setRepo } = useApp();
-  const [found, setFound] = useState<DiscoveredRepo[]>([]);
+  const discovered = useRpc('repo.discover', {});
+  const found: DiscoveredRepo[] = discovered.data ?? [];
   const [picked, setPicked] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
   const [needsInit, setNeedsInit] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    api.call('repo.discover', {}).then(setFound, () => setFound([]));
-  }, [api]);
 
   const path = picked ?? (typed.trim() || null);
   const choose = async () => {

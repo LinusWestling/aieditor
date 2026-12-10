@@ -2,6 +2,7 @@ import type { GitStatus, RepoChild, RepoInfo } from '@aieditor/shared';
 import { APP_NAME } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
+import { latest } from '../../api/latest.ts';
 import { IconButton } from '../../design/controls.tsx';
 import { usePref } from '../../design/hooks/usePref.ts';
 import { RepoOverride, useApp } from '../../state/app.tsx';
@@ -84,25 +85,31 @@ export function FolderReview() {
   const [kids, setKids] = useState<RepoChild[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [wanted, setWanted] = usePref(pickKey(folderId ?? '-'), '');
+  // Only the newest scan sets the list and clears `scanning`: a scan of the previous folder must not land here.
+  const [scans] = useState(latest);
   const load = useCallback(
     (refresh = false) => {
       if (!folderId) return;
+      const live = scans.begin();
       setScanning(true);
       api
         .call('repo.children', { repoId: folderId, refresh })
-        .then(setKids)
-        .catch(() => setKids((k) => k ?? []))
-        .finally(() => setScanning(false));
+        .then((k) => live() && setKids(k))
+        .catch(() => live() && setKids((k) => k ?? []))
+        .finally(() => live() && setScanning(false));
     },
-    [api, folderId],
+    [api, folderId, scans],
   );
   // Scan on open, then keep the counts fresh: on changes in the repositories shown and every few seconds.
   useEffect(() => {
     setKids(null);
     load();
     const t = setInterval(() => load(), 10_000);
-    return () => clearInterval(t);
-  }, [load]);
+    return () => {
+      clearInterval(t);
+      scans.cancel();
+    };
+  }, [load, scans]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const soon = useCallback(() => {
     clearTimeout(timer.current);
