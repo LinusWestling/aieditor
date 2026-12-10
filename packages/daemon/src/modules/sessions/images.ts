@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { type ChatImage, HTTP } from '@aieditor/shared';
@@ -41,6 +41,17 @@ export async function saveImages(
     files.push({ mimeType: im.mimeType, data: im.data, path: file });
   }
   return { refs, files };
+}
+
+/** The files of images saved earlier (a message's `images` refs), to send them again. */
+export function loadImages(dataDir: string, sessionId: string, refs: ChatImage[]): Promise<PromptImage[]> {
+  return Promise.all(
+    refs.map(async (r) => {
+      if (!ID.test(r.id)) throw new Error('bad image id');
+      const file = path.join(imagesDir(dataDir, sessionId), r.id);
+      return { mimeType: r.mimeType, data: (await readFile(file)).toString('base64'), path: file };
+    }),
+  );
 }
 
 export const removeImages = (dataDir: string, sessionId: string): Promise<void> =>
