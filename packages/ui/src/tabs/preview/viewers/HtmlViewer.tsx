@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Empty } from '../../../design/layout.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import type { ViewerProps } from './types.ts';
@@ -110,11 +111,11 @@ export function HtmlViewer({ url, item }: ViewerProps) {
       live = false;
     };
   }, [data, api, repo, item.path]);
-  if (error) return <div className="empty t2">Could not load: {error}</div>;
+  if (error) return <Empty tone="t2">Could not load: {error}</Empty>;
   // Mount the iframe only once the HTML is here (keyed on the file): a sandboxed srcdoc iframe that is
   // created empty and filled afterwards can stay blank in Chromium, while a fresh one paints.
   return (
-    <div className="fill" style={{ background: '#fff' }}>
+    <div className="fill pv-on-paper">
       {html == null ? null : (
         <iframe
           key={url}
@@ -122,7 +123,7 @@ export function HtmlViewer({ url, item }: ViewerProps) {
           sandbox=""
           srcDoc={html}
           data-testid="pv-html"
-          style={{ border: 0, width: '100%', height: '100%' }}
+          className="pv-iframe"
         />
       )}
     </div>

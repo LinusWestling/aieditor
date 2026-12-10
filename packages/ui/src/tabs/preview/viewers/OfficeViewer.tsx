@@ -1,5 +1,7 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useState } from 'react';
+import { Segmented } from '../../../design/controls.tsx';
+import { Empty } from '../../../design/layout.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import { Grid, GridFilter } from './Grid.tsx';
 import type { ViewerProps } from './types.ts';
@@ -52,38 +54,30 @@ export function OfficeViewer({ item, url, setTools }: ViewerProps) {
     );
   }, [sheets, filter, setTools]);
 
-  if (err || bytes.error)
-    return <div className="empty t2">Could not render this file: {err ?? bytes.error}</div>;
+  if (err || bytes.error) return <Empty tone="t2">Could not render this file: {err ?? bytes.error}</Empty>;
   if (sheets)
     return (
       <>
-        <div
-          className="row"
-          style={{ padding: 'var(--s2) var(--s4)', borderBottom: '1px solid var(--line)' }}
-        >
-          <span className="seg">
-            {sheets.map((s, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: sheets are positional
-              <button type="button" key={i} className={i === sheet ? 'on' : ''} onClick={() => setSheet(i)}>
-                {s.name}
-              </button>
-            ))}
-          </span>
+        <div className="row pv-sheets">
+          <Segmented
+            value={String(sheet)}
+            onChange={(v) => setSheet(Number(v))}
+            ariaLabel="Sheet"
+            options={sheets.map((s, i) => ({ value: String(i), label: s.name }))}
+          />
         </div>
         <Grid rows={sheets[sheet]?.rows ?? []} filter={filter} />
       </>
     );
   if (slides)
     return (
-      <div className="fill" style={{ overflow: 'auto', padding: 'var(--s6)' }} data-testid="pv-office">
-        <div className="stack" style={{ width: 'min(640px, 100%)', margin: '0 auto', gap: 'var(--s4)' }}>
+      <div className="fill pv-pad" data-testid="pv-office">
+        <div className="stack pv-slides">
           {slides.map((s, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: slides are positional
-            <div key={i} className="paper" style={{ padding: 28, fontFamily: 'var(--font)' }}>
-              <div className="t3 xs" style={{ color: '#6a7080' }}>
-                Slide {i + 1}
-              </div>
-              <h2 style={{ marginTop: 6 }}>{s[0] ?? '(empty slide)'}</h2>
+            <div key={i} className="paper pv-slide">
+              <div className="t3 xs">Slide {i + 1}</div>
+              <h2>{s[0] ?? '(empty slide)'}</h2>
               {s.slice(1).map((line, j) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
                 <p key={j}>{line}</p>
@@ -93,13 +87,12 @@ export function OfficeViewer({ item, url, setTools }: ViewerProps) {
         </div>
       </div>
     );
-  if (html === undefined) return <div className="empty t3">Rendering…</div>;
+  if (html === undefined) return <Empty>Rendering…</Empty>;
   return (
-    <div className="fill" style={{ overflow: 'auto', padding: 'var(--s6)' }}>
+    <div className="fill pv-pad">
       <div
-        className="paper"
+        className="paper pv-doc docx"
         data-testid="pv-office"
-        style={{ width: 'min(680px, 100%)', margin: '0 auto', fontFamily: 'var(--font)' }}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitised by DOMPurify above
         dangerouslySetInnerHTML={{ __html: html }}
       />

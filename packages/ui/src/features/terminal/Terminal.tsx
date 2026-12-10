@@ -1,8 +1,13 @@
 import type { TerminalInfo, WorktreeInfo } from '@aieditor/shared';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useEvent } from '../../api/hooks.ts';
+import { IconButton } from '../../design/controls.tsx';
+import { useDragResize } from '../../design/hooks/useDragResize.ts';
+import { useFocusReturn } from '../../design/hooks/useFocusReturn.ts';
+import { readPref, writePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { useFocusReturn } from '../../shell/useFocusReturn.ts';
+import { Empty } from '../../design/layout.tsx';
+import { Menu } from '../../design/Popover.tsx';
 import { useApp } from '../../state/app.tsx';
 import './terminal.css';
 import { XtermView } from './XtermView.tsx';
@@ -59,33 +64,21 @@ export function TerminalDrawer() {
   const [shells, setShells] = useState<TerminalInfo[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [checkouts, setCheckouts] = useState<Checkout[]>([]);
-  const [picking, setPicking] = useState(false);
+  /** The "New shell" button while its checkout picker is open. */
+  const [picking, setPicking] = useState<HTMLElement | null>(null);
   const desktop = api.role === 'desktop';
   /** Tab titles for shells started by `app:terminal-run` (e.g. "Claude Code sign-in"). */
   const [titles, setTitles] = useState<Record<string, string>>({});
-  /** Height the user dragged to, remembered across launches (null: the CSS default). */
-  const [height, setHeight] = useState<number | null>(() => {
-    const v = Number(localStorage.getItem(HEIGHT_KEY));
-    return Number.isFinite(v) && v > 0 ? v : null;
+  /** Height the user dragged to, remembered across launches (0: the CSS default). */
+  const resize = useDragResize({
+    initial: () => readPref(HEIGHT_KEY, 0, (raw) => Math.max(0, Number(raw) || 0)),
+    clamp: clampHeight,
+    onCommit: (h) => writePref(HEIGHT_KEY, h),
+    direction: 'up',
+    measure: (grip) => (grip.parentElement as HTMLElement).offsetHeight,
   });
-  const setDrawerHeight = useCallback((px: number) => {
-    const h = Math.round(Math.min(Math.max(px, 120), window.innerHeight * 0.7));
-    setHeight(h);
-    localStorage.setItem(HEIGHT_KEY, String(h));
-  }, []);
-  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget.parentElement as HTMLElement;
-    const y0 = e.clientY;
-    const h0 = el.offsetHeight;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => setDrawerHeight(h0 + y0 - ev.clientY);
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
+  const height = resize.size || null;
+  const closePick = useCallback(() => setPicking(null), []);
   /** A run request is opening its own shell: the first-open effect must not add a default one. */
   const running = useRef(false);
 
@@ -241,15 +234,17 @@ export function TerminalDrawer() {
         aria-valuemax={Math.round(window.innerHeight * 0.7)}
         tabIndex={0}
         title="Drag to resize"
-        onPointerDown={startResize}
+        {...resize.handleProps}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
           e.preventDefault();
           const el = e.currentTarget.parentElement as HTMLElement;
-          setDrawerHeight(el.offsetHeight + (e.key === 'ArrowUp' ? 24 : -24));
+          const h = clampHeight(el.offsetHeight + (e.key === 'ArrowUp' ? 24 : -24));
+          resize.setSize(h);
+          writePref(HEIGHT_KEY, h);
         }}
       />
-      <div className="ph" style={{ height: 40 }}>
+      <div className="ph">
         <span className="seg" role="tablist">
           {shells.map((t) => (
             <span
@@ -279,37 +274,29 @@ export function TerminalDrawer() {
             </span>
           ))}
         </span>
-        <span style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="New shell"
-            data-testid="terminal-new"
-            onClick={() => (checkouts.length > 1 ? setPicking((p) => !p) : openShell(current?.cwd))}
-          >
-            <Icon name="plus" size="s" />
-          </button>
-          {picking && (
-            <div className="pop term-pick" role="menu">
-              {checkouts.map((c) => (
-                <div
-                  key={c.path}
-                  className="it"
-                  role="menuitem"
-                  tabIndex={0}
-                  onClick={() => {
-                    setPicking(false);
-                    void openShell(c.path);
-                  }}
-                  onKeyDown={(e) => e.key === 'Enter' && openShell(c.path)}
-                >
-                  <Icon name="term" size="s" />
-                  <span>{c.label}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </span>
+        <IconButton
+          icon="plus"
+          label="New shell"
+          size="s"
+          ghost
+          data-testid="terminal-new"
+          onClick={(e) => {
+            const btn = e.currentTarget;
+            if (checkouts.length > 1) setPicking((p) => (p ? null : btn));
+            else void openShell(current?.cwd);
+          }}
+        />
+        {picking && (
+          <Menu
+            anchor={picking}
+            onClose={closePick}
+            items={checkouts.map((c) => ({
+              label: c.label,
+              icon: 'term',
+              run: () => void openShell(c.path),
+            }))}
+          />
+        )}
         <span className="sp" />
         <span
           className="chip plain"
@@ -319,26 +306,26 @@ export function TerminalDrawer() {
           <Icon name="monitor" size="s" />
           Not on phone
         </span>
-        <button
-          type="button"
-          className="btn icon sm ghost"
+        <IconButton
+          icon="cd"
+          label="Hide terminal"
           title="Hide terminal (⌃`)"
-          aria-label="Hide terminal"
+          size="s"
+          ghost
           onClick={() => drawer.set(false)}
-        >
-          <Icon name="cd" size="s" />
-        </button>
+        />
       </div>
       {current ? (
         <XtermView key={current.id} terminalId={current.id} autoFocus />
       ) : (
-        <div className="empty t3 sm">Starting a shell…</div>
+        <Empty>Starting a shell…</Empty>
       )}
     </div>
   );
 }
 
 const HEIGHT_KEY = 'terminal-drawer-height';
+const clampHeight = (px: number) => Math.round(Math.min(Math.max(px, 120), window.innerHeight * 0.7));
 
 function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;

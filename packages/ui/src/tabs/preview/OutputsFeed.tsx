@@ -1,7 +1,9 @@
 // biome-ignore-all lint/a11y/useSemanticElements: cards hold nested content, they are not native buttons
 import type { PreviewItem } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
+import { Segmented } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { useSignedUrl } from './useSignedUrl.ts';
 
 const ago = (ms: number) => {
@@ -28,15 +30,13 @@ const ICON: Record<string, string> = {
 
 function ImageThumb({ item }: { item: PreviewItem }) {
   const { url } = useSignedUrl(item.repoId, item.path);
-  return url ? (
-    <img src={url} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-  ) : null;
+  return url ? <img src={url} alt="" className="pv-thumb-img" /> : null;
 }
 
 function Thumb({ item }: { item: PreviewItem }) {
   if (item.kind === 'image' || item.kind === 'svg') return <ImageThumb item={item} />;
   return (
-    <div className="stack t3" style={{ alignItems: 'center', gap: 6 }}>
+    <div className="stack t3 pv-thumb-kind">
       <Icon name={ICON[item.kind] ?? 'file'} size="l" />
       <span className="mono xs">{item.path.split('.').pop()?.toUpperCase()}</span>
     </div>
@@ -61,49 +61,34 @@ export function OutputsFeed({
   const [sid, setSid] = useState<string | null>(null);
   const shown = items.filter((i) => scope === 'all' || i.sessionId === (sid ?? sessions[0]));
   return (
-    <section className="panel grow" style={{ position: 'relative' }} data-testid="preview-outputs">
+    <section className="panel grow rel" data-testid="preview-outputs">
       <div className="ph">
         <b>Agent outputs</b>
         <span className="sp" />
-        <span className="seg">
-          <button type="button" className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
-            All sessions
-          </button>
-          <button
-            type="button"
-            className={scope === 'session' ? 'on' : ''}
-            onClick={() => {
-              setScope('session');
-              setSid(sid ?? sessions[0] ?? null);
-            }}
-          >
-            This session
-          </button>
-        </span>
+        <Segmented
+          value={scope}
+          onChange={(v) => {
+            setScope(v);
+            if (v === 'session') setSid(sid ?? sessions[0] ?? null);
+          }}
+          ariaLabel="Sessions"
+          options={[
+            { value: 'all', label: 'All sessions' },
+            { value: 'session', label: 'This session' },
+          ]}
+        />
       </div>
-      <div className="fill" style={{ overflow: 'auto' }}>
+      <div className="fill pv-scroll">
         {shown.length === 0 ? (
-          <div className="empty">
-            <div className="glyph">
-              <Icon name="agent" />
-            </div>
+          <Empty icon="agent">
             <div className="t2">Files agents create or mention show up here on their own.</div>
-          </div>
+          </Empty>
         ) : (
-          <div
-            style={{
-              padding: 'var(--s5)',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-              gridAutoRows: 'min-content',
-              gap: 'var(--s4)',
-            }}
-          >
+          <div className="pv-outputs">
             {shown.map((i) => (
               <div
                 key={i.id}
                 className="card"
-                style={{ overflow: 'hidden', cursor: 'pointer' }}
                 onClick={() => open(i)}
                 onKeyDown={(e) => {
                   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -117,7 +102,7 @@ export function OutputsFeed({
                 <div className="thumb">
                   <Thumb item={i} />
                 </div>
-                <div className="stack" style={{ padding: 'var(--s3)', gap: 4 }}>
+                <div className="stack pv-output-meta">
                   <b className="mono sm ell">{i.path}</b>
                   <div className="row t3 xs">
                     <span className="ell">

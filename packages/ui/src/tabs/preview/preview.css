@@ -3,3 +3,63 @@
 .paper .md-code{overflow-x:auto;max-width:100%;overflow-wrap:normal}
 .paper code{overflow-wrap:anywhere}
 .paper table{display:block;max-width:100%;overflow-x:auto}
+/* Run configurations dialog: one grid row per config. */
+.pv-runcfg{display:grid;grid-template-columns:90px 1fr 76px auto auto;gap:var(--s2);align-items:center}
+/* File viewers: scrolling panes, the sheet of paper they sit on, PDF pages. */
+.pv-scroll{overflow:auto}
+.pv-pad{overflow:auto;padding:var(--s6)}
+.pv-src{white-space:pre-wrap;color:var(--text)}
+.pv-doc{width:min(720px,100%);margin:0 auto;font-family:var(--font)}
+.pv-doc.docx{width:min(680px,100%)}
+.pv-on-paper{background:var(--paper)}
+.pv-iframe{border:0;width:100%;height:100%}
+.pv-svg-canvas{align-items:center}
+.pv-svg-card{background:var(--paper);border-radius:10px;padding:20px;box-shadow:0 20px 50px -24px #000a;max-width:100%;max-height:100%;overflow:auto}
+.pv-svg-card img{display:block;max-width:100%;max-height:70vh}
+.pv-sheets{padding:var(--s2) var(--s4);border-bottom:1px solid var(--line)}
+.pv-slides{width:min(640px,100%);margin:0 auto;gap:var(--s4)}
+.pv-slide{padding:28px;font-family:var(--font)}
+.pv-slide .t3{color:#6a7080}
+.pv-slide h2{margin-top:6px}
+.pv-pdf{overflow:auto;padding:var(--s5)}
+.pv-pdf-pages{display:flex;flex-direction:column;align-items:center;gap:var(--s4)}
+.pv-pdf-page{background:var(--paper);box-shadow:0 2px 6px #0003,0 24px 50px -20px #0007;min-height:200px;min-width:300px}
+.pv-pdf-page canvas{display:block}
+.pv-find{width:190px;height:26px;min-height:26px}
+.pv-find input{font-size:var(--t-xs)}
+.pv-find.s{width:170px}
+.pv-grid{font-size:var(--t-sm)}
+.pv-grid th{cursor:pointer;user-select:none}
+.pv-grid th.n{width:44px;cursor:auto;user-select:auto}
+.pv-grid-more{padding:var(--s3)}
+.pv-img{border:1px solid var(--line-2)}
+.pv-img.fit{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;box-shadow:0 20px 50px -20px #000a}
+.pv-img.full{max-width:none}
+.pv-image-canvas{overflow:auto;align-items:flex-start}
+.pv-image-canvas.fit{align-items:center}
+.pv-video{max-width:100%;max-height:100%;border-radius:12px;background:#0b0d12}
+.pv-audio{width:min(640px,100%);gap:var(--s3);padding:var(--s4)}
+.pv-wave{display:flex;align-items:center;gap:2px;height:120px;cursor:pointer}
+.pv-wave i{flex:1;border-radius:2px;background:var(--track)}
+.pv-wave i.played{background:var(--ac)}
+/* Dev server pane. */
+.pv-dev-ph{flex-wrap:wrap;height:auto;min-height:48px;padding:var(--s2) var(--s4)}
+.pv-dev-det{max-width:260px}
+.pv-dev-stage{flex:1;display:flex;padding:var(--s3);min-height:0;justify-content:center}
+.pv-dev-stage .devframe.pv-phone{max-width:375px;flex:0 0 375px}
+.pv-dev-url{height:24px;min-height:24px}
+.pv-dev-frame{flex:1;border:0;width:100%;background:var(--paper)}
+.pv-dev-logs{height:168px;flex:none;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.pv-dev-logs>.row{height:34px;padding:0 var(--s4);flex:none}
+.pv-dev-logs>.term{padding-top:0;overflow:auto;white-space:pre-wrap}
+/* File list, outputs feed, viewer frame. */
+.pv-find-file{height:30px}
+.pv-find-file input{font-size:var(--t-sm)}
+.pv-list-note{padding:var(--s3)}
+.pv-list-empty{padding:var(--s4)}
+.pv-thumb-img{max-width:100%;max-height:100%;object-fit:contain}
+.pv-thumb-kind{align-items:center;gap:6px}
+.pv-outputs{padding:var(--s5);display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));grid-auto-rows:min-content;gap:var(--s4)}
+.pv-outputs>.card{overflow:hidden;cursor:pointer}
+.pv-output-meta{padding:var(--s3);gap:4px}
+.pv-viewer-body{display:flex;flex-direction:column}
