@@ -1,5 +1,10 @@
 import type { ProviderId } from '@aieditor/shared';
-import {providerVar} from './Icon.tsx';
+import { providerVar } from './Icon.tsx';
+
+/**
+ * One usage-limit line: label, a bar in the provider's hue (warn from 90 %), the percentage and the
+ * reset time. `pct: null` shows "n/a · not reported". `resetLabel` is already formatted ("in 2 h").
+ */
 export function Meter({
   label,
   pct,
@@ -32,4 +37,3 @@ export function Meter({
     </div>
   );
 }
-

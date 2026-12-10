@@ -524,7 +524,7 @@ html[data-theme=dark] .devbar{background:#0d1015}
   background: color-mix(in srgb, var(--ac) 8%, transparent);
 }
 
-/* Shared utilities and component variants. */
+/* Kit utilities (design/README.md). Inline style is for dynamic values only. */
 .bare{all:unset;box-sizing:border-box;cursor:pointer}
 .bare:focus-visible{outline:2px solid var(--ac-line)}
 .rel{position:relative}
@@ -534,6 +534,7 @@ html[data-theme=dark] .devbar{background:#0d1015}
 .gap-2{gap:var(--s2)}
 .gap-3{gap:var(--s3)}
 .mt-2{margin-top:var(--s2)}
+.scroll{overflow:auto;height:100%}
 .pre-wrap{white-space:pre-wrap}
 .ttl.plain,.tc>.h .ttl.plain{font-family:var(--font)}
 .glyph.l{width:36px;height:36px;border-radius:11px}
@@ -541,15 +542,15 @@ html[data-theme=dark] .devbar{background:#0d1015}
 .modal.m{width:520px}
 .modal.l{width:580px}
 .modal.xl{width:640px}
-button.chk:not(.on){background:transparent}
+/* Kit component variants: Toggle size s, Segmented as <fieldset>, Sheet backdrop, Popover, Menu. */
 .tog.s{width:24px;height:14px}
 .tog.s::after{width:10px;height:10px}
 .tog.s.on::after{left:12px}
+fieldset.seg{margin:0;min-inline-size:0}
 .seg.s>button{height:18px;padding-inline:var(--s1h)}
 .veil.sheet-backdrop{backdrop-filter:none}
 .pop.inline{top:calc(100% + var(--s1h))}
 .pop.inline.left{left:0}
 .pop.inline.right{right:0}
 .pop.limited{overflow:auto}
-.pop button.it.danger{color:var(--bad)}
-.scroll{overflow:auto;height:100%}
+.pop .it.danger{color:var(--bad)}

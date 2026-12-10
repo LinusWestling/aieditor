@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import { useEffect, useState } from 'react';
 
 /** Matches a media query, e.g. the narrow-window rail (sh-narrow). */
 export function useMedia(query: string): boolean {
@@ -12,4 +12,3 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return m;
 }
-

@@ -19,13 +19,7 @@ export const providerHue = (provider: ProviderId) => hues[provider];
 export const providerVar = (provider: ProviderId) => `var(--p-${providerHue(provider)})`;
 
 /** Provider monogram (CC, Cx, Gm, Km) with its hue. */
-export function Avatar({
-  provider,
-  size,
-}: {
-  provider: ProviderId;
-  size?: 's' | 'l' | 'xl';
-}) {
+export function Avatar({ provider, size }: { provider: ProviderId; size?: 's' | 'l' | 'xl' }) {
   const cls = providerHue(provider);
   const mono = { claude: 'CC', codex: 'Cx', gemini: 'Gm', kimi: 'Km' }[provider];
   return <span className={`av ${cls}${size ? ` ${size}` : ''}`}>{mono}</span>;
