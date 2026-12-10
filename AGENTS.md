@@ -84,10 +84,13 @@ ownership seam, not to add a helper layer.
 - UI: pure logic in colocated `*.test.ts`; test `logic.ts`, not components.
 
 ## Commands and workflow
-`npm run typecheck` · `npm test` (vitest) · `npm run lint` (Biome; warnings don't fail) · `npm run format`.
+`npm run typecheck` · `npm test` (vitest) · `npm run lint` (Biome; warnings don't fail) · `npm run format` ·
+`npm run check:boundaries` (Boundaries: import rules above, `scripts/check-boundaries.mjs`).
 - Hardware-friendly: while iterating run `npm run typecheck` and the targeted tests (`npx vitest run <path>`) plus
   `npx biome check <files>`. Run the full `npm test` once at the end, not after every edit.
-- All four must pass before you finish. CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and
+- Run `npm run check:boundaries` before finishing. Never add to `scripts/boundaries-allowlist.json`; fix the import
+  instead (the list only shrinks: stale entries fail too).
+- All five must pass before you finish. CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and
   `check:boundaries` on every PR.
 - Do not edit `docs/DECISIONS.md` decisions without being asked; append new ones.
 - When you add a module, domain or kit component, update the matching README in the same change.
