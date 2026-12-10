@@ -1,0 +1,339 @@
+import { randomUUID } from 'node:crypto';
+import type { ChatItem, SessionSummary } from '@aieditor/shared';
+import { fail, RpcFailure } from '../../core/errors.ts';
+import type { Logger } from '../../core/log.ts';
+import type { ErrorClass } from '../agents/acp/backend.ts';
+import type { PromptImage as BackendPromptImage, BackendSession } from '../agents/backend.ts';
+import { isSideQuestion } from '../agents/claude-native/gate.ts';
+import { saveImages } from './images.ts';
+import type { PromptImage, PromptSource } from './registry.ts';
+import type { Entry } from './store.ts';
+import { findItem, now, systemItem } from './timeline.ts';
+
+const MAX_RATE_RETRIES = 5;
+
+/** What prompt delivery needs from the registry that owns the entries. */
+export interface DeliveryHost {
+  dataDir: string;
+  log: Logger;
+  item(e: Entry, op: 'append' | 'replace', item: ChatItem): void;
+  update(e: Entry, patch: Partial<SessionSummary>): void;
+  save(e: Entry): void;
+  usage(s: SessionSummary, raw: unknown): void;
+  /** session.retry: (re)start the session, which then sends what is pending. */
+  retry(sessionId: string): Promise<unknown>;
+}
+
+/** Sent during a running step: the CLI picks it up when the step ends; the chat labels it "Queued". */
+const busy = (e: Entry) =>
+  Boolean(e.live) && (e.summary.state === 'running' || e.summary.state === 'waiting');
+
+/**
+ * Getting user prompts, hub messages and notes to the agent: what waits for a start (`pendingPrompt`,
+ * `pendingFiles`, `pendingHub`, `notes`), how each delivery ended (queued / sent / not sent) and
+ * rate-limit retries (`rate`). The only code that changes those entry fields.
+ */
+export class PromptDelivery {
+  #host: DeliveryHost;
+
+  constructor(host: DeliveryHost) {
+    this.#host = host;
+  }
+
+  #system(e: Entry, level: 'info' | 'warn' | 'error', text: string, code?: string): void {
+    this.#host.item(e, 'append', systemItem(level, text, code));
+  }
+
+  /** session.prompt, after the registry's checks: record the message, then send, queue or keep it. */
+  async prompt(e: Entry, text: string, from: PromptSource, images?: PromptImage[]): Promise<void> {
+    const queued = busy(e);
+    const id = randomUUID();
+    const saved = images?.length ? await saveImages(this.#host.dataDir, e.summary.id, images) : undefined;
+    this.#host.item(e, 'append', {
+      kind: 'user',
+      id,
+      at: now(),
+      text,
+      source: from,
+      ...(saved?.refs.length ? { images: saved.refs } : {}),
+      ...(queued ? { delivery: 'queued' as const } : {}),
+    });
+    if (!e.live) {
+      // Not running: keep the message; signed-out sessions send it after sign-in (ag-login).
+      e.pendingPrompt = text;
+      if (saved?.files.length) e.pendingFiles = saved.files;
+      this.#host.save(e);
+      if (e.summary.statusLine === 'signed out' || e.starting) return;
+      await this.#host.retry(e.summary.id);
+      return;
+    }
+    this.#run(e, text, from, false, queued ? id : undefined, saved?.files);
+  }
+
+  /** session.unsent: send or drop a message that was never delivered because the user stopped the turn. */
+  async unsent(e: Entry, itemId: string, action: 'send' | 'discard'): Promise<void> {
+    const it = findItem(e, itemId);
+    if (it?.kind !== 'user' || it.delivery !== 'not-sent')
+      return fail('not_found', 'this message was already sent or discarded');
+    if (action === 'discard') {
+      this.#host.item(e, 'replace', { ...it, delivery: 'discarded' });
+      return;
+    }
+    const queued = busy(e);
+    this.#host.item(e, 'replace', {
+      ...it,
+      ...(queued ? { delivery: 'queued' as const } : { delivery: 'sent' as const, sentAt: now() }),
+    });
+    if (!e.live) {
+      e.pendingPrompt = it.text;
+      this.#host.save(e);
+      if (e.summary.statusLine === 'signed out' || e.starting) return;
+      await this.#host.retry(e.summary.id);
+      return;
+    }
+    this.#run(e, it.text, it.source, false, queued ? it.id : undefined);
+  }
+
+  /** The backend just started: send the prompt that waited for it. False when there was none. */
+  sendPending(e: Entry): boolean {
+    const text = e.pendingPrompt;
+    if (!text) return false;
+    e.pendingPrompt = undefined;
+    const files = e.pendingFiles;
+    e.pendingFiles = undefined;
+    this.#host.save(e);
+    this.#run(e, text, 'desktop', false, undefined, files);
+    return true;
+  }
+
+  /** session.retry on a running session: resend the pending prompt now (a rate-limit retry skips its wait). */
+  resend(e: Entry): void {
+    if (e.rate) {
+      clearTimeout(e.rate.timer);
+      const text = e.pendingPrompt;
+      e.pendingPrompt = undefined;
+      if (text) this.#run(e, text, 'desktop', true);
+      return;
+    }
+    const text = e.pendingPrompt;
+    if (text) {
+      e.pendingPrompt = undefined;
+      this.#run(e, text, 'desktop', false);
+    }
+  }
+
+  /** Stop: a waiting rate-limit retry is dropped with its prompt. */
+  cancelRetry(e: Entry): void {
+    if (!e.rate) return;
+    clearTimeout(e.rate.timer);
+    e.rate = undefined;
+    e.pendingPrompt = undefined;
+    this.#host.update(e, { state: 'idle', statusLine: 'stopped' });
+  }
+
+  /** The session stops (archive, close, quit): no retry fires any more. */
+  stopRetry(e: Entry): void {
+    if (!e.rate) return;
+    clearTimeout(e.rate.timer);
+    e.rate = undefined;
+  }
+
+  /** Notes for the agent, prepended to its next prompt. */
+  note(e: Entry, ...texts: string[]): void {
+    if (!texts.length) return;
+    e.notes = [...(e.notes ?? []), ...texts];
+    this.#host.save(e);
+  }
+
+  /** A hub message (already in its envelope) for this session: deliver now, after the start, or as a note. */
+  async hub(to: Entry, text: string, from: string): Promise<void> {
+    if (to.live) await to.live.deliverHubMessage(text, from);
+    else if (to.starting) {
+      // Hub children start without a prompt and get their task this way: send it once the backend is up.
+      to.pendingHub = [...(to.pendingHub ?? []), { text, from }];
+    } else if (to.summary.archived && !to.childExternalId) {
+      // A finished, archived child got a follow-up: bring it back (resume) and hand it the message.
+      to.pendingHub = [...(to.pendingHub ?? []), { text, from }];
+      void this.#host.retry(to.summary.id).catch((err: unknown) =>
+        this.#host.log.warn('could not restart archived session', {
+          id: to.summary.id,
+          error: String(err),
+        }),
+      );
+    } else this.note(to, text);
+  }
+
+  /** The backend started: hand it the hub messages that arrived meanwhile. */
+  async sendHeldHub(e: Entry, live: BackendSession): Promise<void> {
+    for (const m of e.pendingHub?.splice(0) ?? []) {
+      await live.deliverHubMessage(m.text, m.from).catch((err: unknown) => {
+        this.#system(e, 'error', `A hub message could not be delivered: ${String(err)}`, 'hub-failed');
+      });
+    }
+  }
+
+  /** The start failed: keep held hub messages as notes for the next prompt or resume. */
+  keepHeldHub(e: Entry): void {
+    const held = e.pendingHub?.splice(0) ?? [];
+    this.note(e, ...held.map((m) => m.text));
+  }
+
+  /** Signed out: the prompt waits for sign-in. */
+  signedOut(e: Entry, msg: string): void {
+    // Still signed out after a retry (nothing new in between): update that card instead of stacking another.
+    const last = e.items.at(-1);
+    if (last?.kind === 'system' && last.code === 'auth-expired') {
+      this.#host.item(e, 'replace', {
+        ...last,
+        at: now(),
+        text: `${msg}\nStill signed out after the retry.`,
+      });
+    } else this.#system(e, 'warn', msg, 'auth-expired');
+    this.#host.update(e, { state: 'error', statusLine: 'signed out' });
+  }
+
+  /** Record what the backend knows about a queued message. */
+  #mark(e: Entry, itemId: string, delivery: 'sent' | 'not-sent' | 'unconfirmed'): void {
+    const it = findItem(e, itemId);
+    if (it?.kind !== 'user' || it.delivery !== 'queued') return;
+    this.#host.item(e, 'replace', { ...it, delivery, ...(delivery === 'sent' ? { sentAt: now() } : {}) });
+  }
+
+  /** Send a prompt to the live backend without awaiting the turn; failures land in the transcript. */
+  #run(
+    e: Entry,
+    text: string,
+    from: PromptSource,
+    isRetry: boolean,
+    queuedId?: string,
+    images?: BackendPromptImage[],
+  ): void {
+    const live = e.live;
+    if (!live) return;
+    let waiting = queuedId;
+    const started = () => {
+      if (waiting) this.#mark(e, waiting, 'sent');
+      waiting = undefined;
+    };
+    const sideQuestion =
+      e.summary.backend === 'claude-native' && !images?.length && isSideQuestion(text.trim());
+    const notes = !sideQuestion && e.notes?.length ? `${e.notes.join('\n')}\n\n` : '';
+    if (notes) {
+      e.notes = [];
+      this.#host.save(e);
+    }
+    if (!isRetry && e.rate) {
+      clearTimeout(e.rate.timer);
+      e.rate = undefined;
+    }
+    live.prompt(notes + text, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
+      () => {
+        started();
+        if (e.rate && !isRetry) e.rate = undefined;
+        if (isRetry && e.rate) {
+          clearTimeout(e.rate.timer);
+          e.rate = undefined;
+        }
+      },
+      (err: Error & { failure?: ErrorClass; cancelled?: boolean }) => {
+        if (err.cancelled && waiting) {
+          // Stopped before the CLI ever saw it: say so and offer Send / Discard (never lose it silently).
+          this.#mark(e, waiting, 'not-sent');
+          return;
+        }
+        if (err.cancelled || e.closing || !e.live) return;
+        const delivery =
+          err instanceof RpcFailure
+            ? (err.data as { gate?: string; delivery?: string } | undefined)
+            : undefined;
+        if (delivery?.gate || delivery?.delivery === 'unconfirmed') {
+          const canRetry = err instanceof RpcFailure && err.code === 'conflict';
+          if (waiting) this.#mark(e, waiting, canRetry ? 'not-sent' : 'unconfirmed');
+          this.#system(e, 'error', err.message, canRetry ? 'prompt-not-sent' : 'prompt-delivery-error');
+          return;
+        }
+        started();
+        const f = err.failure ?? { code: 'agent-error' };
+        if (f.code === 'auth-expired') {
+          e.pendingPrompt = text;
+          void live.close().catch(() => {});
+          e.live = undefined;
+          this.signedOut(e, err.message);
+          return;
+        }
+        if (f.code === 'rate-limited') return this.#rateLimited(e, err.message, f.retryAfterSec, text, from);
+        if (f.code === 'limit') {
+          // The usage strip shows the limit banner (with the CLI's own message and the reset time).
+          this.#host.usage(e.summary, {
+            limitHit: {
+              message: err.message,
+              ...(f.resetsAt
+                ? { resetsAt: f.resetsAt }
+                : f.retryAfterSec
+                  ? { retryAfter: f.retryAfterSec }
+                  : {}),
+            },
+          });
+          e.pendingPrompt = text;
+          this.#system(e, 'error', err.message, 'limit');
+          this.#host.update(e, { state: 'error', statusLine: 'limit reached' });
+          return;
+        }
+        const report = () => {
+          // The process died meanwhile: the crash card (registry's exit handling) already explains it.
+          if (e.live !== live || e.closing) return;
+          this.#system(e, 'error', err.message, 'agent-error');
+          this.#host.update(e, { state: 'idle', statusLine: 'error · your turn' });
+        };
+        // stdout closes a moment before the exit event; give the crash path a chance to win.
+        if (/closed stdout|connection closed/i.test(err.message)) setTimeout(report, 500);
+        else report();
+      },
+    );
+  }
+
+  /** Rate limited: retry the same prompt after the agent's wait, up to MAX_RATE_RETRIES times. */
+  #rateLimited(
+    e: Entry,
+    message: string,
+    retryAfterSec: number | undefined,
+    text: string,
+    from: PromptSource,
+  ): void {
+    const attempt = (e.rate?.attempt ?? 0) + 1;
+    if (e.rate) clearTimeout(e.rate.timer);
+    if (attempt > MAX_RATE_RETRIES) {
+      e.rate = undefined;
+      e.pendingPrompt = text;
+      this.#system(
+        e,
+        'error',
+        `${message}\nGave up after ${MAX_RATE_RETRIES} attempts.`,
+        'rate-limited-final',
+      );
+      this.#host.update(e, { state: 'error', statusLine: 'rate limited' });
+      return;
+    }
+    const secs = retryAfterSec ?? 15;
+    const retryAt = new Date(Date.now() + secs * 1000).toISOString();
+    this.#host.item(e, 'append', {
+      kind: 'system',
+      id: `rate-${e.summary.id}`,
+      at: now(),
+      level: 'warn',
+      code: 'rate-limited',
+      text: `${message}\nretrying at ${retryAt} · attempt ${attempt} of ${MAX_RATE_RETRIES}`,
+    });
+    this.#host.update(e, { state: 'waiting', statusLine: `retrying in ${secs} s` });
+    e.pendingPrompt = text;
+    e.rate = {
+      attempt,
+      timer: setTimeout(() => {
+        if (!e.live || e.closing) return;
+        e.pendingPrompt = undefined;
+        this.#run(e, text, from, true);
+      }, secs * 1000),
+    };
+    this.#host.save(e);
+  }
+}
