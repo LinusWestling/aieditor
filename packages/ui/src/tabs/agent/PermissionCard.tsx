@@ -75,7 +75,7 @@ export function PermissionCard({
             plan
           </span>
         </div>
-        <div className="bd stack" style={{ gap: 'var(--s3)' }}>
+        <div className="bd stack gap-3">
           <div className="t2 sm">{req.title} Nothing has been changed yet; the plan is above.</div>
           <PermissionButtons req={req} answer={answer} busy={busy} layout="inline" />
         </div>
@@ -107,7 +107,7 @@ export function PermissionCard({
         )}
       </div>
       {command ? <div className="cmd">{command}</div> : null}
-      <div className="bd stack" style={{ borderTop: command ? 0 : undefined, gap: 'var(--s3)' }}>
+      <div className={`bd stack gap-3${command ? ' ag-bt0' : ''}`}>
         <div className="t2 sm">
           {!command && <span className="mono">{req.title}</span>}
           {!command && what ? ' · ' : ''}

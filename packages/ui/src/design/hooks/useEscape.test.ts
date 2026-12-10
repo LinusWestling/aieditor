@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEscapeStack } from './useEscape.ts';
+import { createEscapeStack, isLayerEscape } from './useEscape.ts';
 
 describe('createEscapeStack', () => {
   it('gives Escape only to the newest layer', () => {
@@ -33,5 +33,13 @@ describe('createEscapeStack', () => {
     expect(s.size).toBe(1);
     s.handle('Escape');
     expect(hits).toEqual(['b']);
+  });
+});
+
+describe('isLayerEscape', () => {
+  it('leaves an Escape that ends an IME composition to the input', () => {
+    expect(isLayerEscape({ key: 'Escape', isComposing: false })).toBe(true);
+    expect(isLayerEscape({ key: 'Escape', isComposing: true })).toBe(false);
+    expect(isLayerEscape({ key: 'Enter', isComposing: false })).toBe(false);
   });
 });

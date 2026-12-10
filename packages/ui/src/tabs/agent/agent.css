@@ -185,6 +185,76 @@ button.opt.ag-off {
   padding: var(--s2);
   gap: 2px;
 }
+.ag-mode-pop .ag-mode-hd {
+  padding: var(--s1) var(--s2) var(--s2);
+}
+.ag-mode-pop .ag-mode-on {
+  margin-top: 3px;
+}
+.ag-mode-pop .ag-mode-note {
+  padding: var(--s1) var(--s2);
+}
+.ag-mode-pop .mi.ag-mode-def {
+  align-items: center;
+}
+.ag-mode-pop .ag-mode-def .m {
+  gap: 4px;
+  white-space: nowrap;
+}
+.yolo-tag.ag-yolo-inline {
+  vertical-align: -3px;
+}
+.card.ag-revert-diff {
+  overflow: hidden;
+}
+.ag-subnote {
+  padding: 8px 16px 10px;
+}
+.ttl.ag-ttl-b {
+  font-weight: 600;
+}
+.ag-attach {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px 0;
+}
+.ag-attach img {
+  height: 48px;
+  border-radius: 6px;
+  display: block;
+}
+.ag-attach button {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  line-height: 14px;
+  padding: 0;
+}
+.ag-attach-err {
+  padding: 4px 8px 0;
+}
+.ag-attach-off {
+  opacity: 0.4;
+}
+.tc > .bd.ag-bt0 {
+  border-top: 0;
+}
+.ag-slash-pop .ag-slash-hd {
+  padding: var(--s1) var(--s2);
+}
+.ag-slash-pop .ag-slash-none {
+  padding: var(--s2);
+}
+.ag-slash-pop .ag-nogrow {
+  flex: none;
+}
+.ag-relaunch {
+  padding: 4px 16px 0;
+}
 .cmp.ag-cmp textarea:disabled {
   cursor: not-allowed;
 }
@@ -749,6 +819,12 @@ details.ag-thought > summary::-webkit-details-marker {
   max-width: 220px;
   min-width: 0;
 }
+.pill.ag-cmp-agent {
+  height: 26px;
+}
+.pill.ag-cmp-agent.fixed {
+  cursor: default;
+}
 .ag-agentpick {
   min-width: 0;
   max-width: 100%;
@@ -821,6 +897,10 @@ button.ag-picker > span {
   flex-wrap: wrap;
   max-width: 100%;
   align-self: flex-start;
+}
+.stack.ag-resume-empty {
+  gap: 8px;
+  align-items: flex-start;
 }
 
 /* New session: an opaque sheet, so chat text behind it never shows through the label column. */

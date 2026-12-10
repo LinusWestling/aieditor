@@ -11,11 +11,13 @@ export type GlyphTone = 'plain' | 'accent' | 'warn' | 'bad';
  * Centered dialog on the veil. Escape or a click on the backdrop closes it. Focus moving in, the Tab
  * trap and focus return are global (`useDialogFocus`), so this adds none of its own.
  * `size` s/m/l/xl = 460/520/580/640 px; `width` overrides it. `danger` is short for `glyphTone="bad"`.
+ * `lead` is header content before the title when one glyph is not enough (e.g. two avatars).
  */
 export function Modal({
   title,
   glyph,
   glyphTone = 'plain',
+  lead,
   danger,
   size = 'm',
   width,
@@ -28,6 +30,7 @@ export function Modal({
   title: ReactNode;
   glyph?: string;
   glyphTone?: GlyphTone;
+  lead?: ReactNode;
   danger?: boolean;
   size?: 's' | 'm' | 'l' | 'xl';
   width?: number;
@@ -57,6 +60,7 @@ export function Modal({
             ) : (
               <Glyph icon={glyph} tone={tone === 'accent' ? undefined : tone} size="l" />
             ))}
+          {lead}
           <span className="ttl" id={titleId}>
             {title}
           </span>

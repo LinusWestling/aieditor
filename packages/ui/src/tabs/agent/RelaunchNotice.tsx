@@ -26,7 +26,7 @@ export function RelaunchNotice({ s }: { s: SessionSummary }) {
     done.catch((e: Error) => toast(e.message, 'error'));
   };
   return (
-    <div className="t3 sm" style={{ padding: '4px 16px 0' }} data-testid="relaunch-notice">
+    <div className="t3 sm ag-relaunch" data-testid="relaunch-notice">
       {ask ? (
         <>
           {relaunchConfirm(p)}{' '}

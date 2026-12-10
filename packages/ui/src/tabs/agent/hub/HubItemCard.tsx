@@ -72,7 +72,7 @@ export function HubItemCard({
           </button>
         )}
       </div>
-      <div className="bd stack" style={{ gap: 'var(--s2)' }}>
+      <div className="bd stack">
         <TaskQuote text={item.text} />
         <span className="t3 xs">Written by an agent, not by you. Treated as data.</span>
       </div>
@@ -102,7 +102,7 @@ function ReportCard({
     >
       <TaskQuote text={item.text} />
       {wt && (
-        <div className="row" style={{ flexWrap: 'wrap' }}>
+        <div className="row wrap">
           {diff && !diff.clean && (
             <span className="chip mono">
               {diff.entries.length} file{diff.entries.length === 1 ? '' : 's'} changed

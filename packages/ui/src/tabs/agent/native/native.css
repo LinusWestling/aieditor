@@ -8,8 +8,11 @@
 .native-rail.wide{width:auto;flex:1}
 .native-cap{padding:var(--s3) var(--s2) 2px}
 .native-rail .list>.native-cap:first-child{padding-top:var(--s2)}
-.native-ask{margin-bottom:var(--s2)}
-.native-ask .cmd{white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
+.native-approval{margin-bottom:var(--s2)}
+.native-approval .cmd{white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
+.tc.native-approval>.bd{border-top:0}
+.native-acts{padding:var(--s2);gap:var(--s2)}
+.native-notice-txt{flex:1}
 .native-none{padding:var(--s1) var(--s2)}
 .native-sl{max-width:45%}
 .native-tool .kind{flex:none}

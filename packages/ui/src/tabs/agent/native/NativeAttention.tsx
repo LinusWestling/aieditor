@@ -109,7 +109,7 @@ export function NativeAsk({
       {attention?.queued && (
         <div className="banner native-queued" data-testid="native-queued">
           <Icon name="history" size="s" />
-          <span className="ell" style={{ flex: 1 }}>
+          <span className="ell grow">
             Queued: <span className="b">{attention.queued}</span>
             <span className="t3"> · sends when Claude’s input box is free</span>
           </span>

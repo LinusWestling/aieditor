@@ -1,6 +1,9 @@
-import type { AgentBackendInfo, BackendId, ExternalSession, SessionSummary } from '@aieditor/shared';
+import type { AgentBackendInfo, BackendId, SessionSummary } from '@aieditor/shared';
 import { useEffect, useMemo, useState } from 'react';
+import { useRpc } from '../../api/hooks.ts';
+import { Segmented } from '../../design/controls.tsx';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { Modal } from '../../design/Modal.tsx';
 import { useApp } from '../../state/app.tsx';
 
 /** Resume chips mix providers, so they name the CLI itself. */
@@ -37,42 +40,34 @@ export function ResumeList({
   useEffect(() => {
     if (!backend && can[0]) setBackend(can[0].backend);
   }, [can, backend]);
-  const [list, setList] = useState<ExternalSession[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    if (!backend) return;
-    setList(null);
-    setErr(null);
-    api.call('session.external.list', { repoId, backend }).then(setList, (e: Error) => setErr(e.message));
-  }, [api, repoId, backend]);
+  const past = useRpc('session.external.list', backend ? { repoId, backend } : null);
+  const list = past.data ?? null;
+  const err = past.error?.message ?? null;
   return (
-    <div className="bd" data-testid="resume-list">
+    <div className="stack gap-3" data-testid="resume-list">
       {can.length === 0 ? (
         <div className="t3 sm">No installed agent can list its past sessions.</div>
       ) : (
         <>
-          <span className="seg">
-            {can.map((a) => (
-              <button
-                type="button"
-                key={a.backend}
-                className={a.backend === backend ? 'on' : ''}
-                onClick={() => setBackend(a.backend)}
-              >
-                <Avatar provider={a.provider} size="s" />
-                {chip(a.backend)}
-              </button>
-            ))}
-          </span>
+          <Segmented
+            ariaLabel="CLI"
+            value={backend ?? ''}
+            onChange={(b) => setBackend(b as BackendId)}
+            options={can.map((a) => ({
+              value: a.backend,
+              label: (
+                <>
+                  <Avatar provider={a.provider} size="s" />
+                  {chip(a.backend)}
+                </>
+              ),
+            }))}
+          />
           <div className="stack ag-resume">
             {err && <div className="bad-t sm">{err}</div>}
             {!list && !err && <div className="t3 sm">Asking the CLI…</div>}
             {list?.length === 0 && backend && (
-              <div
-                className="stack t3 sm"
-                style={{ gap: 8, alignItems: 'flex-start' }}
-                data-testid="resume-empty"
-              >
+              <div className="stack t3 sm ag-resume-empty" data-testid="resume-empty">
                 <span>
                   No past {chip(backend)} sessions in this repository yet. Sessions you run here, in the app
                   or with the CLI in this folder, show up in this list.
@@ -121,35 +116,9 @@ export function ResumeDialog({
   onClose: () => void;
   onCreated: (s: SessionSummary) => void;
 }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [onClose]);
   return (
-    <div className="veil" data-testid="resume-dialog">
-      <div
-        className="modal"
-        style={{ width: 600 }}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Resume a past CLI session"
-      >
-        <div className="hd">
-          <span className="ttl">Resume a past CLI session</span>
-          <span className="sp" />
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            onClick={onClose}
-            title="Close (esc)"
-            aria-label="Close"
-          >
-            <Icon name="x" size="s" />
-          </button>
-        </div>
-        <ResumeList repoId={repoId} agents={agents} onCreated={onCreated} onNew={onClose} />
-      </div>
-    </div>
+    <Modal title="Resume a past CLI session" width={600} closeButton onClose={onClose} testId="resume-dialog">
+      <ResumeList repoId={repoId} agents={agents} onCreated={onCreated} onNew={onClose} />
+    </Modal>
   );
 }
