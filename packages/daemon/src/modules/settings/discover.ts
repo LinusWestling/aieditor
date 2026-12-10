@@ -34,7 +34,10 @@ export interface DiscoverOptions {
   roots?: string[];
   /** Real paths to leave out (the recent list). */
   exclude?: Set<string>;
+  /** Whole-scan budget (default 2 s). */
   totalMs?: number;
+  /** Budget for the branch/dirty git calls (default 1 s, never past `totalMs`). */
+  gitMs?: number;
 }
 
 interface Candidate {
@@ -141,7 +144,9 @@ export async function discoverRepos(opts: DiscoverOptions): Promise<DiscoveredRe
   const started = Date.now();
   const total = opts.totalMs ?? TOTAL_MS;
   const top = (await findRepos(opts)).slice(0, MAX_RESULTS);
-  const signal = AbortSignal.timeout(Math.max(100, Math.min(GIT_MS, total - (Date.now() - started))));
+  const signal = AbortSignal.timeout(
+    Math.max(100, Math.min(opts.gitMs ?? GIT_MS, total - (Date.now() - started))),
+  );
   const result: DiscoveredRepo[] = new Array(top.length);
   let next = 0;
   const worker = async () => {

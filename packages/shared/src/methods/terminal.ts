@@ -23,7 +23,11 @@ export const terminalMethods = {
   ),
   'terminal.resize': def<null>()(
     z
-      .object({ terminalId: z.string(), cols: z.number().int().min(10), rows: z.number().int().min(2) })
+      .object({
+        terminalId: z.string(),
+        cols: z.number().int().min(10).max(1000),
+        rows: z.number().int().min(2).max(500),
+      })
       .strict(),
     'desktop',
   ),

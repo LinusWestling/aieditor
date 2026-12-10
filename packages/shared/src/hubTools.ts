@@ -50,8 +50,7 @@ export const HUB_TOOLS = {
     input: z.object({}).strict(),
   },
   spawn_session: {
-    description:
-      'Start a new agent session for a task on any listed provider (claude, codex, gemini, kimi), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.',
+    description: `Start a new agent session for a task on any listed provider (${PROVIDER_IDS.join(', ')}), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.`,
     input: z
       .object({
         provider: z.enum(PROVIDER_IDS),

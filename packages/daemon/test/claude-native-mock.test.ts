@@ -20,6 +20,7 @@ import { resolveLaunch } from '../src/modules/agents/launch.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
 import { TerminalService } from '../src/modules/terminal/service.ts';
+import { eventually } from './support/eventually.ts';
 import { tempDir } from './support/tmp.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -135,16 +136,18 @@ const violations = (r: Rig) =>
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
-/** Wait for the session's `n`th finished turn (the session is idle before Claude takes a prompt). */
-async function turn(r: Rig, id: string, n: number, timeoutMs = 20_000) {
-  const end = Date.now() + timeoutMs;
-  while ((r.turns.get(id) ?? 0) < n) {
-    if (Date.now() > end)
-      throw new Error(
-        `turn ${n} never finished (state ${r.reg.get(id)?.state}): ${JSON.stringify(r.reg.items(id).filter((i) => i.kind === 'system'))}`,
-      );
-    await new Promise((res) => setTimeout(res, 25));
-  }
+/**
+ * Wait for the session's `n`th finished turn (the session is idle before Claude takes a prompt) while it is
+ * still idle, so a momentary idle mid-turn does not count. Bounded so two turns fit in one test's timeout.
+ */
+async function turn(r: Rig, id: string, n: number, timeoutMs = 25_000) {
+  await eventually(() => (r.turns.get(id) ?? 0) >= n && r.reg.get(id)?.state === 'idle', {
+    timeoutMs,
+    what: `turn ${n}`,
+  }).catch((e: Error) => {
+    const systems = r.reg.items(id).filter((i) => i.kind === 'system');
+    throw new Error(`${e.message} (state ${r.reg.get(id)?.state}): ${JSON.stringify(systems)}`);
+  });
 }
 const tools = (items: ChatItem[]) => items.flatMap((i) => (i.kind === 'tool' ? [i.toolCall] : []));
 
@@ -186,7 +189,7 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     await turn(r, id, 2);
     expect(r.reg.items(id).filter((i) => i.kind === 'user')).toHaveLength(2);
     expect(violations(r)).toEqual([]);
-  }, 40_000);
+  }, 60_000);
 
   it('status line → <dataDir>/usage/claude/<id>.json (W7 usage strip); the user’s own statusLine still runs, untouched', async () => {
     const r = await rig();
@@ -224,5 +227,5 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     const users = r.reg.items(id).filter((i) => i.kind === 'user');
     expect(users).toHaveLength(2);
     expect(violations(r)).toEqual([]);
-  }, 40_000);
+  }, 60_000);
 });
