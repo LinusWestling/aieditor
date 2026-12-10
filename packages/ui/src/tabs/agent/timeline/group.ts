@@ -22,7 +22,11 @@ export function orderItems(rawItems: ChatItem[]): { main: ChatItem[]; pending: U
   const moved: UserItem[] = [];
   for (const it of items) {
     if (it.kind === 'user' && it.delivery === 'discarded') continue;
-    if (it.kind === 'user' && (it.delivery === 'queued' || it.delivery === 'not-sent')) pending.push(it);
+    if (
+      it.kind === 'user' &&
+      (it.delivery === 'queued' || it.delivery === 'not-sent' || it.delivery === 'unconfirmed')
+    )
+      pending.push(it);
     else if (it.kind === 'user' && it.delivery === 'sent' && it.sentAt) moved.push(it);
     else main.push(it);
   }

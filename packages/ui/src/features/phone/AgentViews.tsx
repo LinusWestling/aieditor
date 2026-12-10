@@ -24,6 +24,7 @@ import { childKind } from '../../tabs/agent/sidebar.ts';
 import { ChatImages } from '../../tabs/agent/timeline/ChatImages.tsx';
 import { orderItems, type UserItem } from '../../tabs/agent/timeline/group.ts';
 import { Markdown } from '../../tabs/agent/timeline/Markdown.tsx';
+import { UserMessageText } from '../../tabs/agent/timeline/UserMessageText.tsx';
 import { useAgents, useModels } from '../../tabs/agent/useSessions.ts';
 import { MODES, stateDot, useSession, useSettings, useSpawns, useUsage } from './data.ts';
 import { backendsFor, initialEffort, modelChoices, orderWindows, pickBackend, resetLabel } from './launch.ts';
@@ -277,7 +278,7 @@ function UserMsg({ it, sessionId }: { it: UserItem; sessionId: string }) {
         </div>
       ) : null}
       <div className="msg me" style={d === 'queued' || d === 'not-sent' ? { opacity: 0.7 } : undefined}>
-        {it.text}
+        <UserMessageText text={it.text} />
       </div>
       {d === 'queued' && (
         <div className="t3 xs row" style={{ alignSelf: 'flex-end', gap: 4 }} data-testid="ph-queued">
@@ -285,9 +286,14 @@ function UserMsg({ it, sessionId }: { it: UserItem; sessionId: string }) {
           Queued · sent when the step ends
         </div>
       )}
+      {d === 'unconfirmed' && (
+        <div className="xs warn-t" style={{ alignSelf: 'flex-end' }}>
+          Delivery unconfirmed
+        </div>
+      )}
       {d === 'not-sent' && (
         <div className="xs row" style={{ alignSelf: 'flex-end', gap: 6 }} data-testid="ph-not-sent">
-          <span className="warn-t">Not sent · you stopped the turn</span>
+          <span className="warn-t">Not sent</span>
           <button type="button" className="btn sm" onClick={() => unsent('send')}>
             Send now
           </button>
@@ -396,7 +402,7 @@ function Item({
           <div className="h">
             <span className="kind">
               <Icon name={it.level === 'info' ? 'help' : 'warn'} />
-              {it.code ?? it.level}
+              {it.code === 'claude-side-answer' ? 'Side answer' : (it.code ?? it.level)}
             </span>
           </div>
           <div className="out" style={{ whiteSpace: 'pre-wrap' }}>
@@ -671,7 +677,9 @@ export function Chat({
           rows={1}
           value={text}
           disabled={limited}
-          placeholder={`Message ${PROVIDERS[s.provider].label}…`}
+          placeholder={
+            native ? 'Message Claude… /btw for a side question' : `Message ${PROVIDERS[s.provider].label}…`
+          }
           onChange={(e) => setText(e.target.value)}
         />
         {busy && !text.trim() ? (

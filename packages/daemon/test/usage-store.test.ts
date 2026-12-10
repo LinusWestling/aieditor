@@ -70,16 +70,15 @@ describe('UsageStore', () => {
     }
   });
 
-  it('kimi is never available, whatever is reported', () => {
+  it('kimi: says why before its first reply, then shows the context it reported', () => {
     const { store, add, byId } = setup();
     add('k', 'kimi', 'kimi-acp');
+    expect(byId('kimi').unavailableReason).toMatch(/context use after its first reply/);
     store.report(
       { sessionId: 'k', provider: 'kimi', backend: 'kimi-acp' },
       { source: 'acp-usage', context: { usedTokens: 5 } },
     );
-    const k = byId('kimi');
-    expect(k.available).toBe(false);
-    expect(k.unavailableReason).toMatch(/Kimi Code exposes no rate-limit/);
+    expect(byId('kimi').available).toBe(true);
   });
 
   it('codex windows + per-session context; spend only for api-key login', async () => {

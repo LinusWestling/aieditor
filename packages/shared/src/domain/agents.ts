@@ -399,9 +399,10 @@ export type ChatItem =
       images?: ChatImage[];
       /**
        * Sent while the agent was busy: `queued` until the agent picks it up (then `sent` with `sentAt`);
-       * `not-sent` when the user stopped the turn first (Send / Discard); `discarded` is hidden.
+       * `not-sent` when delivery was blocked (Send / Discard), `unconfirmed` when the terminal
+       * could not confirm submission, and `discarded` when the user hid an unsent message.
        */
-      delivery?: 'queued' | 'sent' | 'not-sent' | 'discarded';
+      delivery?: 'queued' | 'sent' | 'not-sent' | 'unconfirmed' | 'discarded';
       /** When a queued message was handed to the agent; the chat shows it at that point. */
       sentAt?: string;
     }

@@ -4,7 +4,7 @@ import { useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { ProviderRows } from './AgentViews.tsx';
-import { useUsage } from './data.ts';
+import { useSettings, useUsage } from './data.ts';
 import type { PhoneNav } from './PhoneMain.tsx';
 import { disablePush, enablePush, pushSupported } from './push.ts';
 
@@ -12,6 +12,12 @@ import { disablePush, enablePush, pushSupported } from './push.ts';
 export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: () => void }) {
   const { api, theme, setTheme, toast } = useApp();
   const usage = useUsage();
+  const settings = useSettings();
+  const kimiOn = settings?.hub.kimiAgentApproval === true;
+  const toggleKimi = () =>
+    api
+      .call('hub.kimiAgentApproval.set', { enabled: !kimiOn })
+      .catch((e: Error) => toast(e.message, 'error'));
   const remote = useRpc('remote.status', {});
   const pushRpc = useRpc('push.status', {});
   const [push, setPush] = useState(false);
@@ -88,6 +94,24 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
           </div>
           <div className="cap">Providers</div>
           <ProviderRows usage={usage} />
+          <div className="row" style={{ marginTop: 'var(--s2)' }} data-testid="ph-kimi-agent-approval">
+            <span className="stack grow" style={{ gap: 2 }}>
+              <span className="sm">Let agents approve Kimi</span>
+              <span className="t3 xs">
+                Orchestrating sessions may start Kimi and answer its requests without you. Kimi&apos;s terms
+                allow interactive personal use only: this can get the account suspended.
+              </span>
+            </span>
+            <button
+              type="button"
+              className={`tog${kimiOn ? ' on' : ''}`}
+              style={{ border: 0, flexShrink: 0 }}
+              aria-pressed={kimiOn}
+              aria-label="Let agents approve Kimi"
+              disabled={!settings}
+              onClick={() => void toggleKimi()}
+            />
+          </div>
           <div className="row" style={{ marginTop: 'var(--s2)' }}>
             <span className="sm">Theme</span>
             <span className="sp" />

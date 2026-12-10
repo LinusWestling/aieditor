@@ -14,8 +14,10 @@ import { Icon } from '../../design/Icon.tsx';
 import { UsageStrip } from '../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../state/app.tsx';
 import { openInReview } from '../review/util.ts';
-import { EffortRows, ModelRows } from './AgentPicker.tsx';
+import { EffortControl, ModelPicker } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
+import { rememberPick } from './DraftChat.tsx';
+import { clampEffort } from './effort.ts';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import {
   AutoDelegateControl,
@@ -30,7 +32,7 @@ import { PermissionCard } from './PermissionCard.tsx';
 import { ProviderDot } from './ProviderDot.tsx';
 import { RelaunchNotice } from './RelaunchNotice.tsx';
 import { YoloTag } from './SessionTree.tsx';
-import { agentLabel } from './sidebar.ts';
+import { agentLabel, agentParts } from './sidebar.ts';
 import { DiffLines, patchRows } from './ToolCard.tsx';
 import { makeRel } from './timeline/group.ts';
 import { Timeline } from './timeline/Timeline.tsx';
@@ -119,6 +121,7 @@ export function Chat({
   const { api, toast, setTab, repo } = useApp();
   const { items } = useTranscript(s.id);
   const [yoloAsk, setYoloAsk] = useState(false);
+  const [modePending, setModePending] = useState(false);
   const [revert, setRevert] = useState<{ call: ToolCall; change: FileChange } | null>(null);
   const [menu, setMenu] = useState(false);
   const composer = useRef<ComposerHandle>(null);
@@ -163,10 +166,12 @@ export function Chat({
   }, []);
 
   const setMode = async (m: ApprovalMode, confirmYolo = false) => {
+    if (modePending) return;
     if (m === 'yolo' && !confirmYolo) {
       setYoloAsk(true);
       return;
     }
+    setModePending(true);
     try {
       await api.call('session.setMode', {
         sessionId: s.id,
@@ -175,6 +180,8 @@ export function Chat({
       });
     } catch (e) {
       toast((e as Error).message, 'error');
+    } finally {
+      setModePending(false);
     }
   };
   const send = async (text: string, images?: ComposerImage[]) => {
@@ -202,7 +209,11 @@ export function Chat({
       : crashed
         ? 'Resume the session to continue…'
         : working
-          ? `Message ${label}… it reads this when the current step ends`
+          ? s.backend === 'claude-native'
+            ? 'Message Claude… /btw for a side question'
+            : s.backend === 'codex-acp'
+              ? `Message ${label} while it works…`
+              : `Message ${label}… it reads this when the current step ends`
           : `Reply to ${label}…`;
 
   // Only the newest failure card of each kind is actionable.
@@ -464,8 +475,10 @@ export function Chat({
           <RelaunchNotice s={s} />
           <Composer
             ref={composer}
+            draftKey={s.id}
             placeholder={placeholder}
             mode={s.mode}
+            modePending={modePending}
             info={info}
             provider={s.provider}
             model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
@@ -589,90 +602,63 @@ function RevertModal({
 
 export { YoloTag };
 
-/** The session's model in the composer: a switcher when the backend can change it mid-session, else text. */
+/**
+ * The session's model and effort in the composer: switchers when the backend can change them mid-session,
+ * else text.
+ */
 function ModelControl({ s, info }: { s: SessionSummary; info: AgentBackendInfo | undefined }) {
   const { api, toast } = useApp();
   const models = useModels(info);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
   const canModel = Boolean(info?.modelSwitch) && !s.parentId && (models?.length ?? 0) > 0;
   const canEffort = Boolean(info?.effortSwitch) && !s.parentId && (info?.efforts?.length ?? 0) > 0;
-  const can = canModel || canEffort;
-  if (!can)
-    return (
-      <span
-        className="pill ghost sm ag-cmp-agent"
-        style={{ height: 26, cursor: 'default' }}
-        title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
-        data-testid="composer-model"
-      >
-        <ProviderDot provider={s.provider} />
-        <span className="xs t2 ell">{agentLabel(s, models ?? undefined)}</span>
-      </span>
-    );
+  // With the effort control next to it the chip names the model only.
+  const chip = canEffort ? agentParts(s, models ?? undefined).model : agentLabel(s, models ?? undefined);
+  // A switch queued behind running work already shows as chosen (RelaunchNotice says when it applies).
+  const effort = s.pendingRelaunch?.reason === 'effort' ? s.pendingRelaunch.value : s.effort;
   return (
-    <span ref={ref} className="ag-agentpick">
-      <button
-        type="button"
-        className="pill ghost sm ag-cmp-agent"
-        style={{ height: 26 }}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={canEffort ? 'Switch model or effort' : 'Switch model'}
-        onClick={() => setOpen((o) => !o)}
-        data-testid="composer-model"
-      >
-        <ProviderDot provider={s.provider} />
-        <span className="xs t2 ell">{agentLabel(s, models ?? undefined)}</span>
-        <Icon name="cd" size="s" />
-      </button>
-      {open && (
-        <div className="pop ag-model-pop above" role="menu" data-testid="model-menu">
-          {canModel && (
-            <>
-              <div className="cap">Model · this session</div>
-              <ModelRows
-                models={models}
-                cur={s.model}
-                withDefault={false}
-                onPick={(m) => {
-                  setOpen(false);
-                  if (!m || m === s.model) return;
-                  api
-                    .call('session.setModel', { sessionId: s.id, model: m })
-                    .catch((e: Error) => toast(e.message, 'error'));
-                }}
-              />
-            </>
-          )}
-          {canEffort && (
-            <EffortRows
-              info={info}
-              cur={s.effort}
-              withDefault={false}
-              onPick={(eff) => {
-                setOpen(false);
-                if (!eff || eff === s.effort) return;
-                api
-                  .call('session.setEffort', { sessionId: s.id, effort: eff })
-                  .catch((e: Error) => toast(e.message, 'error'));
-              }}
-            />
-          )}
-        </div>
+    <span className="ag-modelbar">
+      {canModel ? (
+        <ModelPicker
+          providers={[s.provider]}
+          agents={info ? [info] : null}
+          provider={s.provider}
+          model={s.model}
+          infoFor={() => info}
+          chip={chip}
+          chipTestId="composer-model"
+          menuTestId="model-menu"
+          title="Switch model"
+          onPick={(_, m) => {
+            if (!m || m === s.model) return;
+            rememberPick(s.provider, m, undefined);
+            api
+              .call('session.setModel', { sessionId: s.id, model: m })
+              .catch((e: Error) => toast(e.message, 'error'));
+          }}
+        />
+      ) : (
+        <span
+          className="pill ghost sm ag-cmp-agent"
+          style={{ height: 26, cursor: 'default' }}
+          title={s.parentId ? "Uses its parent's model" : 'This agent keeps its model for the whole session'}
+          data-testid="composer-model"
+        >
+          <ProviderDot provider={s.provider} />
+          <span className="xs t2 ell">{chip}</span>
+        </span>
+      )}
+      {canEffort && (
+        <EffortControl
+          info={info}
+          value={clampEffort(effort ?? info?.defaultEffort, info?.efforts, info?.defaultEffort)}
+          onChange={(e) => {
+            if (e === effort) return;
+            rememberPick(s.provider, s.model, e);
+            api
+              .call('session.setEffort', { sessionId: s.id, effort: e })
+              .catch((err: Error) => toast(err.message, 'error'));
+          }}
+        />
       )}
     </span>
   );

@@ -174,6 +174,19 @@ describe('pairing, device tokens and device limits over the real WebSocket', () 
     desk.ws.close();
   });
 
+  it('a phone can switch "Let agents approve Kimi" (D39) and only that; it is saved', async () => {
+    const { phone } = await pairPhone('Kimi phone');
+    expect(await phone.call('settings.set', { patch: { hub: { kimiAgentApproval: true } } })).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    const on = await phone.call('hub.kimiAgentApproval.set', { enabled: true });
+    expect(on).toMatchObject({ ok: true, result: { hub: { kimiAgentApproval: true } } });
+    expect(d.ctx.settings.get().hub.kimiAgentApproval).toBe(true);
+    await phone.call('hub.kimiAgentApproval.set', { enabled: false });
+    expect(d.ctx.settings.get().hub.kimiAgentApproval).toBe(false);
+  });
+
   it('refuses desktop-only methods for a device and never sends it terminal or pairing topics', async () => {
     const { desk, phone } = await pairPhone('Topic phone');
     for (const method of [

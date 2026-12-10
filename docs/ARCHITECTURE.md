@@ -183,10 +183,10 @@ From [research/claude-native-mode.md](research/claude-native-mode.md#3-injecting
 ### 4.4 Hub spawn approval is enforced in the daemon (D23, D24, D33; W4)
 - A hub `spawn` tool call only creates a `SpawnRequest`. The daemon decides; agent-side permission prompts are irrelevant because they vary by CLI and can be auto-allowed.
 - `autoApprovable` is false when any of these holds:
-  - the provider is Kimi (D33, reason "Kimi membership: interactive use only")
+  - the provider is Kimi (D33, reason "Kimi membership: interactive use only"), unless the owner turned on `hub.kimiAgentApproval` (D39)
   - `depth + 1 > maxDepth` (2)
   - running children ≥ `maxRunningChildren` (4, per parent session)
-  - the parent's `autoDelegate` is off
+  - the parent's `autoDelegate` is off and it does not run in Yolo (owner, 2026-12-10: Yolo delegates without asking)
 - Children never inherit auto-delegate. The daemon also re-checks the limits after a human approves.
 - Shared-chat reads are limited to sessions of the same repo and its worktrees (D25). The hub tools check `repoId` server-side.
 - The hub reaches ACP agents as a **stdio** shim (`<app> hub-shim --session <id> --token <t>`) that connects back to the daemon. It reaches native Claude as `--mcp-config` (HTTP with a header token). Each session gets its own token, scoped to that session's identity, so one agent cannot act as another. Codex sub-agents can't reach the hub (codex-acp #761), and that is accepted.
@@ -237,7 +237,7 @@ Only what a CLI reports is shown. A missing value is `null`, which shows as "n/a
 | codex-acp | yes (Codex reports rate-limit windows) | yes | API-key only | app-server rate-limit notifications forwarded by the adapter; verify field names |
 | gemini-cli-acp | no | yes (token counts) | API key: from usage metadata × price table → **no**, D35 forbids estimating; show tokens only | |
 | antigravity-acp | unknown | unknown | n/a | show n/a until verified |
-| kimi-acp | no | unknown | n/a | `ag-usage-na` |
+| kimi-acp | no | yes (its local `/usage`, run quietly after each turn: harness `usageCommand`) | n/a | no ACP `usage_update`; `/usage` needs no model call. Plan limits are not exposed. (2026-12-10) |
 
 `limitHit` drives `ag-limit` (countdown) and the one-click `hub.handoff` offer (D35, never automatic). The warn threshold defaults to 90% (`settings.usageWarnPct`).
 
@@ -253,7 +253,7 @@ The owner cannot sign in to any provider yet, and the definition of done include
   - its mode ids and the gaps from §5: Codex has no plan mode, Kimi has no stricter mode than default, Antigravity's modes are marked †
   - its auth methods
   - nested sub-agents only as Claude and Codex; flat as Gemini and Kimi
-  - its usage channel from §6: rate windows as Codex, nothing as Kimi (n/a), token-only as Gemini CLI
+  - its usage channel from §6: rate windows as Codex, context only as Kimi (from `/usage`), token-only as Gemini CLI
 - **Scenarios** are data files (`packages/mock-agent/scenarios/*.json`): scripted, realistic sessions following the wireframes' `tide-table` story.
   - The default scenario runs when a prompt has no tag. `#scenario:<name>` anywhere in a prompt picks another, and the tag is stripped before the turn is echoed.
   - The full list is in `scenarios/README.md`, and each scenario names the wireframe ids it reaches.

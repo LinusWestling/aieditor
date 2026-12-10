@@ -46,6 +46,7 @@ export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
     log,
     limits: () => effectiveLimits(ctx.settings.get().hub),
     autoArchive: () => ctx.settings.get().hub.autoArchive !== false,
+    kimiAgentApproval: () => ctx.settings.get().hub.kimiAgentApproval === true,
     worktrees,
   });
   const route = createHubRoute({ hub: service, tokens, log });

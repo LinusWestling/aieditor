@@ -1,6 +1,6 @@
 import {
   type AgentBackendInfo,
-  type ModelOption,
+  type BackendId,
   modelLabel,
   PROVIDERS,
   type ProviderId,
@@ -9,63 +9,138 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { INSTALL } from '../../features/agents/AgentConnect.tsx';
 import { useApp } from '../../state/app.tsx';
+import { effortLabel } from './effort.ts';
 import { ProviderDot } from './ProviderDot.tsx';
 import { providerStatus } from './providerStatus.ts';
-import { agentLabel } from './sidebar.ts';
+import { agentParts } from './sidebar.ts';
 import { useModels } from './useSessions.ts';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
-/** Width of the model list (agent.css .ag-model-pop). */
-const MODEL_W = 280;
+/** Width of the menu (agent.css .ag-model-pop). */
+const MENU_W = 300;
 
-/**
- * Composer agent picker (ag-empty): the harness, then its model. Hovering or clicking a harness opens its
- * models; picking one sets both. Harnesses that aren't installed are greyed out with the install command.
- */
+const BACKEND_NAME: Partial<Record<BackendId, string>> = {
+  'claude-native': 'Native CLI',
+  'claude-acp': 'ACP adapter',
+  'antigravity-acp': 'Antigravity',
+  'gemini-cli-acp': 'Gemini CLI',
+};
+
+/** The draft composer's agent · model chip: every harness's models in one menu. */
 export function AgentPicker({
   agents,
   provider,
   model,
-  effort,
+  infoFor,
+  onBackend,
   onPick,
 }: {
   agents: AgentBackendInfo[] | null;
   provider: ProviderId;
   model: string | undefined;
-  /** Reasoning effort shown next to the model; the menu offers the levels the backend takes. */
-  effort?: string | undefined;
-  onPick: (provider: ProviderId, model: string | undefined, effort?: string | undefined) => void;
+  /** The backend a new session of this harness would use. */
+  infoFor: (p: ProviderId) => AgentBackendInfo | undefined;
+  onBackend: (p: ProviderId, backend: BackendId) => void;
+  onPick: (provider: ProviderId, model: string | undefined) => void;
+}) {
+  const models = useModels(infoFor(provider));
+  const label = PROVIDERS[provider].label;
+  return (
+    <ModelPicker
+      providers={IDS}
+      agents={agents}
+      provider={provider}
+      model={model}
+      infoFor={infoFor}
+      onBackend={onBackend}
+      onPick={onPick}
+      chip={agentParts({ provider, model }, models ?? undefined).model}
+      chipClass="ag-picker"
+      chipTestId="agent-picker"
+      menuTestId="agent-menu"
+      ariaLabel={`Agent: ${label}${model ? `, model ${modelLabel(model, models ?? undefined)}` : ''}`}
+    />
+  );
+}
+
+/**
+ * A chip that opens one list of models under their harness names. Headers and the Advanced rows keep
+ * it open. Type to filter, arrows to move, Enter to pick, Esc to close.
+ */
+export function ModelPicker({
+  providers,
+  agents,
+  provider,
+  model,
+  infoFor,
+  onBackend,
+  onPick,
+  chip,
+  chipClass = '',
+  chipTestId,
+  menuTestId,
+  ariaLabel,
+  title,
+}: {
+  providers: ProviderId[];
+  agents: AgentBackendInfo[] | null;
+  provider: ProviderId;
+  model: string | undefined;
+  infoFor: (p: ProviderId) => AgentBackendInfo | undefined;
+  /** Set to offer the backend override of harnesses that have several. */
+  onBackend?: (p: ProviderId, backend: BackendId) => void;
+  onPick: (provider: ProviderId, model: string | undefined) => void;
+  chip: string;
+  chipClass?: string;
+  chipTestId: string;
+  menuTestId: string;
+  ariaLabel?: string;
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [row, setRow] = useState<ProviderId | null>(null);
+  const [query, setQuery] = useState('');
   const ref = useRef<HTMLSpanElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
-  // The model list goes where there is room: right of the harnesses (clear of the composer), else left,
-  // else inside the menu under them.
-  const [side, setSide] = useState<'right' | 'left' | 'inline'>('right');
-  // Open above the whole composer, not over its text: lift by the picker's distance from the composer top.
-  const [lift, setLift] = useState(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ bottom?: string; right?: number; maxHeight?: number }>({});
+
+  // Open above the whole composer, not over its text, and stay inside the window.
   useLayoutEffect(() => {
     if (!open) return;
     const me = ref.current?.getBoundingClientRect();
-    const box = ref.current?.closest('.cmp')?.getBoundingClientRect();
-    setLift(me && box ? Math.max(0, me.top - box.top) : 0);
+    if (!me) return;
+    const top = ref.current?.closest('.cmp')?.getBoundingClientRect().top ?? me.top;
+    setPlace({
+      bottom: `calc(100% + ${Math.max(0, me.top - top) + 6}px)`,
+      right: Math.min(0, me.right - MENU_W - 8),
+      maxHeight: Math.min(480, Math.max(220, top - 16)),
+    });
+    search.current?.focus();
   }, [open]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure after the lift moved the menu
-  useLayoutEffect(() => {
-    if (!open || !pop.current) return;
-    const r = pop.current.getBoundingClientRect();
-    const need = MODEL_W + 16;
-    setSide(window.innerWidth - r.right >= need ? 'right' : r.left >= need ? 'left' : 'inline');
-  }, [open, lift]);
-  const info = agents?.find((a) => a.backend === providerStatus(provider, agents).backend);
-  const models = useModels(info);
+
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'Escape' ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        !ref.current?.contains(document.activeElement)
+      )
+        return;
+      e.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key);
     return () => {
@@ -73,232 +148,250 @@ export function AgentPicker({
       document.removeEventListener('keydown', key);
     };
   }, [open]);
-  const label = PROVIDERS[provider].label;
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    const rows = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])];
+    const inSearch = e.target === search.current;
+    // The row that Enter / ArrowDown reach from the search box: the first match, else the current model.
+    const lead = (query ? undefined : rows.find((r) => r.getAttribute('aria-checked') === 'true')) ?? rows[0];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (inSearch) {
+        (e.key === 'ArrowDown' ? lead : rows.at(-1))?.focus();
+        return;
+      }
+      const next = rows.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1);
+      (rows[next] ?? search.current)?.focus();
+    } else if (e.key === 'Enter' && inSearch) {
+      e.preventDefault();
+      if (lead?.hasAttribute('data-model')) lead.click();
+    } else if (!inSearch && e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey) {
+      search.current?.focus();
+    }
+  };
+
   return (
-    <span ref={ref} className="ag-agentpick">
+    <span
+      ref={ref}
+      className="ag-agentpick"
+      onBlur={(e) => {
+        if (open && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
+        ref={trigger}
         type="button"
-        className="pill ghost sm ag-picker"
+        className={`pill ghost sm ag-cmp-agent ${chipClass}`}
         style={{ height: 26 }}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Agent: ${label}${model ? `, model ${modelLabel(model, models ?? undefined)}` : ''}${effort ? `, effort ${effort}` : ''}`}
+        aria-label={ariaLabel}
+        title={title}
         onClick={() => {
+          setQuery('');
           setOpen((o) => !o);
-          setRow(provider);
         }}
-        data-testid="agent-picker"
+        data-testid={chipTestId}
       >
         <ProviderDot provider={provider} />
-        <span>{agentLabel({ provider, model, effort }, models ?? undefined)}</span>
+        <span className="xs t2 ell">{chip}</span>
         <Icon name="cd" size="s" />
       </button>
       {open && (
         <div
-          ref={pop}
-          className={`pop ag-agent-pop${side === 'inline' ? ' inline' : ''}`}
-          role="menu"
-          data-testid="agent-menu"
-          style={lift ? { bottom: `calc(100% + ${lift + 6}px)` } : undefined}
+          className="pop ag-model-pop"
+          role="dialog"
+          aria-label="Choose a model"
+          style={place}
+          onKeyDown={onKeyDown}
+          // Clicks on headers and gaps keep the focus (and the keyboard) in the menu.
+          onMouseDown={(e) => {
+            if (e.target !== search.current && e.target !== list.current) e.preventDefault();
+          }}
+          data-testid={menuTestId}
         >
-          <div className="cap" style={{ padding: 'var(--s1) var(--s2) var(--s2)' }}>
-            Who does it · model
+          <input
+            ref={search}
+            className="ag-ml-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter models…"
+            aria-label="Filter models"
+            spellCheck={false}
+            data-testid="model-filter"
+          />
+          <div ref={list} className="ag-ml-list">
+            {providers.map((p) => (
+              <ProviderGroup
+                key={p}
+                p={p}
+                agents={agents}
+                info={infoFor(p)}
+                query={query.trim().toLowerCase()}
+                selected={p === provider ? (model ?? null) : undefined}
+                onBackend={onBackend}
+                onPick={(m) => {
+                  close();
+                  onPick(p, m);
+                }}
+              />
+            ))}
           </div>
-          {IDS.map((p) => {
-            const st = providerStatus(p, agents);
-            const off = !st.ok;
-            return (
-              <div key={p} className="ag-agentrow" onMouseEnter={() => !off && setRow(p)}>
-                <button
-                  type="button"
-                  className={`mi${p === provider ? ' on' : ''}${off ? ' off' : ''}`}
-                  disabled={off}
-                  aria-haspopup={off ? undefined : 'menu'}
-                  aria-expanded={row === p}
-                  onClick={() => setRow(p)}
-                  data-testid={`agent-row-${p}`}
-                >
-                  <ProviderDot provider={p} />
-                  <span className="stack" style={{ gap: 1 }}>
-                    <b className="sm">{PROVIDERS[p].label}</b>
-                    <span className="t3 xs">{off ? 'Not installed' : st.line}</span>
-                    {off && st.line !== 'checking…' && (
-                      <span className="mono xs t3 ell" title={INSTALL[p]}>
-                        {INSTALL[p]}
-                      </span>
-                    )}
-                  </span>
-                  <span className="m">{!off && <Icon name="cr" size="s" />}</span>
-                </button>
-              </div>
-            );
-          })}
-          {row && providerStatus(row, agents).ok && (
-            <ModelMenu
-              key={row}
-              side={side}
-              info={agents?.find((a) => a.backend === providerStatus(row, agents).backend)}
-              cur={row === provider ? model : undefined}
-              effort={row === provider ? effort : undefined}
-              onPick={(m) => {
-                // A model pick keeps the effort when the harness stays; another harness starts on its default.
-                onPick(row, m, row === provider ? effort : undefined);
-                setOpen(false);
-              }}
-              onEffort={(e) => {
-                onPick(row, row === provider ? model : undefined, e);
-                setOpen(false);
-              }}
-            />
-          )}
         </div>
       )}
     </span>
   );
 }
 
-/** A harness's models: "CLI default" plus what the backend offers. */
-function ModelMenu({
+/** One harness: its name (not clickable), its models, and the backend override when it has several. */
+function ProviderGroup({
+  p,
+  agents,
   info,
-  cur,
-  effort,
-  side,
+  query,
+  selected,
+  onBackend,
   onPick,
-  onEffort,
 }: {
+  p: ProviderId;
+  agents: AgentBackendInfo[] | null;
   info: AgentBackendInfo | undefined;
-  side: 'right' | 'left' | 'inline';
-  cur: string | undefined;
-  effort: string | undefined;
+  query: string;
+  /** The current model when this is the current harness (null: its CLI default). */
+  selected: string | null | undefined;
+  onBackend: ((p: ProviderId, backend: BackendId) => void) | undefined;
   onPick: (model: string | undefined) => void;
-  onEffort: (effort: string | undefined) => void;
 }) {
-  const models = useModels(info);
+  const { toast } = useApp();
+  const [advanced, setAdvanced] = useState(false);
+  const st = providerStatus(p, agents);
+  const off = agents !== null && !st.ok;
+  const models = useModels(off ? undefined : info);
+  const { label } = PROVIDERS[p];
+  const named = label.toLowerCase().includes(query);
+  const shown = (models ?? []).filter(
+    (m) => named || m.label.toLowerCase().includes(query) || m.id.toLowerCase().includes(query),
+  );
+  if (query && !named && !shown.length) return null;
+  const backends = (agents ?? []).filter((a) => a.provider === p && a.installed);
+  const overridden = info && st.backend && info.backend !== st.backend;
+  const row = (id: string | undefined, name: string, hint?: string) => {
+    const on = selected === (id ?? null);
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: a menu choice that closes on pick, not a form radio
+      <button
+        key={id ?? ''}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        className={`mi${on ? ' on' : ''}`}
+        title={hint}
+        onClick={() => onPick(id)}
+        onContextMenu={(e) => {
+          if (!id) return;
+          e.preventDefault();
+          navigator.clipboard?.writeText(id).then(
+            () => toast(`Copied ${id}`),
+            () => {},
+          );
+        }}
+        data-nav
+        data-model
+        data-testid={id ? `model-${id}` : `model-default-${p}`}
+      >
+        {on ? <Icon name="check" size="s" /> : <span />}
+        <span className="sm ell">{name}</span>
+        <span className="m" />
+      </button>
+    );
+  };
   return (
-    <div className={`pop ag-model-pop ${side}`} role="menu" data-testid="model-menu">
-      <ModelRows models={models} cur={cur} onPick={onPick} />
-      <EffortRows info={info} cur={effort} onPick={onEffort} />
+    // biome-ignore lint/a11y/useSemanticElements: a titled group of choices, not a form fieldset
+    <div className={`ag-ml-group${off ? ' off' : ''}`} role="group" aria-label={label}>
+      <div className="ag-ml-head" data-testid={`agent-row-${p}`}>
+        <ProviderDot provider={p} />
+        <span className="cap">{label}</span>
+        <span className="t3 xs ell">{off ? 'Not installed' : st.line}</span>
+      </div>
+      {off ? (
+        <div className="ag-ml-note mono ell" title={INSTALL[p]}>
+          {INSTALL[p]}
+        </div>
+      ) : models === null ? (
+        <div className="ag-ml-note">Asking the CLI for its models…</div>
+      ) : models.length === 0 ? (
+        row(undefined, 'CLI default model', 'The CLI did not list its models')
+      ) : (
+        shown.map((m) => row(m.id, m.label, m.description ?? m.id))
+      )}
+      {!off && !query && onBackend && backends.length > 1 && (
+        <>
+          <button
+            type="button"
+            className="ag-ml-adv"
+            aria-expanded={advanced}
+            onClick={() => setAdvanced((a) => !a)}
+            data-nav
+            data-testid={`advanced-${p}`}
+          >
+            <Icon name={advanced ? 'cd' : 'cr'} size="s" />
+            Advanced
+            {overridden ? ` · ${BACKEND_NAME[info.backend] ?? info.backend}` : ''}
+          </button>
+          {advanced && (
+            <div className="ag-ml-backends">
+              {backends.map((b) => (
+                <button
+                  key={b.backend}
+                  type="button"
+                  className={`chip${b.backend === info?.backend ? ' on' : ''}`}
+                  aria-pressed={b.backend === info?.backend}
+                  onClick={() => onBackend(p, b.backend)}
+                  data-nav
+                  data-testid={`backend-${b.backend}`}
+                >
+                  {BACKEND_NAME[b.backend] ?? b.backend}
+                  {b.backend === st.backend ? ' (default)' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-/**
- * Reasoning-effort rows: only the levels the backend offers (nothing renders when it offers none).
- * Levels the CLI reported but we could not verify are marked quietly.
- */
-export function EffortRows({
+/** Reasoning effort next to the model chip: one click switches, only the levels the backend takes. */
+export function EffortControl({
   info,
-  cur,
-  onPick,
-  withDefault = true,
+  value,
+  onChange,
 }: {
   info: AgentBackendInfo | undefined;
-  cur: string | undefined;
-  onPick: (effort: string | undefined) => void;
-  withDefault?: boolean;
+  value: string | undefined;
+  onChange: (effort: string) => void;
 }) {
   const levels = info?.efforts ?? [];
   if (levels.length === 0) return null;
+  const unverified = info?.effortsUnverified ? ' (list not verified with the CLI)' : '';
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a group inside a menu, not a form fieldset
-    <div role="group" aria-label="Effort" data-testid="effort-rows">
-      <div className="cap" style={{ padding: 'var(--s2) var(--s2) var(--s1)' }}>
-        Effort{info?.effortsUnverified ? <span className="t3"> · unverified</span> : null}
-      </div>
-      {withDefault && (
-        <button type="button" className={`mi${!cur ? ' on' : ''}`} onClick={() => onPick(undefined)}>
-          {!cur ? <Icon name="check" size="s" /> : <span />}
-          <span className="stack" style={{ gap: 1 }}>
-            <span className="sm">CLI default{info?.defaultEffort ? ` · ${info.defaultEffort}` : ''}</span>
-          </span>
-          <span className="m" />
-        </button>
-      )}
+    // biome-ignore lint/a11y/useSemanticElements: a segmented control, not a form fieldset
+    <div className="seg ag-effort" role="group" aria-label="Effort" data-testid="effort-control">
       {levels.map((l) => (
         <button
           key={l}
           type="button"
-          className={`mi${cur === l ? ' on' : ''}`}
-          onClick={() => onPick(l)}
+          className={value === l ? 'on' : ''}
+          aria-pressed={value === l}
+          title={`Effort: ${l}${unverified}`}
+          onClick={() => onChange(l)}
           data-testid={`effort-${l}`}
         >
-          {cur === l ? <Icon name="check" size="s" /> : <span />}
-          <span className="stack" style={{ gap: 1 }}>
-            <span className="sm">{l}</span>
-          </span>
-          <span className="m" />
+          {effortLabel(l)}
         </button>
       ))}
     </div>
-  );
-}
-
-/** Model rows, shared by the composer picker and the chat header's model menu. */
-export function ModelRows({
-  models,
-  cur,
-  onPick,
-  withDefault = true,
-}: {
-  models: ModelOption[] | null;
-  cur: string | undefined;
-  onPick: (model: string | undefined) => void;
-  withDefault?: boolean;
-}) {
-  const { toast } = useApp();
-  return (
-    <>
-      {withDefault && (
-        <button type="button" className={`mi${!cur ? ' on' : ''}`} onClick={() => onPick(undefined)}>
-          {!cur ? <Icon name="check" size="s" /> : <span />}
-          <span className="stack" style={{ gap: 1 }}>
-            <span className="sm">CLI default</span>
-            <span className="t3 xs">Whatever the CLI is set to</span>
-          </span>
-          <span className="m" />
-        </button>
-      )}
-      {models === null && (
-        <div className="t3 xs" style={{ padding: 'var(--s2)' }}>
-          Asking the CLI for its models…
-        </div>
-      )}
-      {models?.length === 0 && (
-        <div className="t3 xs" style={{ padding: 'var(--s2)' }}>
-          The CLI did not list its models (sign in first, or it has no choice).
-        </div>
-      )}
-      {models?.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className={`mi${cur === m.id ? ' on' : ''}`}
-          onClick={() => onPick(m.id)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            navigator.clipboard?.writeText(m.id).then(
-              () => toast(`Copied ${m.id}`),
-              () => {},
-            );
-          }}
-          data-testid={`model-${m.id}`}
-        >
-          {cur === m.id ? <Icon name="check" size="s" /> : <span />}
-          <span className="stack" style={{ gap: 1 }}>
-            <span className="sm">{m.label}</span>
-            {m.description ? (
-              <span className="t3 xs ag-model-desc">{m.description}</span>
-            ) : (
-              m.label !== m.id && (
-                <span className="t3 xs mono ell" title={m.id}>
-                  {m.id}
-                </span>
-              )
-            )}
-          </span>
-          <span className="m" />
-        </button>
-      ))}
-    </>
   );
 }

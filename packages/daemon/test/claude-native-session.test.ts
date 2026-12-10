@@ -587,24 +587,40 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     await sent;
   });
 
-  it('prompts sent mid-turn go in order after the turn, call onStart then, and Stop leaves them not sent', async () => {
-    const r = await rig();
+  it('sends a follow-up to Claude while it works and suppresses a late hook echo after Stop', async () => {
+    const r = await rig({ claudeEchoes: false });
     await start(r.session);
-    await r.session.prompt('first', 'desktop');
-    const started: string[] = [];
-    const second = r.session.prompt('second', 'desktop', { onStart: () => started.push('second') });
-    const third = r.session.prompt('third', 'desktop', { onStart: () => started.push('third') });
-    await new Promise((res) => setTimeout(res, 300));
-    expect(started).toEqual([]);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'first' }, signal());
+    const onStart = vi.fn();
+    await r.session.prompt('follow-up', 'device', { onStart });
+    expect(r.pty.written).toEqual([`${PASTE_START}follow-up${PASTE_END}`, ENTER]);
+    expect(onStart).toHaveBeenCalledOnce();
     await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'one' }, signal());
-    await second;
-    expect(started).toEqual(['second']);
-    // 'third' is still behind the turn 'second' started: Stop drops it, and Esc stops that turn.
-    await r.session.cancel();
-    await expect(third).rejects.toMatchObject({ cancelled: true });
-    expect(started).toEqual(['second']);
-    expect(r.pty.written.filter((w) => w.includes('third'))).toEqual([]);
-    expect(r.pty.written.at(-1)).toBe('\x1b');
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'follow-up' }, signal());
+    expect(r.sinkLog.items.filter((i) => i.item.kind === 'user')).toHaveLength(1);
+  });
+
+  it('captures a /btw answer during a running turn and closes the side panel', async () => {
+    const r = await rig({ claudeEchoes: false });
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'main request' }, signal());
+    const question = '/btw What is 2 + 2?';
+    r.pty.onWrite = (data) => {
+      if (data === ENTER) {
+        r.pty.emit(
+          `\x1b[2J\x1b[H❯ ${question}\r\n\r\n  ${question}\r\n\r\n    Four.\r\n\r\n  c to copy · Esc to close`,
+        );
+      }
+      if (data === '\x1b') r.pty.emit(tui());
+    };
+    await r.session.prompt(question, 'device');
+    expect(r.pty.written).toEqual([`${PASTE_START}${question}${PASTE_END}`, ENTER, '\x1b']);
+    expect(r.sinkLog.items.at(-1)?.item).toMatchObject({
+      kind: 'system',
+      code: 'claude-side-answer',
+      text: 'Four.',
+    });
+    expect(r.sinkLog.states.at(-1)?.[0]).toBe('running');
   });
 
   it('each transcript reply carries its model; a Stop fallback is updated with it', async () => {

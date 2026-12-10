@@ -15,6 +15,7 @@ export interface AcpAuthMethod {
 
 export interface AcpInitializeResult {
   protocolVersion: number;
+  _meta?: { steering?: { supported?: boolean } };
   agentCapabilities?: {
     loadSession?: boolean;
     sessionCapabilities?: {

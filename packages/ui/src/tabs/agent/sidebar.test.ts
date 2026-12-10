@@ -134,6 +134,15 @@ describe('parent follows its children', () => {
     const c = subCounts(t, 'p', new Set(['a1']));
     expect(parentActivity({ state: 'idle' }, c)).toEqual({ text: '1 needs you', tone: 'need' });
   });
+  it('shows a stopping child separately from working and permission waits', () => {
+    const stopping = mk('c', { parentId: 'p', state: 'running', statusLine: 'stopping' });
+    const counts = subCounts(buildTree([mk('p'), stopping]), 'p', new Set(['c']));
+    expect(counts).toMatchObject({ active: 1, working: 0, waiting: 0, stopping: 1 });
+    expect(parentActivity({ state: 'idle' }, counts)).toEqual({
+      text: '1 sub-session stopping',
+      tone: 'run',
+    });
+  });
   it('speaks for itself when running, errored, archived or childless', () => {
     const c = subCounts(t, 'p');
     expect(parentActivity({ state: 'running' }, c)).toBeNull();

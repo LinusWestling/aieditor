@@ -92,7 +92,13 @@ export interface SessionRegistry {
 
   /* ---- approvals ---- */
   permissions(sessionId?: string): PermissionRequest[];
-  respondPermission(requestId: string, optionId: string, by: PromptSource, note?: boolean): Promise<void>;
+  /** `by: 'agent'`: an orchestrating parent answered through the hub (answer_permission). */
+  respondPermission(
+    requestId: string,
+    optionId: string,
+    by: PromptSource | 'agent',
+    note?: boolean,
+  ): Promise<void>;
   /** Send or drop a message that never reached the agent (the turn was stopped first). */
   unsent(sessionId: string, itemId: string, action: 'send' | 'discard'): Promise<void>;
 

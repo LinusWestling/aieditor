@@ -188,9 +188,13 @@ describe('ACP readers', () => {
     expect(readAcpUsage(env, 'gemini-cli-acp')).toBeNull();
   });
 
-  it('Kimi: always dropped', () => {
-    expect(readAcpUsage({ kind: 'usage', context: { usedTokens: 1 } }, 'kimi-acp')).toBeNull();
-    expect(readAcpUsage({ sessionUpdate: 'usage_update', used: 1, size: 2 }, 'kimi-acp')).toBeNull();
+  it('Kimi: context only (from its /usage), never windows', () => {
+    const r = readAcpUsage({ sessionUpdate: 'usage_update', used: 1, size: 2 }, 'kimi-acp');
+    expect(r?.context).toBeTruthy();
+    expect(r?.windows).toBeUndefined();
+    expect(
+      readAcpUsage({ kind: 'usage', windows: [{ id: '5h', label: '5h', usedPct: 3 }] }, 'kimi-acp'),
+    ).toBeNull();
   });
 
   it('limit hit: explicit and rate-limit error keep the CLI message', () => {

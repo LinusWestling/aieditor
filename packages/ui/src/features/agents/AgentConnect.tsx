@@ -1,4 +1,12 @@
-import { type AgentBackendInfo, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import {
+  type AgentBackendInfo,
+  type BackendId,
+  HARNESSES,
+  harnessLogin,
+  installLine,
+  PROVIDERS,
+  type ProviderId,
+} from '@aieditor/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
@@ -8,41 +16,31 @@ import { useUsage } from '../usage/useUsage.ts';
 /** What the person should do next for one backend. */
 export type ConnectState = 'ok' | 'missing' | 'signed-out' | 'expired' | 'unknown' | 'no-cli-login';
 
-/** What to run (or where to go) to get each backend. The ACP adapters are separate packages (research/acp-agents.md). */
-export const INSTALL_BACKEND: Record<BackendId, string> = {
-  'claude-native': 'npm install -g @anthropic-ai/claude-code',
-  'claude-acp': 'npm install -g @agentclientprotocol/claude-agent-acp',
-  'codex-acp': 'npm install -g @openai/codex @agentclientprotocol/codex-acp',
-  'antigravity-acp': 'https://antigravity.google (download Antigravity CLI)',
-  'gemini-cli-acp': 'npm install -g @google/gemini-cli',
-  'kimi-acp': 'npm install -g @moonshot-ai/kimi-code',
-};
+const BACKEND_IDS = Object.keys(HARNESSES) as BackendId[];
+const perBackend = <T,>(f: (id: BackendId) => T) =>
+  Object.fromEntries(BACKEND_IDS.map((id) => [id, f(id)])) as Record<BackendId, T>;
 
-/** The provider's usual install (the Agent picker shows it). */
-export const INSTALL: Record<ProviderId, string> = {
-  claude: INSTALL_BACKEND['claude-native'],
-  codex: INSTALL_BACKEND['codex-acp'],
-  gemini: INSTALL_BACKEND['gemini-cli-acp'],
-  kimi: INSTALL_BACKEND['kimi-acp'],
-};
+/** What to run (or where to go) to get each backend, as one line (from the harness registry). */
+export const INSTALL_BACKEND: Record<BackendId, string> = perBackend(installLine);
+
+/** The install as argv for the terminal drawer; null where it is only a download page. */
+export const INSTALL_ARGV: Record<BackendId, string[] | null> = perBackend(
+  (id) => HARNESSES[id].install.argv ?? null,
+);
+
+/** The provider's usual install: its first backend's (the Agent picker shows it). */
+export const INSTALL: Record<ProviderId, string> = Object.fromEntries(
+  (Object.keys(PROVIDERS) as ProviderId[]).map((p) => [
+    p,
+    INSTALL_BACKEND[PROVIDERS[p].backends[0] as BackendId],
+  ]),
+) as Record<ProviderId, string>;
 
 /** Short backend names for the lists. */
-export const BACKEND_NAME: Record<BackendId, string> = {
-  'claude-native': 'Native · subscription',
-  'claude-acp': 'ACP · API key',
-  'codex-acp': 'Codex CLI',
-  'antigravity-acp': 'Antigravity · Google account',
-  'gemini-cli-acp': 'Gemini CLI · API key',
-  'kimi-acp': 'Kimi CLI',
-};
-
-/** The CLI's own sign-in when the daemon does not report one (Claude Code 2.1.x: `claude auth login`). */
-const LOGIN_FALLBACK: Partial<Record<BackendId, string[]>> = {
-  'claude-native': ['claude', 'auth', 'login'],
-};
+export const BACKEND_NAME: Record<BackendId, string> = perBackend((id) => HARNESSES[id].name);
 
 export function loginCommandFor(info: AgentBackendInfo | undefined): string[] | undefined {
-  return info?.loginCommand ?? (info ? LOGIN_FALLBACK[info.backend] : undefined);
+  return info?.loginCommand ?? (info ? harnessLogin(info.backend) : undefined);
 }
 
 export function connectState(info: AgentBackendInfo | undefined): ConnectState {
@@ -117,6 +115,26 @@ export function useConnect(recheck: () => Promise<AgentBackendInfo[]>) {
     [toast],
   );
 
+  /** Re-check every 3 s (for up to 5 min) until `done` holds for this backend, then `then`. */
+  const watch = useCallback(
+    (backend: BackendId, done: (a: AgentBackendInfo) => boolean, then?: (a: AgentBackendInfo) => void) => {
+      setWaiting(backend);
+      clearInterval(timer.current ?? undefined);
+      let tries = 0;
+      timer.current = setInterval(async () => {
+        tries += 1;
+        const list = await recheck().catch(() => []);
+        const a = list.find((x) => x.backend === backend);
+        if (a && done(a)) {
+          stop();
+          void refresh().catch(() => {});
+          then?.(a);
+        } else if (tries > 100) stop();
+      }, 3000);
+    },
+    [recheck, refresh, stop],
+  );
+
   const signIn = useCallback(
     (info: AgentBackendInfo) => {
       const cmd = loginCommandFor(info);
@@ -127,20 +145,42 @@ export function useConnect(recheck: () => Promise<AgentBackendInfo[]>) {
         copy(cmd.join(' '), 'Sign-in command');
         return;
       }
-      setWaiting(info.backend);
-      clearInterval(timer.current ?? undefined);
-      let tries = 0;
-      timer.current = setInterval(async () => {
-        tries += 1;
-        const list = await recheck().catch(() => []);
-        void refresh().catch(() => {});
-        if (list.find((a) => a.backend === info.backend)?.login.status === 'signed-in' || tries > 100) stop();
-      }, 3000);
+      watch(
+        info.backend,
+        (a) => a.login.status === 'signed-in',
+        () => toast(`${label} signed in`),
+      );
     },
-    [api, repo, copy, recheck, refresh, stop],
+    [api, repo, copy, watch, toast],
   );
 
-  return { checking, waiting, check, signIn, stopWaiting: stop, copy };
+  /** Install in the terminal drawer, then go straight on to the CLI's sign-in. */
+  const install = useCallback(
+    (info: AgentBackendInfo) => {
+      const argv = INSTALL_ARGV[info.backend];
+      const label = PROVIDERS[info.provider].label;
+      const ok =
+        !!argv && api.role === 'desktop' && runInTerminal(argv, repo?.path ?? '', `${label} install`);
+      if (!ok) {
+        const url = HARNESSES[info.backend].install.url;
+        if (!argv && url) window.open(url, '_blank', 'noopener');
+        else copy(INSTALL_BACKEND[info.backend], 'Install command');
+        return;
+      }
+      watch(
+        info.backend,
+        (a) => a.installed,
+        (a) => {
+          if (a.login.status === 'signed-in') toast(`${label} installed and signed in`);
+          else if (loginCommandFor(a)) signIn(a);
+          else toast(`${label} installed`);
+        },
+      );
+    },
+    [api, repo, copy, watch, signIn, toast],
+  );
+
+  return { checking, waiting, check, signIn, install, stopWaiting: stop, copy };
 }
 
 /** The buttons for one backend, by state. `compact` is for the profile menu. */
@@ -162,17 +202,37 @@ export function ConnectButtons({
   const waiting = !!info && connect.waiting === info.backend;
   return (
     <span className="row" style={{ gap: 4, flexShrink: 0 }}>
-      {state === 'missing' && info && (
-        <button
-          type="button"
-          className="btn sm"
-          title={INSTALL_BACKEND[info.backend]}
-          onClick={() => connect.copy(INSTALL_BACKEND[info.backend], 'Install command')}
-        >
-          <Icon name="copy" size="s" />
-          Copy install command
-        </button>
-      )}
+      {state === 'missing' &&
+        info &&
+        (waiting ? (
+          <button type="button" className="btn sm" onClick={connect.stopWaiting} title="Stop waiting">
+            <span className="dot run" />
+            Installing…
+          </button>
+        ) : INSTALL_ARGV[info.backend] && api.role === 'desktop' ? (
+          <button
+            type="button"
+            className="btn sm pri"
+            title={`Runs ${INSTALL_BACKEND[info.backend]} in the terminal, then signs you in`}
+            onClick={() => {
+              connect.install(info);
+              onSignIn?.();
+            }}
+          >
+            <Icon name="download" size="s" />
+            Install
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn sm"
+            title={INSTALL_BACKEND[info.backend]}
+            onClick={() => connect.copy(INSTALL_BACKEND[info.backend], 'Install command')}
+          >
+            <Icon name="copy" size="s" />
+            Copy install command
+          </button>
+        ))}
       {(state === 'signed-out' || state === 'expired' || state === 'unknown') &&
         info &&
         loginCommandFor(info) &&

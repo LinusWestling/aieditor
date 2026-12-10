@@ -247,6 +247,12 @@ export interface Settings {
     maxRunningTotal: number;
     /** Archive a hub child (stop its CLI, list it under Archived) once it has finished its task. */
     autoArchive: boolean;
+    /**
+     * Owner override of D33 (2026-12-10, see DECISIONS D39): an orchestrating agent may start Kimi
+     * sessions and answer their permission requests without the user. Kimi's membership terms say
+     * interactive personal use only, so this risks the Kimi account. Off by default.
+     */
+    kimiAgentApproval: boolean;
   };
   /** Where new worktrees go: sibling folder `../<repo>.wt/` by default (NOTES §5 q12). */
   worktreeRoot: 'sibling' | string;

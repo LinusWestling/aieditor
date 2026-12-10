@@ -1,10 +1,13 @@
 import type { ChatItem, FileChange, ProviderId, ToolCall } from '@aieditor/shared';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import { useSkills } from '../SlashMenu.tsx';
+import { skillNames } from '../slash.ts';
 import { ToolCard } from '../ToolCard.tsx';
 import { ChatImages } from './ChatImages.tsx';
 import { foldSummary, groupTimeline, orderItems, type Part, timeLabel, type UserItem } from './group.ts';
 import { Markdown } from './Markdown.tsx';
+import { UserMessageText } from './UserMessageText.tsx';
 
 /** Who speaks in the agent turns. */
 export interface TimelineAgent {
@@ -58,6 +61,8 @@ export function Timeline({
   /** Rendered after the last turn (permission cards, spawn requests). */
   children?: ReactNode;
 }) {
+  const skills = useSkills();
+  const knownSkills = useMemo(() => skillNames(skills, agent.provider), [skills, agent.provider]);
   const { main, pending } = useMemo(() => orderItems(items), [items]);
   const blocks = useMemo(() => groupTimeline(main, working), [main, working]);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -73,7 +78,7 @@ export function Timeline({
   const one = (it: ChatItem): ReactNode => {
     const custom = renderItem?.(it);
     if (custom !== undefined) return custom;
-    return <DefaultItem key={it.id} it={it} rel={rel} tools={tools} />;
+    return <DefaultItem key={it.id} it={it} rel={rel} tools={tools} knownSkills={knownSkills} />;
   };
   const part = (p: Part): ReactNode =>
     p.t === 'item' ? (
@@ -88,7 +93,7 @@ export function Timeline({
     <div className="ag-tl" data-testid="timeline">
       {blocks.map((b) =>
         b.t === 'user' ? (
-          <UserBubble key={b.item.id} item={b.item} sessionId={sessionId} />
+          <UserBubble key={b.item.id} item={b.item} sessionId={sessionId} knownSkills={knownSkills} />
         ) : (
           <section key={b.id} className="ag-turn" data-testid="turn">
             <TurnHeader
@@ -101,7 +106,7 @@ export function Timeline({
         ),
       )}
       {pending.map((u) => (
-        <UserBubble key={u.id} item={u} sessionId={sessionId} onUnsent={onUnsent} />
+        <UserBubble key={u.id} item={u} sessionId={sessionId} knownSkills={knownSkills} onUnsent={onUnsent} />
       ))}
       {children}
     </div>
@@ -110,10 +115,12 @@ export function Timeline({
 
 function UserBubble({
   item,
+  knownSkills,
   sessionId,
   onUnsent,
 }: {
   item: UserItem;
+  knownSkills: ReadonlySet<string>;
   sessionId?: string | undefined;
   onUnsent?: ((itemId: string, action: 'send' | 'discard') => void) | undefined;
 }) {
@@ -123,17 +130,19 @@ function UserBubble({
     <div className={`ag-user${d === 'queued' || d === 'not-sent' ? ` ${d}` : ''}`} data-testid="msg-user">
       {sessionId && item.images?.length ? <ChatImages sessionId={sessionId} images={item.images} /> : null}
       <div className="ag-bubble me" title={t.full}>
-        {item.text}
+        <UserMessageText text={item.text} knownSkills={knownSkills} />
       </div>
       {d === 'queued' ? (
         <span className="ag-deliv" data-testid="msg-queued">
           <Icon name="clock" size="s" />
           Queued · sent when the step ends
         </span>
+      ) : d === 'unconfirmed' ? (
+        <span className="ag-deliv warn-t">Delivery unconfirmed</span>
       ) : d === 'not-sent' ? (
         <span className="ag-deliv warn-t" data-testid="msg-not-sent">
           <Icon name="warn" size="s" />
-          Not sent · you stopped the turn
+          Not sent
           {onUnsent && (
             <>
               <button type="button" className="btn sm" onClick={() => onUnsent(item.id, 'send')}>
@@ -202,14 +211,16 @@ function DefaultItem({
   it,
   rel,
   tools,
+  knownSkills,
 }: {
   it: ChatItem;
   rel: (s: string) => string;
   tools: TimelineToolActions;
+  knownSkills: ReadonlySet<string>;
 }) {
   switch (it.kind) {
     case 'user':
-      return <UserBubble item={it} />;
+      return <UserBubble item={it} knownSkills={knownSkills} />;
     case 'agent':
       return (
         <div className="ag-bubble ag-agent" data-testid="msg-agent" title={timeLabel(it.at).full}>
@@ -273,6 +284,14 @@ function DefaultItem({
         </blockquote>
       );
     case 'system':
+      if (it.code === 'claude-side-answer') {
+        return (
+          <blockquote className="ag-bubble ag-hubq t2 sm">
+            <span className="cap">Side answer</span>
+            <div className="ag-wrap">{it.text}</div>
+          </blockquote>
+        );
+      }
       return (
         <div
           className={`row xs ag-center ag-sys ${it.level === 'error' ? 'bad-t' : it.level === 'warn' ? 'warn-t' : 't3'}`}

@@ -52,13 +52,15 @@ export const TREE_LIMIT_REASON = (n: number, max: number) =>
 export const NO_AUTO_REASON = 'Auto-delegate is off for this session';
 
 export interface SpawnCheckInput {
-  parent: Pick<SessionSummary, 'depth' | 'autoDelegate'>;
+  parent: Pick<SessionSummary, 'depth' | 'autoDelegate'> & Partial<Pick<SessionSummary, 'mode'>>;
   provider: ProviderId;
   /** Parent's running children right now, including approved spawns still starting. */
   runningChildren: number;
   /** Running hub sessions in the parent's whole tree, including spawns still starting. Default 0. */
   treeRunning?: number;
   limits: HubLimits;
+  /** Owner override of D33 (settings.hub.kimiAgentApproval): Kimi follows the same rules as the others. */
+  kimiAgentApproval?: boolean;
 }
 
 export interface SpawnDecision {
@@ -86,6 +88,14 @@ export function atLimit(i: Pick<SpawnCheckInput, 'runningChildren' | 'treeRunnin
   return i.runningChildren >= i.limits.maxRunningChildren || (i.treeRunning ?? 0) >= i.limits.maxRunningTotal;
 }
 
+/**
+ * The parent delegates without asking: auto-delegate is on, or it runs in Yolo (the user chose no
+ * prompts for this work). Limits, depth and the Kimi rule still apply either way.
+ */
+export function delegates(parent: SpawnCheckInput['parent']): boolean {
+  return parent.autoDelegate || parent.mode === 'yolo';
+}
+
 export function checkSpawn(i: SpawnCheckInput): SpawnDecision {
   const depth = i.parent.depth + 1;
   const limit = limitReason(i);
@@ -100,21 +110,23 @@ export function checkSpawn(i: SpawnCheckInput): SpawnDecision {
     };
   }
   // Order matters for the reason shown on the card: Kimi first (D33), then the limit, then the toggle.
-  if (i.provider === 'kimi')
+  if (i.provider === 'kimi' && !i.kimiAgentApproval)
     return { allowed: true, autoApprovable: false, reason: KIMI_REASON, limitReached, depth };
   if (limit !== null) return { allowed: true, autoApprovable: false, reason: limit, limitReached, depth };
-  if (!i.parent.autoDelegate)
+  if (!delegates(i.parent))
     return { allowed: true, autoApprovable: false, reason: NO_AUTO_REASON, limitReached, depth };
   return { allowed: true, autoApprovable: true, limitReached, depth };
 }
 
 /**
- * Auto-delegate on and the only thing in the way is a full slot: the hub queues the spawn by
+ * Auto-delegate on (or Yolo) and the only thing in the way is a full slot: the hub queues the spawn by
  * itself (it starts as soon as a child finishes) instead of asking. Never for Kimi (D33).
  */
 export function autoQueueable(i: SpawnCheckInput): boolean {
   const d = checkSpawn(i);
-  return d.allowed && d.limitReached && i.parent.autoDelegate && i.provider !== 'kimi';
+  return (
+    d.allowed && d.limitReached && delegates(i.parent) && (i.provider !== 'kimi' || !!i.kimiAgentApproval)
+  );
 }
 
 export interface ApprovalCheckInput extends SpawnCheckInput {

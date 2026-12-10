@@ -92,6 +92,18 @@ export const HUB_TOOLS = {
       })
       .strict(),
   },
+  list_permissions: {
+    description:
+      'List permission requests your child sessions are waiting on (a command, an edit, a URL), with the options to answer them. Answer with answer_permission. wait also returns when a child is waiting on one.',
+    input: z.object({}).strict(),
+  },
+  answer_permission: {
+    description:
+      'Answer a permission request of one of your child sessions with one of its option ids (allow or reject). Judge it against the task you gave and the project rules; reject anything destructive, outside the task, or unclear.',
+    input: z
+      .object({ request_id: z.string().min(1).max(128), option_id: z.string().min(1).max(128) })
+      .strict(),
+  },
   archive_session: {
     description:
       'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself.',
@@ -138,7 +150,8 @@ export interface AgentBackendRow {
   /** Whether spawn_session can start it now. */
   available: boolean;
   /** Models to pass as `model` (empty: the CLI's own default only, or not known yet). */
-  models: Array<{ id: string; label: string }>;
+  /** `description`: the CLI's own one-liner about the model, when it gives one (Codex does). */
+  models: Array<{ id: string; label: string; description?: string }>;
   /** Levels to pass as `effort` (empty: no choice, or not known yet). */
   efforts: string[];
   note?: string;
@@ -185,6 +198,18 @@ export interface WaitSessionResult {
   /** True when the child sent a report with `done: true` (or stopped). */
   finished: boolean;
   timed_out: boolean;
+  /** Permission requests the child is waiting on that you may answer (answer_permission). */
+  permissions?: ChildPermission[];
+}
+
+/** A child's permission request as an orchestrating agent sees it. */
+export interface ChildPermission {
+  request_id: string;
+  session_id: string;
+  title: string;
+  kind: string;
+  detail: { command?: string; cwd?: string; url?: string; paths?: string[]; tool?: string };
+  options: Array<{ id: string; kind: string; label: string }>;
 }
 
 export type WaitResult = SpawnResult | WaitSessionResult;
@@ -215,6 +240,8 @@ export interface HubToolResultMap {
   wait: WaitResult;
   report_to_parent: ReportResult;
   archive_session: ArchiveSessionResult;
+  list_permissions: { permissions: ChildPermission[] };
+  answer_permission: { ok: true };
 }
 
 /** JSON Schema for MCP `tools/list` (zod 4 → draft 2020-12, minus `$schema`). */

@@ -67,6 +67,7 @@ const FULL = {
       maxRunningChildren: z.number().int().min(1).max(HUB_LIMITS.maxRunningChildren),
       maxRunningTotal: z.number().int().min(1).max(HUB_LIMITS.maxRunningTotal),
       autoArchive: z.boolean(),
+      kimiAgentApproval: z.boolean(),
     })
     .strict(),
   worktreeRoot: absoluteOrSibling,
@@ -94,6 +95,7 @@ const PATCH_NESTED: Record<Nested, z.ZodType> = {
       maxRunningChildren: FULL.hub.shape.maxRunningChildren,
       maxRunningTotal: FULL.hub.shape.maxRunningTotal,
       autoArchive: FULL.hub.shape.autoArchive,
+      kimiAgentApproval: FULL.hub.shape.kimiAgentApproval,
     })
     .partial()
     .strict(),

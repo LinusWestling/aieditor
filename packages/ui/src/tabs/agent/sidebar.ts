@@ -88,17 +88,19 @@ export function kindsText(list: SessionSummary[]): string {
 export function subCounts(tree: Tree, id: string, perms: ReadonlySet<string> = new Set()) {
   const all = below(tree, id);
   const live = all.filter(isLive);
-  const waiting = live.filter((c) => c.state === 'waiting' || perms.has(c.id)).length;
+  const stopping = live.filter((c) => c.statusLine === 'stopping');
+  const remaining = live.filter((c) => c.statusLine !== 'stopping');
+  const waiting = remaining.filter((c) => c.state === 'waiting' || perms.has(c.id)).length;
   return {
     total: all.length,
     active: live.length,
-    /** Live children blocked on the user (a pending permission), the rest of the live ones are working. */
     waiting,
-    working: live.length - waiting,
-    needs: waiting > 0 || all.some((c) => perms.has(c.id)),
-    /** "1 sub-session, 2 sub-agents" of all of them, and of the live ones. */
+    stopping: stopping.length,
+    working: remaining.length - waiting,
+    needs: waiting > 0 || all.some((c) => c.statusLine !== 'stopping' && perms.has(c.id)),
     kinds: kindsText(all),
-    activeKinds: kindsText(live),
+    activeKinds: kindsText(remaining),
+    stoppingKinds: kindsText(stopping),
   };
 }
 
@@ -108,12 +110,13 @@ export function subCounts(tree: Tree, id: string, perms: ReadonlySet<string> = n
  */
 export function parentActivity(
   own: Pick<SessionSummary, 'state' | 'archived'>,
-  c: { active: number; waiting: number; activeKinds: string },
+  c: ReturnType<typeof subCounts>,
 ): { text: string; tone: 'run' | 'need' } | null {
   if (own.archived || c.active === 0 || own.state === 'error' || isLive(own)) return null;
-  return c.waiting > 0
-    ? { text: `${c.waiting} needs you`, tone: 'need' }
-    : { text: `${c.activeKinds} working`, tone: 'run' };
+  if (c.waiting > 0) return { text: `${c.waiting} needs you`, tone: 'need' };
+  return c.working > 0
+    ? { text: `${c.activeKinds} working`, tone: 'run' }
+    : { text: `${c.stoppingKinds} stopping`, tone: 'run' };
 }
 
 /** A status line as a person reads it: `Bash(cd /x && npm test)` becomes `npm test`. */
