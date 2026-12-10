@@ -10,7 +10,7 @@
  * Rules:
  *  1. Never write while a dialog may be open (hook state + screen state, refuse when unsure).
  *  2. Strip control characters (incl. ESC, which could end the bracketed paste early); keep \n, \t.
- *  3. Prefix a space when the text starts with `!` or `/` (the desktop terminal itself is exempt:
+ *  3. Prefix a space before `!` or `/`, except for a short /btw side question (the terminal is exempt:
  *     its keystrokes go straight to the PTY via terminal.write and never through this gate).
  *  4. Refuse when Claude's input box holds a draft (draft and paste would merge).
  *  5. Confirm delivery by the matching UserPromptSubmit hook; never retry blindly.
@@ -61,7 +61,7 @@ export interface SanitizeResult {
  * Drops leading blank lines, then prefixes one space when the first character is `!` or `/`.
  * Throws on empty or oversize text.
  */
-export function sanitizePrompt(input: string): SanitizeResult {
+export function sanitizePrompt(input: string, allowSideQuestion = false): SanitizeResult {
   if (input.length > MAX_PROMPT_CHARS)
     throw new GateError('too-long', 'The prompt is too long for the terminal');
   const normalised = input.replace(/\r\n?/g, '\n');
@@ -76,9 +76,14 @@ export function sanitizePrompt(input: string): SanitizeResult {
   // Leading newlines/tabs carry no meaning and would hide a `!` / `/` from rule 3.
   out = out.replace(/^[\n\t]+/, '').replace(/\s+$/, '');
   if (!out.trim()) throw new GateError('empty', 'Nothing to send');
-  const prefixedSpace = out.startsWith('!') || out.startsWith('/');
+  const prefixedSpace =
+    out.startsWith('!') || (out.startsWith('/') && !(allowSideQuestion && isSideQuestion(out)));
   if (prefixedSpace) out = ` ${out}`;
   return { text: out, stripped, prefixedSpace };
+}
+
+export function isSideQuestion(text: string): boolean {
+  return text.length <= LONG_PASTE_CHARS && /^\/btw[ \t]+\S[^\r\n]*$/.test(text);
 }
 
 /* ------------------------------------------------------------------ rule 6 */
@@ -139,6 +144,26 @@ const RULE = /^[\s]*[╭╰├└┌]?─{8,}/;
 const PROMPT = /^(\s*[│|]?\s*)([>❯])([ \u00a0]|$)/;
 /** A highlighted choice in a selector without numbers, e.g. the trust dialog's `❯ No, exit`. */
 const SELECTOR = /^[\s│|]*❯[ \u00a0]+\S/;
+const SIDE_QUESTION_FOOTER = /^\s*(c to copy · )?Esc to close\s*$/;
+
+/** Read Claude's transient side panel. Its question and footer are drawn without a prompt cursor. */
+export function readSideQuestion(rows: ScreenRow[], command: string): { answer: string | null } | null {
+  const end = rows.findLastIndex((row) => SIDE_QUESTION_FOOTER.test(row.text));
+  if (end < 0) return null;
+  const start = rows.findLastIndex((row, i) => i < end && /^\s+\/btw[ \t]/.test(row.text));
+  if (start < 0) return null;
+  const text = rows.slice(start, end).map((row) => row.text);
+  const separator = text.findIndex((line) => !line.trim());
+  const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+  if (separator < 0 || normalize(command) !== normalize(text.slice(0, separator).join(' '))) return null;
+  const footer = rows[end]?.text.trim();
+  const answer = text
+    .slice(separator + 1)
+    .map((line) => line.replace(/^ {1,4}/, ''))
+    .join('\n')
+    .trim();
+  return { answer: footer?.startsWith('c to copy') ? answer : null };
+}
 
 export function analyzeScreen(rows: ScreenRow[]): ScreenState {
   let dialog: string | null = null;

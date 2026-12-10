@@ -2,25 +2,33 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { fillArgs } from '../scenario/hub.ts';
 import { parseScenarioTag, pickScenario } from '../scenarios.ts';
 import { fakeHubServer, startInProcess } from '../testing.ts';
-import { closeHubClients } from './extensions.ts';
-import { fillArgs } from './hubClient.ts';
 
 const dirs: string[] = [];
+const clients: ReturnType<typeof startInProcess>[] = [];
 function cwd(): string {
   const d = mkdtempSync(path.join(os.tmpdir(), 'mock-hub-cwd-'));
   dirs.push(d);
   writeFileSync(path.join(d, 'README.md'), '# t\n\n## Run\n');
   return d;
 }
-afterEach(() => closeHubClients());
+afterEach(() => {
+  for (const client of clients.splice(0)) client.close();
+});
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
+function start(as: string) {
+  const client = startInProcess({ as });
+  clients.push(client);
+  return client;
+}
+
 async function run(as: string, text: string, hubEnv: Record<string, string> = {}, withHub = true) {
-  const c = startInProcess({ as });
+  const c = start(as);
   await c.initialize();
   const { sessionId } = await c.newSession(cwd(), withHub ? [fakeHubServer(hubEnv)] : []);
   const res = await c.prompt(sessionId, text);
@@ -31,6 +39,16 @@ async function run(as: string, text: string, hubEnv: Record<string, string> = {}
 }
 
 describe('hub calls over MCP (fake hub)', () => {
+  it('saved results and cleanup are scoped to one agent instance', () => {
+    const a = start('codex');
+    const b = start('codex');
+    a.agent.hubSavedResults('shared-id').value = 'a';
+    b.agent.hubSavedResults('shared-id').value = 'b';
+    a.agent.closeHubClients();
+    expect(a.agent.hubSavedResults('shared-id')).toEqual({});
+    expect(b.agent.hubSavedResults('shared-id')).toEqual({ value: 'b' });
+  });
+
   it('hub-spawn: spawn → started → wait → report', async () => {
     const { res, calls, done } = await run('codex', '#scenario:hub-spawn');
     expect(res.stopReason).toBe('end_turn');
@@ -119,7 +137,7 @@ describe('hub calls over MCP (fake hub)', () => {
     ['default', ['Spawn: Verify curve (Gemini)', 'Wait for Verify curve']],
     ['acceptEdits', ['Spawn: Verify curve (Gemini)']],
   ])('claude %s: which hub calls ask', async (modeId, asked) => {
-    const c = startInProcess({ as: 'claude' });
+    const c = start('claude');
     await c.initialize();
     const { sessionId } = await c.newSession(cwd(), [fakeHubServer()]);
     await c.peer.request('session/set_mode', { sessionId, modeId });

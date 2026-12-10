@@ -1,10 +1,15 @@
 import { APP_NAME } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
+import { Dot } from '../design/Dot.tsx';
+import { useEscape } from '../design/hooks/useEscape.ts';
 import { Icon } from '../design/Icon.tsx';
+import { Glyph } from '../design/layout.tsx';
+import { Modal } from '../design/Modal.tsx';
+import { Popover } from '../design/Popover.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
-import { overlays, useOverlays } from './overlays.ts';
-import { useUpdate } from './useUpdate.ts';
+import { overlays, useOverlays } from '../state/overlays.ts';
+import { useUpdate } from '../state/update.ts';
 
 interface Running {
   sessions: number;
@@ -79,45 +84,44 @@ export function QuitModal() {
   for (const d of running.devServers) items.push(`Dev server ${d}`);
   if (running.remote) items.push('Remote access · your phone shows “desktop offline”');
   return (
-    <div className="veil" data-testid="quit-modal">
-      <div className="modal" style={{ width: 460 }}>
-        <div className="hd">
-          <div className="glyph warn" style={{ width: 36, height: 36, borderRadius: 11 }}>
-            <Icon name="power" />
-          </div>
-          <span className="ttl">Quit {APP_NAME}?</span>
-        </div>
-        <div className="bd">
-          {items.length ? (
-            <>
-              <div className="t2 sm">This stops:</div>
-              <div className="card pad stack" style={{ gap: 'var(--s2)' }}>
-                {items.map((t) => (
-                  <div className="ck" key={t}>
-                    <span className="dot run" />
-                    {t}
-                  </div>
-                ))}
-              </div>
-              <div className="t3 sm">Sessions can be resumed next time where the CLI supports it.</div>
-            </>
-          ) : (
-            <div className="t2 sm">
-              Nothing is running. {APP_NAME} keeps nothing in the background after you quit.
-            </div>
-          )}
-          {api.role !== 'desktop' && <div className="t3 xs">Only the desktop app can quit.</div>}
-        </div>
-        <div className="ft">
+    <Modal
+      title={`Quit ${APP_NAME}?`}
+      glyph="power"
+      glyphTone="warn"
+      size="s"
+      onClose={close}
+      testId="quit-modal"
+      footer={
+        <>
           <button type="button" className="btn" onClick={close}>
             Keep running
           </button>
           <button type="button" className="btn danger fillb" onClick={doQuit} disabled={!desktop}>
             {items.length ? 'Quit and stop all' : `Quit ${APP_NAME}`}
           </button>
+        </>
+      }
+    >
+      {items.length ? (
+        <>
+          <div className="t2 sm">This stops:</div>
+          <div className="card pad stack gap-2">
+            {items.map((t) => (
+              <div className="ck" key={t}>
+                <Dot tone="run" />
+                {t}
+              </div>
+            ))}
+          </div>
+          <div className="t3 sm">Sessions can be resumed next time where the CLI supports it.</div>
+        </>
+      ) : (
+        <div className="t2 sm">
+          Nothing is running. {APP_NAME} keeps nothing in the background after you quit.
         </div>
-      </div>
-    </div>
+      )}
+      {api.role !== 'desktop' && <div className="t3 xs">Only the desktop app can quit.</div>}
+    </Modal>
   );
 }
 
@@ -128,8 +132,7 @@ export function UpdateChip() {
   return (
     <button
       type="button"
-      className="chip ac"
-      style={{ height: 26, cursor: 'pointer' }}
+      className="chip ac upd-chip"
       onClick={() => overlays.setUpdate(true)}
       data-testid="update-chip"
     >
@@ -169,19 +172,14 @@ export function UpdatePrompt() {
     return () => clearInterval(t);
   }, [idleRestart, api]);
 
-  if (!update) return null;
   const close = () => overlays.setUpdate(false);
+  useEscape(close, update);
+  if (!update) return null;
   const ready = u.state === 'downloaded';
   return (
-    <div
-      className="pop"
-      style={{ right: 150, top: 48, width: 380, padding: 'var(--s4)', gap: 'var(--s3)' }}
-      data-testid="update-prompt"
-    >
+    <Popover align="right" width={380} className="upd-pop" testId="update-prompt">
       <div className="row">
-        <div className="glyph" style={{ width: 36, height: 36, borderRadius: 11 }}>
-          <Icon name="download" />
-        </div>
+        <Glyph icon="download" size="l" />
         <div className="grow">
           <b>
             {ready
@@ -208,7 +206,7 @@ export function UpdatePrompt() {
         </div>
       </div>
       {ready && u.notes && u.notes.length > 0 && (
-        <ul className="t2 sm" style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <ul className="t2 sm upd-notes">
           {u.notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
@@ -274,6 +272,6 @@ export function UpdatePrompt() {
           {ready ? 'Later' : 'Close'}
         </button>
       </div>
-    </div>
+    </Popover>
   );
 }

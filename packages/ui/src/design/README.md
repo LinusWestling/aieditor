@@ -1,0 +1,50 @@
+# design/ — the UI kit
+
+Reusable components, hooks and CSS for desktop and phone. The kit imports nothing from the app (only React,
+`react-dom` and `@aieditor/shared` types). Import from `design/index.ts` or the file itself. Before writing
+markup for one of the things below, use the kit; if something is missing, add it here instead of inlining it.
+
+## CSS
+- `tokens.css` — colours, radii, spacing (`--s1` 4 · `--s1h` 6 · `--s2` 8 · `--s3` 12 · … `--s8` 32), type, provider hues (`--p-cl/cx/gm/km`), `--ok`/`--cold`.
+- `components.css` — wireframe classes (`.btn .chip .pop .it .veil .modal .tog .chk .seg .dot .glyph .empty .ph` …) and the utilities below.
+- `app.css` — app-shell layout and the phone breakpoints.
+- Utilities: `.bare` (unstyled button), `.rel`, `.min0`, `.gap-1/-1h/-2/-3`, `.mt-2`, `.scroll`, `.scroll-x`, `.pre-wrap`, `.m0`, `.ttl.plain` (sans title in a mono card), `.glyph.l` (36px tile), `.modal.s/m/l/xl` (460/520/580/640 px), `input.bare` (text cursor), `.veil.top`.
+- Inline `style` only for dynamic values (positions, `--v`, `--pc`).
+
+## Components
+| Name | File | Use it for | Key props |
+|---|---|---|---|
+| `Icon` | Icon.tsx | Any wireframe icon | `name`, `size?: 's'\|'l'` |
+| `Avatar` | Icon.tsx | Provider monogram (CC, Cx …) | `provider`, `size?` |
+| `providerHue` / `providerVar` | Icon.tsx | Provider colour class (`cl`) / CSS value (`var(--p-cl)`) | `provider` |
+| `ProviderDot` | ProviderDot.tsx | Tiny hued provider dot (`.pdot`) | `provider` |
+| `Dot` | Dot.tsx | Status dot; decorative, say the state in text too | `tone: run\|wait\|done\|idle\|err\|warn\|ok\|cold` |
+| `Modal` | Modal.tsx | Any centered dialog; Escape and backdrop close it | `title`, `onClose`, `footer?`, `glyph?`, `glyphTone?`, `lead?` (header content before the title), `danger?`, `size?: s\|m\|l\|xl`, `width?`, `closeButton?`, `bare?` (children fill it, no header), `top?` (near the top, palette), `className?`, `testId?` |
+| `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |
+| `Popover` | Popover.tsx | `.pop` dropped under its trigger inside a `.rel` wrapper; pair with `usePopover` | `width`, `align?`, `maxHeight?`, `testId?` |
+| `PortalPopover` | Popover.tsx | Popover under an anchor, rendered in the app window so clipping panels can't cut it | `anchor`, `width`, `onClose`, `align?`, `testId?` |
+| `Menu` | Popover.tsx | Action menu at a point (context menu) or under an anchor; arrow keys, Escape, blur close | `items: {label, run, icon?, danger?, disabled?, testid?, divider?}[]`, `at?` or `anchor?`, `onClose`, `width?` |
+| `Sheet` | Sheet.tsx | Phone bottom sheet | `onClose`, `gap?`, `testId?` |
+| `Toggle` | controls.tsx | On/off switch (`role=switch`) | `on`, `onChange`, `label`, `size?: 's'`, `disabled?` |
+| `Checkbox` | controls.tsx | Wireframe checkbox (`.chk`) | `on`, `onChange`, `label`, `disabled?` |
+| `Segmented` | controls.tsx | One-of-n switch (`.seg`) | `value`, `options: {value, label, icon?, title?, testid?}[]`, `onChange`, `ariaLabel`, `size?` |
+| `IconButton` | controls.tsx | Icon-only button; `label` is required (aria-label + tooltip) | `icon`, `label`, `ghost?`, `size?: 's'`, `ref?`, button props |
+| `PanelHeader` | layout.tsx | Panel title row (`.ph`) with optional back button | `title`, `onBack?`, `backLabel?`, `actions?` |
+| `Disclosure` | layout.tsx | Collapsible group with a count | `label`, `meta?`, `warn?`, `open`, `onToggle` |
+| `Empty` | layout.tsx | Empty / loading / error state filling its parent | `children`, `tone?: t2\|t3`, `icon?`, `iconTone?: warn\|bad`, `title?`, `action?` |
+| `Glyph` | layout.tsx | Icon on a tinted tile (52px, or 36px with `size="l"`) | `icon`, `tone?: warn\|bad`, `size?` |
+| `Meter` | Meter.tsx | Usage-limit bar line | `label`, `pct \| null`, `provider`, `resetLabel?` (pre-formatted) |
+
+## Hooks (`hooks/`)
+| Name | Use it for | Signature |
+|---|---|---|
+| `useEscape` | Close a layer on Escape. Capture phase, so a focused terminal never sees it; layers stack and only the newest one closes; an Escape that ends an IME composition is left alone | `useEscape(onEscape, active = true)` |
+| `usePopover` | Open state + ref for an inline popover; outside click and Escape close it | `usePopover<T>() → {open, setOpen, toggle, ref}` |
+| `useDialogFocus` | Mounted once by the shell: focus into every `.veil`, Tab trap, focus return | `useDialogFocus()` |
+| `useFocusReturn` | Give focus back when an overlay (palette, terminal drawer) closes | `useFocusReturn(open, insideSelector)` |
+| `useMedia` | Match a media query | `useMedia(query) → boolean` |
+| `useNow` | Tick for countdowns and relative times | `useNow(ms, active = true) → epoch ms` |
+| `usePref` / `readPref` / `writePref` | localStorage values that never throw | `usePref(key, fallback, parse?) → [value, set]` |
+| `useDragResize` | Panel resized by dragging a grip; commits once on release | `useDragResize({initial, clamp, onCommit, direction?, measure?}) → {size, setSize, dragging, handleProps}` |
+
+Pure helpers: `position.ts` (`belowAnchor`, `atPoint`) places floating boxes inside the app window.

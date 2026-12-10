@@ -1,17 +1,20 @@
 import { APP_NAME, type ThemePref } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { useRpc } from '../../api/hooks.ts';
+import { Segmented, Toggle } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { KimiAgentApproval } from '../../domains/settings/KimiAgentApproval.tsx';
+import { useUsage } from '../../domains/usage/data.ts';
+import { ProviderUsageRows } from '../../domains/usage/ProviderUsageRows.tsx';
 import { useApp } from '../../state/app.tsx';
-import { ProviderRows } from './AgentViews.tsx';
-import { useUsage } from './data.ts';
+import { BackButton } from './PhoneHeader.tsx';
 import type { PhoneNav } from './PhoneMain.tsx';
 import { disablePush, enablePush, pushSupported } from './push.ts';
 
 /** ph-profile: providers (read-only), this device, theme, notifications, unpair. */
 export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: () => void }) {
   const { api, theme, setTheme, toast } = useApp();
-  const usage = useUsage();
+  const { usage } = useUsage();
   const remote = useRpc('remote.status', {});
   const pushRpc = useRpc('push.status', {});
   const [push, setPush] = useState(false);
@@ -25,10 +28,10 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
       : remote.data?.provider === 'tailscale'
         ? 'Tailscale'
         : 'Local network';
-  const themes: Array<[ThemePref, string]> = [
-    ['system', 'System'],
-    ['dark', 'Dark'],
-    ['light', 'Light'],
+  const themes: Array<{ value: ThemePref; label: string }> = [
+    { value: 'system', label: 'System' },
+    { value: 'dark', label: 'Dark' },
+    { value: 'light', label: 'Light' },
   ];
   const togglePush = async () => {
     try {
@@ -59,21 +62,13 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
   return (
     <>
       <div className="phd">
-        <button
-          type="button"
-          className="btn icon ghost"
-          style={{ marginLeft: -8 }}
-          onClick={nav.back}
-          aria-label="Back"
-        >
-          <Icon name="cl" size="l" />
-        </button>
+        <BackButton onBack={nav.back} />
         <div className="ttl grow">Account</div>
       </div>
       <div className="pbody">
-        <div className="pscroll pad" style={{ gap: 'var(--s2)' }} data-testid="ph-profile">
-          <div className="row" style={{ paddingBottom: 'var(--s2)' }}>
-            <span className="me-btn" style={{ width: 40, height: 40 }}>
+        <div className="pscroll pad gap-2" data-testid="ph-profile">
+          <div className="row pme">
+            <span className="me-btn l">
               <span className="ring" />
               <span className="face">
                 <Icon name="user" />
@@ -87,41 +82,27 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
             </div>
           </div>
           <div className="cap">Providers</div>
-          <ProviderRows usage={usage} />
-          <div className="row" style={{ marginTop: 'var(--s2)' }}>
+          <ProviderUsageRows usage={usage} />
+          <KimiAgentApproval className="row mt-2" testId="ph-kimi-agent-approval" />
+          <div className="row mt-2">
             <span className="sm">Theme</span>
             <span className="sp" />
-            <span className="seg">
-              {themes.map(([k, l]) => (
-                <button
-                  type="button"
-                  key={k}
-                  className={theme === k ? 'on' : ''}
-                  aria-pressed={theme === k}
-                  onClick={() => setTheme(k)}
-                >
-                  {l}
-                </button>
-              ))}
-            </span>
+            <Segmented value={theme} options={themes} onChange={setTheme} ariaLabel="Theme" />
           </div>
           <div className="row">
             <span className="sm">Notifications</span>
             <span className="sp" />
-            <button
-              type="button"
-              className={`tog${push ? ' on' : ''}`}
-              style={{ border: 0 }}
-              aria-pressed={push}
-              aria-label="Notifications"
+            <Toggle
+              on={push}
+              onChange={() => void togglePush()}
+              label="Notifications"
               disabled={!pushSupported() && !push}
-              onClick={togglePush}
             />
           </div>
           {!pushSupported() && <div className="t3 xs">Notifications need the installed app.</div>}
-          <span className="sp" style={{ minHeight: 'var(--s6)' }} />
+          <span className="sp pspacer" />
           {confirm ? (
-            <div className="card pad stack" style={{ gap: 'var(--s2)' }}>
+            <div className="card pad stack">
               <div className="sm">
                 Unpair this phone? You’ll need a new code from the computer to pair again.
               </div>
@@ -140,12 +121,7 @@ export function ProfilePage({ nav, onUnpaired }: { nav: PhoneNav; onUnpaired: ()
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              className="btn lg block danger"
-              style={{ marginBottom: 'var(--s3)' }}
-              onClick={() => setConfirm(true)}
-            >
+            <button type="button" className="btn lg block danger punpair" onClick={() => setConfirm(true)}>
               Unpair this phone
             </button>
           )}

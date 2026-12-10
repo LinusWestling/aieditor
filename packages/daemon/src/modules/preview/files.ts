@@ -5,7 +5,7 @@ import path from 'node:path';
 import { HTTP } from '@aieditor/shared';
 import { resolveInside } from '../../core/paths.ts';
 import type { Signer } from '../../core/signing.ts';
-import type { RepoRegistry } from '../repos/registry.ts';
+import type { RepoRegistry } from '../repos/index.ts';
 import { inlineKinds, kindOf, mimeOf } from './kinds.ts';
 
 /**

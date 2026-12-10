@@ -4,7 +4,8 @@ import type { GitOpResult, WorktreeInfo } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { readJson, writeJson } from '../../core/jsonFile.ts';
 import { GitError, git, runGit } from '../git/runner.ts';
-import { type RepoRegistry, repoIdFor } from '../repos/registry.ts';
+import { type RepoRegistry, repoIdFor } from '../repos/index.ts';
+import { listCheckouts } from './checkouts.ts';
 
 /** What we remember about worktrees we created (`<dataDir>/worktrees.json`), keyed by real path. */
 interface WorktreeTag {
@@ -12,35 +13,6 @@ interface WorktreeTag {
   sessionTitle?: string;
   baseBranch?: string | null;
   createdAt: string;
-}
-
-interface PorcelainEntry {
-  path: string;
-  head: string | null;
-  branch: string | null;
-  locked: boolean;
-  bare: boolean;
-  prunable: boolean;
-}
-
-/** Parse `git worktree list --porcelain`. The first entry is the main checkout. */
-export function parseWorktreePorcelain(out: string): PorcelainEntry[] {
-  const entries: PorcelainEntry[] = [];
-  let cur: PorcelainEntry | null = null;
-  for (const line of out.split('\n')) {
-    if (line.startsWith('worktree ')) {
-      cur = { path: line.slice(9), head: null, branch: null, locked: false, bare: false, prunable: false };
-      entries.push(cur);
-      continue;
-    }
-    if (!cur) continue;
-    if (line.startsWith('HEAD ')) cur.head = line.slice(5);
-    else if (line.startsWith('branch ')) cur.branch = line.slice(7).replace(/^refs\/heads\//, '');
-    else if (line === 'locked' || line.startsWith('locked ')) cur.locked = true;
-    else if (line === 'bare') cur.bare = true;
-    else if (line === 'prunable' || line.startsWith('prunable ')) cur.prunable = true;
-  }
-  return entries;
 }
 
 /** `Chart accessibility!` → `chart-accessibility`. */
@@ -101,7 +73,7 @@ export class WorktreeService {
     await this.#load();
     if ((await this.#repos.require(repoId)).kind === 'folder') return [];
     const main = await this.mainPathOf(repoId);
-    const entries = parseWorktreePorcelain(await git(main, ['worktree', 'list', '--porcelain']));
+    const entries = await listCheckouts(main);
     const out: WorktreeInfo[] = [];
     for (const [i, e] of entries.entries()) {
       if (e.bare) continue;

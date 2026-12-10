@@ -170,6 +170,7 @@ async function prompt(params) {
 const handlers = {
   initialize: () => ({
     protocolVersion: 1,
+    ...(process.env.FIXTURE_STEERING ? { _meta: { steering: { supported: true } } } : {}),
     agentCapabilities: {
       loadSession: true,
       sessionCapabilities: { list: {}, resume: {}, close: {} },
@@ -182,7 +183,8 @@ const handlers = {
     state: process.env.FIXTURE_SIGNED_OUT ? 'unauthenticated' : 'authenticated',
     accounts: [{ label: 'Fixture plan', active: true }],
   }),
-  'session/new': (p) => {
+  'session/new': async (p) => {
+    if (process.env.FIXTURE_SLOW_START) await sleep(120);
     cwd = p.cwd;
     sid = `sess-${Date.now()}`;
     return {
@@ -215,6 +217,18 @@ const handlers = {
     return {};
   },
   'session/prompt': prompt,
+  '_session/steering': (p) => {
+    if (!process.env.FIXTURE_STEERING) throw { code: -32601, message: 'no steering' };
+    if (p._meta?.steering?.idleBehavior !== 'promptRequired') {
+      throw { code: -32602, message: 'expected host-owned fallback' };
+    }
+    if (process.env.FIXTURE_STEERING === 'fallback') return { outcome: 'promptRequired' };
+    update(p.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `Steered: ${p.prompt[0]?.text}` },
+    });
+    return { outcome: 'injected' };
+  },
 };
 
 readline.createInterface({ input: process.stdin }).on('line', async (line) => {

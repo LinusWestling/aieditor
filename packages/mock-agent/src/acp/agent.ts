@@ -8,17 +8,12 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { Peer, RPC, RpcError } from '../jsonrpc.ts';
 import type { ModeSemantic, Persona } from '../personas.ts';
+import { findHubSpec, McpClient, type McpServerSpec } from '../scenario/mcpClient.ts';
 import { pickScenario, type Step } from '../scenarios.ts';
-import { Cancelled, type RunnerHost, type Target, Turn, type Update, usageFor } from './runner.ts';
-import {
-  listRecords,
-  loadRecord,
-  type McpServerSpec,
-  newRecord,
-  type SessionRecord,
-  saveRecord,
-  stateDir,
-} from './session.ts';
+import { Turn } from './runner.ts';
+import { listRecords, loadRecord, newRecord, type SessionRecord, saveRecord, stateDir } from './session.ts';
+import { Cancelled, type RunnerHost, type Target, type Update } from './turnTypes.ts';
+import { usageFor } from './usage.ts';
 
 export interface AcpAgentOptions {
   persona: Persona;
@@ -53,6 +48,8 @@ export class MockAcpAgent {
   clientAuthTerminal = false;
   #sessions = new Map<string, SessionRecord>();
   #running = new Map<string, Running>();
+  #hubClients = new Map<string, McpClient>();
+  #hubSaved = new Map<string, Record<string, unknown>>();
   /** child id → cancel */
   #children = new Map<string, { parent: string; cancel: () => void }>();
   /** Every child id ever announced: requests addressed to one are refused with -32602. */
@@ -73,6 +70,33 @@ export class MockAcpAgent {
       notification: (m, p) => this.#notification(m, (p ?? {}) as Record<string, unknown>),
     });
     this.#extra = opts.extensions?.(this);
+  }
+
+  hubClient(t: Target): McpClient | null {
+    const spec = findHubSpec(t.rec.mcpServers);
+    if (!spec) return null;
+    let client = this.#hubClients.get(t.rec.id);
+    if (!client) {
+      const info = this.persona.agentInfo;
+      client = new McpClient(spec, t.rec.cwd, { name: info.name, version: info.version });
+      this.#hubClients.set(t.rec.id, client);
+    }
+    return client;
+  }
+
+  hubSavedResults(sessionId: string): Record<string, unknown> {
+    let saved = this.#hubSaved.get(sessionId);
+    if (!saved) {
+      saved = {};
+      this.#hubSaved.set(sessionId, saved);
+    }
+    return saved;
+  }
+
+  closeHubClients(): void {
+    for (const client of this.#hubClients.values()) client.close();
+    this.#hubClients.clear();
+    this.#hubSaved.clear();
   }
 
   /* ---------------- auth state (expired login scenario) ---------------- */
@@ -302,6 +326,8 @@ export class MockAcpAgent {
 
   #notification(method: string, params: Record<string, unknown>): void {
     if (method !== 'session/cancel') return;
+    // QA: a CLI that ignores Stop (hung, or the turn never reached it).
+    if (process.env.MOCK_IGNORE_CANCEL === '1') return;
     const id = String(params.sessionId ?? '');
     const child = this.#children.get(id);
     if (child) child.cancel();
@@ -430,17 +456,18 @@ export class MockAcpAgent {
   }
 
   async #runTurn(turn: Turn, steps: Step[], rec: SessionRecord): Promise<{ stopReason: string }> {
+    let stopReason = 'end_turn';
     try {
       await turn.run(steps);
     } catch (e) {
-      if (e instanceof Cancelled) return { stopReason: 'cancelled' };
-      throw e;
+      if (e instanceof Cancelled) stopReason = 'cancelled';
+      else throw e;
+    } finally {
+      // Every turn grows the context and, for API-key personas, the spend.
+      rec.usage.contextUsed = Math.min(rec.usage.contextUsed + 6_000 + turn.stepsRun * 1_800, 190_000);
+      rec.usage.costUsd += 0.004 + turn.stepsRun * 0.006;
+      turn.emitUsage({ sessionId: rec.id, rec });
     }
-    // Every turn grows the context and, for API-key personas, the spend.
-    rec.usage.contextUsed = Math.min(rec.usage.contextUsed + 6_000 + turn.stepsRun * 1_800, 190_000);
-    rec.usage.costUsd += 0.004 + turn.stepsRun * 0.006;
-    const target: Target = { sessionId: rec.id, rec };
-    turn.emitUsage(target);
-    return { stopReason: 'end_turn' };
+    return { stopReason };
   }
 }

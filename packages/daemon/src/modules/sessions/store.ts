@@ -1,0 +1,168 @@
+import { mkdir, readdir, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import type { ChatItem, SessionSummary } from '@aieditor/shared';
+import { readJson, writeJson } from '../../core/jsonFile.ts';
+import type { Logger } from '../../core/log.ts';
+import type { PromptImage as BackendPromptImage, BackendSession } from '../agents/backend.ts';
+import type { PromptSource } from './registry.ts';
+import { indexItems } from './timeline.ts';
+
+const SAVE_DELAY = 400;
+
+/** A prompt that waits for the CLI: sent while it was starting or signed out, or failed (sign-in / limit / rate limit). */
+export interface PendingPrompt {
+  text: string;
+  source: PromptSource;
+  /** Its images (in memory only: the files stay on disk, a restart sends the text alone). */
+  files?: BackendPromptImage[];
+  /** Its chat card when that shows "Queued": marked sent once the resend reaches the CLI. */
+  itemId?: string;
+}
+
+export interface Persisted {
+  summary: SessionSummary;
+  items: ChatItem[];
+  /** Prompts waiting for the CLI, oldest first; sent in order when it runs. */
+  pendingPrompts?: PendingPrompt[];
+  /** Older files: a single waiting prompt (read on load, never written). */
+  pendingPrompt?: string;
+  /** Notes for the agent, prepended to the next prompt (e.g. "your edit was reverted"). */
+  notes?: string[];
+  /** Hub messages that arrived while the backend was starting (not persisted: they also land in notes on failure). */
+  pendingHub?: { text: string; from: string }[];
+  /** The user named this session; the CLI's own title (session_info_update) does not replace it. */
+  userTitle?: boolean;
+}
+
+/** One session in memory: what is persisted plus its runtime handles. */
+export interface Entry extends Omit<Persisted, 'pendingPrompt'> {
+  live?: BackendSession;
+  /** The ACP child id when this is a CLI sub-agent (origin 'subagent'). */
+  childExternalId?: string;
+  starting?: Promise<void>;
+  closing?: boolean;
+  stopTimer?: NodeJS.Timeout | undefined;
+  rate?: { attempt: number; timer: NodeJS.Timeout };
+  /** Ids of items to replace in place. */
+  index: Map<string, number>;
+}
+
+const LIVE_STATES = ['starting', 'running', 'waiting'];
+
+/**
+ * The session entries and their files in `<dataDir>/sessions/<id>.json`: hydration, debounced saves,
+ * ordered per-id writes, removal and the final flush. The only writer of those files.
+ */
+export class SessionStore {
+  #dir: string;
+  #log: Logger;
+  #entries = new Map<string, Entry>();
+  #saveTimers = new Map<string, NodeJS.Timeout>();
+  #writes = new Map<string, Promise<void>>();
+
+  constructor(dataDir: string, log: Logger) {
+    this.#dir = path.join(dataDir, 'sessions');
+    this.#log = log;
+  }
+
+  get(id: string): Entry | undefined {
+    return this.#entries.get(id);
+  }
+
+  all(): Entry[] {
+    return [...this.#entries.values()];
+  }
+
+  add(e: Entry): void {
+    this.#entries.set(e.summary.id, e);
+  }
+
+  /**
+   * Read every saved session. Nothing runs after quit (D14): live states become `stopped`.
+   * `restore` sees each entry (and whether it was live) before it joins the store.
+   */
+  async load(restore: (e: Entry, wasLive: boolean) => void): Promise<void> {
+    await mkdir(this.#dir, { recursive: true, mode: 0o700 });
+    for (const f of await readdir(this.#dir)) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        const p = await readJson<Persisted | null>(path.join(this.#dir, f), null);
+        if (!p?.summary?.id) continue;
+        const wasLive = LIVE_STATES.includes(p.summary.state);
+        // A queued restart does not survive the app: nothing is running to wait for any more.
+        const saved: SessionSummary = p.summary.pendingRelaunch
+          ? { ...p.summary, pendingRelaunch: undefined }
+          : p.summary;
+        const summary: SessionSummary = wasLive
+          ? { ...saved, state: 'stopped', statusLine: 'app closed' }
+          : saved;
+        const { pendingPrompt: legacy, ...rest } = p;
+        const e: Entry = { ...rest, summary, index: indexItems(p.items) };
+        if (legacy && !e.pendingPrompts?.length) e.pendingPrompts = [{ text: legacy, source: 'desktop' }];
+        restore(e, wasLive);
+        // Not persisted, but a sub-agent's externalId is its agent id: its guards (no prompt, no model switch…) must survive a restart.
+        if (summary.origin === 'subagent' && summary.externalId) e.childExternalId = summary.externalId;
+        this.#entries.set(summary.id, e);
+      } catch (err) {
+        this.#log.warn('could not read session file', { file: f, error: String(err) });
+      }
+    }
+  }
+
+  /** Save soon (debounced), or now. */
+  save(e: Entry, immediate = false): void {
+    const id = e.summary.id;
+    clearTimeout(this.#saveTimers.get(id));
+    this.#saveTimers.delete(id);
+    if (immediate) void this.#write(e);
+    else
+      this.#saveTimers.set(
+        id,
+        setTimeout(() => void this.#write(e), SAVE_DELAY),
+      );
+  }
+
+  /** Writes per session are chained: writeJson's temp file must never be shared by two writes. */
+  #write(e: Entry): Promise<void> {
+    const id = e.summary.id;
+    this.#saveTimers.delete(id);
+    const prev = this.#writes.get(id) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      if (!this.#entries.has(id)) return;
+      const p: Persisted = { summary: e.summary, items: e.items };
+      if (e.pendingPrompts?.length)
+        p.pendingPrompts = e.pendingPrompts.map(({ text, source, itemId }) => ({
+          text,
+          source,
+          ...(itemId ? { itemId } : {}),
+        }));
+      if (e.notes?.length) p.notes = e.notes;
+      if (e.userTitle) p.userTitle = true;
+      await writeJson(path.join(this.#dir, `${id}.json`), p).catch((err) =>
+        this.#log.error('saving session failed', { id, error: String(err) }),
+      );
+    });
+    this.#writes.set(id, next);
+    return next;
+  }
+
+  /** Forget a session and delete its file once writes already under way have finished. */
+  async remove(id: string): Promise<void> {
+    this.#entries.delete(id);
+    clearTimeout(this.#saveTimers.get(id));
+    this.#saveTimers.delete(id);
+    await this.#writes.get(id);
+    this.#writes.delete(id);
+    await unlink(path.join(this.#dir, `${id}.json`)).catch(() => {});
+  }
+
+  /** Write every pending save now and wait for all writes. */
+  async flush(): Promise<void> {
+    for (const id of [...this.#saveTimers.keys()]) {
+      clearTimeout(this.#saveTimers.get(id));
+      const e = this.#entries.get(id);
+      if (e) void this.#write(e);
+    }
+    await Promise.all(this.#writes.values());
+  }
+}

@@ -2,10 +2,10 @@ import path from 'node:path';
 import type { SkillInfo } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
+import { claudeConfigDir, homeDir } from '../../core/paths.ts';
 import type { Router } from '../../core/router.ts';
 import { applyImportFix, inspectInstructions } from './instructions.ts';
 import { addToExclude, linkSkill, removeFromExclude, unlinkSkill } from './link.ts';
-import { claudeConfigDir, homeDir } from './paths.ts';
 import { claudePlugins } from './plugins.ts';
 import {
   markDuplicates,
@@ -16,6 +16,9 @@ import {
   scanScope,
   scopeDirs,
 } from './scan.ts';
+
+/** Installed Claude plugins and their MCP servers (read by knowledge for the agent tool list). */
+export { type ClaudePlugin, claudePlugins, pluginMcpServers } from './plugins.ts';
 
 /**
  * Shared skills (D26, research/skills.md): `~/.agents/skills` and `<repo>/.agents/skills` are canonical;

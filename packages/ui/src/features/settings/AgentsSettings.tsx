@@ -6,13 +6,16 @@ import {
   type ProviderId,
 } from '@aieditor/shared';
 import { useState } from 'react';
+import { Toggle } from '../../design/controls.tsx';
+import { Dot } from '../../design/Dot.tsx';
 import { Avatar, Icon } from '../../design/Icon.tsx';
-import { overlays } from '../../shell/overlays.ts';
-import { useModels } from '../../tabs/agent/useSessions.ts';
-import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
-import { useUsage } from '../usage/useUsage.ts';
-import { useAgents } from './useAgents.ts';
-import { useSettings } from './useSettings.ts';
+import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
+import { useAgentStatus } from '../../domains/agents/data.ts';
+import { useSettings } from '../../domains/settings/data.ts';
+import { KimiAgentApproval } from '../../domains/settings/KimiAgentApproval.tsx';
+import { useUsage } from '../../domains/usage/data.ts';
+import { overlays } from '../../state/overlays.ts';
+import { NewSessionDefaults } from './NewSessionDefaults.tsx';
 
 /** Where an agent's own "accept edits" mode asks less (or more) than the table above says. The mapping is not changed. */
 const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
@@ -78,10 +81,10 @@ function BackendRow({
   const enabled = cfg?.enabled ?? true;
   const ok = info?.installed && info.login.status === 'signed-in';
   return (
-    <div className="stack" style={{ gap: 6 }} data-testid={`backend-${id}`}>
+    <div className="stack gap-1h" data-testid={`backend-${id}`}>
       <div className="row sm" style={{ paddingLeft: 36, flexWrap: 'wrap', rowGap: 6 }}>
         <span className={`chip${ok ? ' ac' : ''}`} style={{ maxWidth: '100%' }}>
-          <span className={`dot ${ok ? 'ok' : 'idle'}`} />
+          <Dot tone={ok ? 'ok' : 'idle'} />
           {BACKEND[id].label}
         </span>
         <span
@@ -101,13 +104,10 @@ function BackendRow({
           >
             Options
           </button>
-          <button
-            type="button"
-            className={`tog${enabled ? ' on' : ''}`}
-            aria-label={`Use ${BACKEND[id].label}`}
-            aria-pressed={enabled}
-            style={{ border: 0 }}
-            onClick={() => patch({ backends: { [id]: { ...(cfg ?? {}), enabled: !enabled } } })}
+          <Toggle
+            on={enabled}
+            label={`Use ${BACKEND[id].label}`}
+            onChange={(on) => void patch({ backends: { [id]: { ...(cfg ?? {}), enabled: on } } })}
           />
         </span>
       </div>
@@ -138,104 +138,9 @@ function BackendRow({
   );
 }
 
-/** Where a new session starts: harness and its model. Empty means "last used" / "the CLI's own default". */
-function NewSessionDefaults({ agents }: { agents: AgentBackendInfo[] | undefined }) {
-  const { settings, patch } = useSettings();
-  const provider = settings?.defaultProvider ?? null;
-  const info = provider
-    ? agents?.find((a) => a.provider === provider && a.installed && a.login.status !== 'signed-out')
-    : undefined;
-  const models = useModels(info);
-  if (!settings) return null;
-  const model = provider ? (settings.defaultModels[provider] ?? '') : '';
-  const effort = provider ? (settings.defaultEfforts?.[provider] ?? '') : '';
-  const levels = info?.efforts ?? [];
-  return (
-    <div
-      className="card pad row"
-      data-testid="new-session-defaults"
-      style={{ flexWrap: 'wrap', gap: 'var(--s3)' }}
-    >
-      <div className="grow">
-        <div className="sm b">New session starts with</div>
-        <div className="t3 xs">
-          The agent, model and effort a new session preselects. You can change them per session.
-        </div>
-      </div>
-      <label className="row xs t2" style={{ gap: 6 }}>
-        Agent
-        <select
-          className="in"
-          value={provider ?? ''}
-          aria-label="Default agent"
-          onChange={(e) => void patch({ defaultProvider: e.target.value || null })}
-        >
-          <option value="">Last used</option>
-          {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
-            <option key={p} value={p}>
-              {PROVIDERS[p].label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="row xs t2" style={{ gap: 6 }}>
-        Model
-        <select
-          className="in"
-          value={model}
-          disabled={!provider}
-          aria-label="Default model"
-          onChange={(e) => {
-            if (!provider) return;
-            const next = { ...settings.defaultModels };
-            if (e.target.value) next[provider] = e.target.value;
-            else delete next[provider];
-            void patch({ defaultModels: next });
-          }}
-        >
-          <option value="">CLI default</option>
-          {model && !models?.some((m) => m.id === model) && <option value={model}>{model}</option>}
-          {models?.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {levels.length > 0 && (
-        <label className="row xs t2" style={{ gap: 6 }}>
-          Effort
-          <select
-            className="in"
-            value={effort}
-            disabled={!provider}
-            aria-label="Default effort"
-            onChange={(e) => {
-              if (!provider) return;
-              const next = { ...settings.defaultEfforts };
-              if (e.target.value) next[provider] = e.target.value;
-              else delete next[provider];
-              void patch({ defaultEfforts: next });
-            }}
-          >
-            <option value="">CLI default</option>
-            {effort && !levels.includes(effort) && <option value={effort}>{effort}</option>}
-            {levels.map((l) => (
-              <option key={l} value={l}>
-                {l}
-                {info?.effortsUnverified ? ' (unverified)' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-    </div>
-  );
-}
-
 /** st-agents: per-agent connection, plan and usage source, plus delegation limits (D22, D24, D31–D33). */
 export function AgentsSettings() {
-  const { agents, pending, recheck } = useAgents();
+  const { agents, pending, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const { usage } = useUsage();
   const { settings, patch } = useSettings();
@@ -333,9 +238,12 @@ export function AgentsSettings() {
       <div className="card pad row" data-testid="delegation">
         <div className="grow">
           <div className="sm">Starting another session</div>
-          <div className="t3 xs">Auto-delegate is switched on per session · Kimi always asks</div>
+          <div className="t3 xs">
+            Auto-delegate is switched on per session ·{' '}
+            {settings?.hub.kimiAgentApproval ? 'Kimi follows the same rules' : 'Kimi always asks'}
+          </div>
         </div>
-        <label className="row xs t2" style={{ gap: 6 }}>
+        <label className="row xs t2 gap-1h">
           Max depth
           <select
             className="pill"
@@ -350,7 +258,7 @@ export function AgentsSettings() {
             ))}
           </select>
         </label>
-        <label className="row xs t2" style={{ gap: 6 }}>
+        <label className="row xs t2 gap-1h">
           Max running children
           <select
             className="pill"
@@ -369,6 +277,7 @@ export function AgentsSettings() {
           <span className="sm">Ask first</span>
         </span>
       </div>
+      <KimiAgentApproval className="card pad row" />
       <div className="sh3">Usage</div>
       <div className="card pad row">
         <div className="grow">

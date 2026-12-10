@@ -1,11 +1,14 @@
-import type { GitDiffFile, GitStash } from '@aieditor/shared';
-import { useCallback, useEffect, useState } from 'react';
-import { Icon } from '../../design/Icon.tsx';
+import { useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { useRpc } from '../../api/hooks.ts';
+import { Checkbox, IconButton } from '../../design/controls.tsx';
+import { Modal } from '../../design/Modal.tsx';
+import { DiffView } from '../../domains/git/DiffView.tsx';
 import { useApp } from '../../state/app.tsx';
-import { DiffView } from './DiffView.tsx';
-import { Chk, Modal } from './Modal.tsx';
 import type { useGit } from './useGit.ts';
 import { relTime } from './util.ts';
+
+type StashMethod = 'git.stash.push' | 'git.stash.pop' | 'git.stash.apply' | 'git.stash.drop';
 
 /** Create (message, optional untracked), view, apply, pop and drop stashes (cr-stash). */
 export function StashModal({
@@ -17,41 +20,26 @@ export function StashModal({
   run: ReturnType<typeof useGit>;
   onClose: () => void;
 }) {
-  const { api, repo } = useApp();
-  const [list, setList] = useState<GitStash[]>([]);
+  const { repo } = useApp();
+  const stashes = useRpc('git.stash.list', repo ? { repoId: repo.id } : null);
+  const list = stashes.data ?? [];
   const [message, setMessage] = useState('');
   const [untracked, setUntracked] = useState(true);
   const [open, setOpen] = useState<number | null>(null);
-  const [diff, setDiff] = useState<GitDiffFile[] | undefined>();
+  const diffRpc = useRpc(
+    'git.diff',
+    open !== null && repo ? { repoId: repo.id, commit: `stash@{${open}}` } : null,
+  );
+  const diff = diffRpc.error ? [] : diffRpc.data;
   const [confirmDrop, setConfirmDrop] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  const reload = useCallback(async () => {
-    if (!repo) return;
-    setList(await api.call('git.stash.list', { repoId: repo.id }));
-  }, [api, repo]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  useEffect(() => {
-    setDiff(undefined);
-    if (open === null || !repo) return;
-    api.call('git.diff', { repoId: repo.id, commit: `stash@{${open}}` }).then(setDiff, () => setDiff([]));
-  }, [api, repo, open]);
-
-  const act = async (
-    method: 'git.stash.push' | 'git.stash.pop' | 'git.stash.apply' | 'git.stash.drop',
-    params: Record<string, unknown>,
-  ) => {
-    setBusy(true);
+  const [act, busy] = useAction(async (method: StashMethod, params: Record<string, unknown>) => {
     const r = await run(method, params);
-    setBusy(false);
     setOpen(null);
     setConfirmDrop(null);
-    await reload();
+    stashes.reload();
     if (r?.ok && method === 'git.stash.push') setMessage('');
-  };
+  });
 
   return (
     <Modal title="Stash" onClose={onClose} width={640} closeButton>
@@ -82,17 +70,15 @@ export function StashModal({
         </button>
       </div>
       <div className="row sm">
-        <Chk on={untracked} onChange={setUntracked} label="Include untracked files" />
+        <Checkbox on={untracked} onChange={setUntracked} label="Include untracked files" />
         Include untracked files
       </div>
-      <div className="cap" style={{ marginTop: 'var(--s2)' }}>
-        Saved
-      </div>
+      <div className="cap mt-2">Saved</div>
       {list.length === 0 && <div className="t3 sm">Nothing stashed yet.</div>}
-      <div className="stack" style={{ gap: 'var(--s2)', maxHeight: 340, overflow: 'auto' }}>
+      <div className="stack stash-list">
         {list.map((s) => (
           <div key={s.ref} className="card" data-testid="stash-row">
-            <div className="row" style={{ padding: 'var(--s2) var(--s3)' }}>
+            <div className="row stash-row">
               <span className="mono t3 xs">{s.ref}</span>
               <span className="sm grow ell">{s.message}</span>
               <span className="t3 xs">{relTime(s.date)}</span>
@@ -129,33 +115,25 @@ export function StashModal({
                   Drop for good
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn icon sm ghost danger"
-                  title="Drop…"
+                <IconButton
+                  icon="trash"
+                  label="Drop…"
+                  size="s"
+                  ghost
+                  className="danger"
                   onClick={() => setConfirmDrop(s.index)}
-                >
-                  <Icon name="trash" size="s" />
-                </button>
+                />
               )}
             </div>
             {open === s.index && (
-              <div style={{ borderTop: '1px solid var(--line)', maxHeight: 260, overflow: 'auto' }}>
-                {!diff && (
-                  <div className="t3 sm" style={{ padding: 'var(--s3)' }}>
-                    Loading…
-                  </div>
-                )}
+              <div className="stash-diff">
+                {!diff && <div className="t3 sm stash-note">Loading…</div>}
                 {diff?.length === 0 && (
-                  <div className="t3 sm" style={{ padding: 'var(--s3)' }}>
-                    No tracked changes in this stash.
-                  </div>
+                  <div className="t3 sm stash-note">No tracked changes in this stash.</div>
                 )}
                 {diff?.map((f) => (
                   <div key={f.path}>
-                    <div className="mono b sm" style={{ padding: 'var(--s2) var(--s3)' }}>
-                      {f.path}
-                    </div>
+                    <div className="mono b sm stash-row">{f.path}</div>
                     <DiffView file={f} layout="uni" mode="none" handlers={{}} />
                   </div>
                 ))}

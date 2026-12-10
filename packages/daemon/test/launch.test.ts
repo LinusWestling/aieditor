@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { envVar } from '@aieditor/shared';
+import { type BackendId, envVar, HARNESSES, harnessLogin, installLine } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
 import {
   MockAgentsRefused,
@@ -9,7 +9,7 @@ import {
   splitCommand,
   unwrapCmdShim,
 } from '../src/modules/agents/launch.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const MOCK = { [envVar('MOCK_AGENTS')]: '1' };
 
@@ -36,6 +36,19 @@ describe('resolveLaunch: real CLIs', () => {
       source: 'missing',
     });
     expect(resolveLaunch('gemini-cli-acp', { env }).args).toEqual(['--acp']);
+  });
+
+  it('finds a CLI its installer put outside PATH (Antigravity in ~/.local/bin)', async () => {
+    const home = await tempDir();
+    mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+    writeFileSync(path.join(home, '.local', 'bin', 'agy'), '#!/bin/sh\n');
+    chmodSync(path.join(home, '.local', 'bin', 'agy'), 0o755);
+    expect(resolveLaunch('antigravity-acp', { env: { PATH: await tempDir(), HOME: home } })).toMatchObject({
+      command: path.join(home, '.local', 'bin', 'agy'),
+      args: ['acp'],
+      installed: true,
+      source: 'path',
+    });
   });
 
   it('uses the settings override (path with spaces, own args)', async () => {
@@ -165,5 +178,25 @@ describe('resolveLaunch: mock agents', () => {
     const res = JSON.parse(line) as { result: { agentInfo: { name: string }; protocolVersion: number } };
     expect(res.result.protocolVersion).toBe(1);
     expect(res.result.agentInfo.name).toBe('kimi-code');
+  });
+});
+
+describe('harness registry', () => {
+  it('gives every backend a launch and an install, and a sign-in unless it is API-key only', () => {
+    for (const id of Object.keys(HARNESSES) as BackendId[]) {
+      const h = HARNESSES[id];
+      expect(h.launch.command, id).toMatch(/\S/);
+      expect(h.install.argv?.length || h.install.url, id).toBeTruthy();
+      expect(installLine(id), id).toMatch(/\S/);
+      if (id !== 'claude-acp') expect(harnessLogin(id), id).toBeTruthy();
+    }
+    expect(harnessLogin('kimi-acp', { command: '/x/kimi', args: ['acp'] })).toEqual([
+      '/x/kimi',
+      'acp',
+      '--login',
+    ]);
+    expect(installLine('antigravity-acp')).toBe(
+      'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    );
   });
 });

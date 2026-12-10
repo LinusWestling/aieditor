@@ -1,6 +1,6 @@
 import { Icon } from '../../design/Icon.tsx';
+import { useRemoteStatus } from '../../domains/remote/data.ts';
 import { openRemote } from './RemoteOverlay.tsx';
-import { useRemoteStatus } from './useRemote.ts';
 
 /** Remote-access pill in the top bar: status dot + connected phone count. Opens st-remote. */
 export function RemotePill() {

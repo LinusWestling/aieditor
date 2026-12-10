@@ -2,7 +2,10 @@
 import type { PreviewItem } from '@aieditor/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
+import { Dot } from '../../design/Dot.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
+import { FileTree, indent, onTreeKeys } from '../../domains/git/FileTree.tsx';
 import { useApp } from '../../state/app.tsx';
 import {
   locateStep,
@@ -12,10 +15,10 @@ import {
   repoRelative,
   takePreview,
 } from '../../state/previewLink.ts';
-import { FileTree, indent, onTreeKeys } from '../review/FileTree.tsx';
 import './preview.css';
-import { DevServerPane } from './DevServerPane.tsx';
-import { FileViewer } from './FileViewer.tsx';
+import { baseName } from '../../domains/git/logic.ts';
+import { DevServerPane } from '../../domains/preview/DevServerPane.tsx';
+import { FileViewer } from '../../domains/preview/FileViewer.tsx';
 import { OutputsFeed } from './OutputsFeed.tsx';
 
 type View = { t: 'outputs' } | { t: 'dev' } | { t: 'file'; item: PreviewItem };
@@ -113,7 +116,7 @@ export function PreviewTab() {
   if (!repo)
     return (
       <section className="panel grow" data-testid="preview-tab">
-        <div className="empty t2">Open a repository to preview its files.</div>
+        <Empty tone="t2">Open a repository to preview its files.</Empty>
       </section>
     );
 
@@ -121,17 +124,17 @@ export function PreviewTab() {
     <>
       <aside className="panel side" data-testid="preview-tab">
         <div className="ph">
-          <label className="in grow" style={{ height: 30 }}>
+          <label className="in grow pv-find-file">
             <Icon name="search" size="s" />
             <input
               value={find}
               onChange={(e) => setFind(e.target.value)}
               placeholder="Find a file…"
-              style={{ all: 'unset', flex: 1, minWidth: 0, fontSize: 'var(--t-sm)' }}
+              className="bare grow"
             />
           </label>
         </div>
-        <div className="fill" style={{ overflow: 'auto' }}>
+        <div className="fill pv-scroll">
           <div className="list" role="tree" onKeyDown={(e) => onTreeKeys(e, { follow: true })}>
             <div
               className={`frow${view.t === 'outputs' ? ' on' : ''}`}
@@ -159,13 +162,9 @@ export function PreviewTab() {
             >
               <Icon name="globe" size="s" />
               <b className="nm">Dev server</b>
-              <span className={`dot ${running ? 'run' : crashed ? 'err' : 'done'}`} />
+              <Dot tone={running ? 'run' : crashed ? 'err' : 'done'} />
             </div>
-            {list.loading && !list.data && (
-              <div className="t3 xs" style={{ padding: 'var(--s3)' }}>
-                Loading files…
-              </div>
-            )}
+            {list.loading && !list.data && <div className="t3 xs pv-list-note">Loading files…</div>}
             <FileTree
               scope="preview"
               items={files}
@@ -190,13 +189,13 @@ export function PreviewTab() {
                   data-tree-parent={t.parent ?? undefined}
                 >
                   <Icon name={KIND_ICON[i.kind] ?? 'file'} size="s" />
-                  <span className="nm">{i.path.split('/').pop()}</span>
+                  <span className="nm">{baseName(i.path)}</span>
                   <span className="t3 xs">{KIND_TAG(i.path)}</span>
                 </div>
               )}
             />
             {!list.loading && files.length === 0 && (
-              <div className="empty t3 sm" style={{ padding: 'var(--s4)' }}>
+              <div className="empty t3 sm pv-list-empty">
                 {find ? 'No files match.' : 'No previewable files in this repository yet.'}
               </div>
             )}

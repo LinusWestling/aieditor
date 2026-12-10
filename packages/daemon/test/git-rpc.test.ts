@@ -1,49 +1,31 @@
 import { mkdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { EventMap, EventTopic } from '@aieditor/shared';
-import { afterAll, describe, expect, it } from 'vitest';
-import type { DaemonContext } from '../src/core/context.ts';
-import { EventBus } from '../src/core/events.ts';
-import { createLogger } from '../src/core/log.ts';
-import { type CallerInfo, Router } from '../src/core/router.ts';
+import { describe, expect, it } from 'vitest';
 import { registerFs } from '../src/modules/fs/index.ts';
 import { registerGit } from '../src/modules/git/index.ts';
-import { RepoRegistry } from '../src/modules/repos/registry.ts';
-import { SettingsStore } from '../src/modules/settings/store.ts';
-import { cleanupAll, newRepo } from './git-env.ts';
-import { tempDir } from './helpers.ts';
-
-afterAll(cleanupAll);
-
-const desktop: CallerInfo = { role: 'desktop', clientId: 't' };
-const device: CallerInfo = { role: 'device', clientId: 'p', deviceId: 'd' };
+import { desktop, device, testContext } from './support/context.ts';
+import { eventually } from './support/eventually.ts';
+import { newRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
 
 async function setup(files?: Record<string, string>) {
   const repo = await newRepo(files);
-  const dataDir = await tempDir();
-  const log = createLogger('test', true);
-  const bus = new EventBus();
-  const repos = new RepoRegistry(dataDir);
-  const settings = new SettingsStore(dataDir);
-  const ctx = { bus, log, repos, settings, config: {} } as unknown as DaemonContext;
-  const router = new Router(log);
-  registerGit(router, ctx);
-  registerFs(router, ctx);
-  const info = await repos.open(repo.dir);
-  const events: Array<{ topic: EventTopic; data: unknown }> = [];
-  bus.onAny((topic, data) => events.push({ topic, data }));
+  const t = await testContext();
+  registerGit(t.router, t.ctx);
+  registerFs(t.router, t.ctx);
+  const info = await t.repos.open(repo.dir);
+  const events = t.events;
   const call = async (method: string, params: Record<string, unknown> = {}, caller = desktop) => {
-    const r = await router.dispatch(method, { repoId: info.id, ...params }, caller);
+    const r = await t.call(method, { repoId: info.id, ...params }, caller);
     return r;
   };
-  const waitFor = async <T extends EventTopic>(topic: T, pred: (d: EventMap[T]) => boolean = () => true) => {
-    for (let i = 0; i < 80; i++) {
-      const hit = events.find((e) => e.topic === topic && pred(e.data as EventMap[T]));
-      if (hit) return hit.data as EventMap[T];
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error(`no ${topic} event`);
-  };
+  const waitFor = <T extends EventTopic>(topic: T, pred: (d: EventMap[T]) => boolean = () => true) =>
+    eventually(
+      () =>
+        events.find((e) => e.topic === topic && pred(e.data as EventMap[T]))?.data as EventMap[T] | undefined,
+      { timeoutMs: 4000, intervalMs: 50, what: `a ${topic} event` },
+    );
   return { repo, call, events, waitFor };
 }
 
@@ -95,6 +77,19 @@ describe('git over the router', () => {
     expect(res).toMatchObject({ ok: true, result: { ok: true, status: { counts: { staged: 1 } } } });
     const ev = await waitFor('git.changed', (s) => s.counts.staged === 1);
     expect(ev.counts.staged).toBe(1);
+  });
+
+  it('applies rapid stage and unstage requests in order', async () => {
+    const { repo, call } = await setup({ 'a.txt': 'a', 'b.txt': 'b' });
+    await repo.write('a.txt', 'changed a');
+    await repo.write('b.txt', 'changed b');
+    const operations = await Promise.all([
+      call('git.stage', { paths: ['a.txt'] }),
+      call('git.stage', { paths: ['b.txt'] }),
+      call('git.unstage', { paths: ['a.txt'] }),
+    ]);
+    for (const result of operations) expect(result).toMatchObject({ ok: true, result: { ok: true } });
+    expect(repo.git('diff', '--cached', '--name-only').trim()).toBe('b.txt');
   });
 
   it('watcher reports work tree edits and git changes made outside the app', async () => {

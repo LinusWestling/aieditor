@@ -1,18 +1,11 @@
 import type { GitDiffFile } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
+import { useMedia } from '../../design/hooks/useMedia.ts';
 import { useApp } from '../../state/app.tsx';
 
 /** Window narrower than the wireframes' wide layout (sh-narrow-review): collapse the tree, force unified. */
 export function useNarrow(maxWidth = 1080): boolean {
-  const q = `(max-width: ${maxWidth}px)`;
-  const [narrow, setNarrow] = useState(() => window.matchMedia(q).matches);
-  useEffect(() => {
-    const m = window.matchMedia(q);
-    const fn = () => setNarrow(m.matches);
-    m.addEventListener('change', fn);
-    return () => m.removeEventListener('change', fn);
-  }, [q]);
-  return narrow;
+  return useMedia(`(max-width: ${maxWidth}px)`);
 }
 
 export interface DiffQueryParams {

@@ -49,6 +49,11 @@ button.frow:hover:not(:disabled) {
 .ffilter:focus{outline:none;border-color:var(--ac)}
 .grp .cap{text-transform:none;letter-spacing:0;font-size:var(--t-sm);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .grp .btn.sm{padding:0 6px}
+.review-sides{margin:0}
+.stage-actions .btn{height:20px;white-space:nowrap;min-inline-size:68px}
+.stage-actions .btn:last-child{min-inline-size:80px}
+.stage-actions .btn[aria-busy=true]{opacity:1;color:var(--text);cursor:progress}
+.frow .chk[aria-disabled=true]{cursor:default;opacity:.5}
 
 /* --- file tree --- */
 .ftree{display:flex;flex-direction:column;gap:0}
@@ -67,6 +72,9 @@ button.frow:hover:not(:disabled) {
 .dirh .ell{min-width:0}
 .ftree .frow{gap:6px}
 [data-testid=commit-message]:focus-visible{outline:2px solid var(--ac-line);outline-offset:0}
+.review-commit-actions .btn{min-inline-size:96px}
+.review-commit-actions .btn[aria-busy=true]{cursor:progress;opacity:1}
+.review-commit-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Branch picker (top bar): quiet rows, muted meta, everything on tokens. */
 .pop.bp{left:0;top:38px;width:360px;max-width:calc(100vw - 16px);padding:var(--s1);gap:var(--s1)}
@@ -176,3 +184,61 @@ button.frow:hover:not(:disabled) {
   align-items: flex-start;
   padding: 24px;
 }
+/* toolbars (ReviewBar, the file column's header) */
+.ph.wrapbar{flex-wrap:wrap;height:auto;min-height:48px;padding-block:6px}
+.ph.review-side-h{gap:6px}
+.review-remote{gap:2px;margin-left:var(--s2);flex:none}
+.review-pill{height:28px}
+/* stash dialog */
+.stash-list{max-height:340px;overflow:auto}
+.stash-row{padding:var(--s2) var(--s3)}
+.stash-diff{border-top:1px solid var(--line);max-height:260px;overflow:auto}
+.stash-note{padding:var(--s3)}
+.review-key{min-width:120px;justify-content:center;white-space:nowrap}
+/* base-branch picker */
+.base-filter{margin:2px}
+.base-list{max-height:260px;overflow:auto}
+.base-note{padding:var(--s2)}
+.bp-head{max-width:200px}
+/* history (LogView) */
+.frow.log-row{height:44px;gap:var(--s3)}
+.log-row .nm{min-width:60px}
+.log-dot{width:14px;display:flex;justify-content:center}
+.log-dot .dot.tip{background:var(--ac)}
+.log-ref{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.log-ref.s{max-width:110px}
+.log-by{width:150px;text-align:right;flex:none}
+.log-by.s{width:auto}
+.log-note{padding:var(--s3)}
+.row.log-more{justify-content:center;padding:var(--s3)}
+.log-rail{width:clamp(240px,28vw,360px)}
+.log-detail{padding:var(--s4)}
+.log-files{gap:2px}
+.log-diff{border:1px solid var(--line);border-radius:8px;overflow:auto;margin:4px 0 8px}
+.anywhere{overflow-wrap:anywhere}
+/* 3-way conflict resolver */
+.cf-side{width:240px}
+.row.cf-foot{padding:var(--s3);border-top:1px solid var(--line)}
+.cf-grid{flex:1;display:grid;min-height:0}
+.cf-col{border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0;min-height:0}
+.cf-col.mid{background:var(--hover)}
+.cf-col>.ph{height:40px;padding:0 var(--s3)}
+.chip.cf-chip{height:18px}
+/* light editor */
+.editor-body{padding-top:var(--s2)}
+.row.editor-status{height:30px;padding:0 var(--s4);border-top:1px solid var(--line);flex:none;gap:var(--s4)}
+/* file column */
+.review-files{width:clamp(232px,27vw,268px)}
+.review-note{padding:var(--s2)}
+/* diff, commit box and small leftovers */
+.diff-meta{opacity:.7}
+.chip.diff-chip{height:20px}
+.diff-sides{border-bottom:1px solid var(--line)}
+.diff-sides>div{padding:6px 12px}
+.row.dir-entry{gap:6px;height:24px}
+.stack.flat-group{gap:0}
+.code-host{height:100%}
+.commit-bar{flex:none;padding:var(--s3);border-top:1px solid var(--line);display:flex;flex-direction:column;gap:var(--s2)}
+.commit-bar .in.ta{min-height:56px}
+.commit-bar textarea{all:unset;width:100%;min-height:40px;white-space:pre-wrap}
+.row.review-commit-actions{flex-wrap:wrap;row-gap:var(--s2);justify-content:flex-end}

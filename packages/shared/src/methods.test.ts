@@ -1,0 +1,55 @@
+/// <reference types="vite/client" />
+import { describe, expect, it } from 'vitest';
+import { METHODS } from './methods.ts';
+
+const tables = import.meta.glob<Record<string, object>>(
+  ['./methods/*.ts', '!./methods/def.ts', '!./methods/schemas.ts'],
+  { eager: true },
+);
+
+describe('METHODS', () => {
+  const names = Object.values(tables).flatMap((m) => Object.values(m).flatMap((t) => Object.keys(t)));
+
+  it('declares every method in exactly one domain table', () => {
+    const duplicates = names.filter((n, i) => names.indexOf(n) !== i);
+    expect(duplicates).toEqual([]);
+  });
+
+  it('composes all of them', () => {
+    expect(Object.keys(METHODS).sort()).toEqual([...names].sort());
+    expect(names).toHaveLength(110);
+  });
+});
+
+describe('method param bounds', () => {
+  const ok = (m: keyof typeof METHODS, p: unknown) => METHODS[m].params.safeParse(p).success;
+  const repoId = 'r1';
+
+  it('caps terminal.resize like terminal.open', () => {
+    expect(ok('terminal.resize', { terminalId: 't', cols: 1000, rows: 500 })).toBe(true);
+    expect(ok('terminal.resize', { terminalId: 't', cols: 1001, rows: 24 })).toBe(false);
+    expect(ok('terminal.resize', { terminalId: 't', cols: 80, rows: 501 })).toBe(false);
+  });
+
+  it('requires a positive integer devserver.logs tail', () => {
+    expect(ok('devserver.logs', { repoId, configId: 'c', tail: 1 })).toBe(true);
+    expect(ok('devserver.logs', { repoId, configId: 'c', tail: 0 })).toBe(false);
+    expect(ok('devserver.logs', { repoId, configId: 'c', tail: -5 })).toBe(false);
+  });
+
+  it('limits devserver.saveConfigs size', () => {
+    const cfg = (i: number) => ({ id: `c${i}`, name: 'n', command: 'npm run dev', port: 3000 });
+    expect(
+      ok('devserver.saveConfigs', { repoId, configs: Array.from({ length: 50 }, (_, i) => cfg(i)) }),
+    ).toBe(true);
+    expect(
+      ok('devserver.saveConfigs', { repoId, configs: Array.from({ length: 51 }, (_, i) => cfg(i)) }),
+    ).toBe(false);
+    expect(
+      ok('devserver.saveConfigs', { repoId, configs: [{ ...cfg(0), env: { K: 'x'.repeat(8193) } }] }),
+    ).toBe(false);
+    expect(
+      ok('devserver.saveConfigs', { repoId, configs: [{ ...cfg(0), env: { ['K'.repeat(257)]: 'v' } }] }),
+    ).toBe(false);
+  });
+});

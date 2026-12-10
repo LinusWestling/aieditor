@@ -1,0 +1,342 @@
+import type {
+  ApprovalMode,
+  ChatItem,
+  PermissionRequest,
+  SessionState,
+  SessionSummary,
+  ToolCall,
+} from '@aieditor/shared';
+
+/** Pure sessions-domain logic shared by the desktop agent tab and the phone. No React, no I/O. */
+
+/* ---------------- state ---------------- */
+
+const STATE_DOT: Record<SessionState, string> = {
+  starting: 'run',
+  running: 'run',
+  waiting: 'wait',
+  idle: 'idle',
+  done: 'done',
+  error: 'err',
+  stopped: 'done',
+};
+
+/** The `.dot` tone for a session state; `waiting` (a pending permission) wins over the state. */
+export const stateDot = (s: SessionState, waiting = false): string => (waiting ? 'wait' : STATE_DOT[s]);
+
+export const isBusy = (s: SessionState) => s === 'running' || s === 'starting' || s === 'waiting';
+
+/** Tree order: roots by creation, each followed by its children (recursively). */
+export function treeOrder(list: SessionSummary[]): Array<{ s: SessionSummary; depth: number }> {
+  const ids = new Set(list.map((s) => s.id));
+  const kids = new Map<string, SessionSummary[]>();
+  const roots: SessionSummary[] = [];
+  for (const s of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    if (s.parentId && ids.has(s.parentId)) kids.set(s.parentId, [...(kids.get(s.parentId) ?? []), s]);
+    else roots.push(s);
+  }
+  const out: Array<{ s: SessionSummary; depth: number }> = [];
+  const walk = (s: SessionSummary, depth: number) => {
+    out.push({ s, depth });
+    for (const k of kids.get(s.id) ?? []) walk(k, depth + 1);
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
+/* ---------------- approval modes ---------------- */
+
+export interface ModeInfo {
+  icon: string;
+  label: string;
+  desc: string;
+  /** Chip text. */
+  short: string;
+}
+
+export const MODES: Record<ApprovalMode, ModeInfo> = {
+  ask: { icon: 'shield', label: 'Ask all', desc: 'Asks before every edit, command and fetch', short: 'Ask' },
+  'accept-edits': {
+    icon: 'edit',
+    label: 'Accept edits',
+    desc: 'Edits apply (revertible). Commands, network and anything outside the repo ask',
+    short: 'Edits',
+  },
+  plan: { icon: 'read', label: 'Plan', desc: 'Reads and proposes a plan. Changes nothing', short: 'Plan' },
+  yolo: { icon: 'bolt', label: 'Yolo', desc: 'No prompts at all: edits, commands, network', short: 'Yolo' },
+};
+export const MODE_ORDER: ApprovalMode[] = ['ask', 'accept-edits', 'plan', 'yolo'];
+
+/* ---------------- where a session works ---------------- */
+
+const segments = (p: string) => p.split(/[\\/]/).filter(Boolean);
+
+/**
+ * "main checkout" or "wt/<name>" for a session's checkout. Worktrees live under `<repo>.wt/`, so the name is
+ * everything after that segment. With `repoPath`, the repository itself is the main checkout and any other
+ * path without a `.wt` segment is named by its last segment. Splits on both separators (Windows, D19).
+ */
+export function worktreeLabel(worktreePath: string, repoPath?: string): string {
+  const parts = segments(worktreePath);
+  if (!parts.length) return 'main checkout';
+  if (repoPath !== undefined && segments(repoPath).join('/') === parts.join('/')) return 'main checkout';
+  const i = parts.findIndex((x) => x.endsWith('.wt'));
+  if (i >= 0 && i < parts.length - 1) return `wt/${parts.slice(i + 1).join('/')}`;
+  return repoPath ? `wt/${parts.at(-1)}` : 'main checkout';
+}
+
+/* ---------------- transcript ---------------- */
+
+export interface ChangedFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  /** Created in this session (its first change came from /dev/null). */
+  added: boolean;
+  /** Every change to it was reverted from its card. */
+  reverted: boolean;
+}
+
+/** The tool calls of a transcript, in order. */
+export const toolCalls = (items: ChatItem[]): ToolCall[] =>
+  items.flatMap((it) => (it.kind === 'tool' ? [it.toolCall] : []));
+
+/**
+ * Files a session's edits changed, per path. Only completed calls count: a pending or awaiting call's changes
+ * are a proposal, and a failed or cancelled one was not applied (the card says "not applied"). A reverted
+ * change (`reverted`, set by session.revertEdit) adds no lines; a file whose every change was reverted stays
+ * listed with `reverted: true`. A change of zero lines that was not reverted changed nothing and is skipped.
+ */
+export function sessionChangedFiles(tools: ToolCall[]): ChangedFile[] {
+  const by = new Map<string, ChangedFile>();
+  for (const t of tools) {
+    if (t.status !== 'completed') continue;
+    for (const c of t.changes ?? []) {
+      const reverted = c.reverted === true;
+      if (!reverted && c.additions + c.deletions === 0) continue;
+      const cur = by.get(c.path);
+      by.set(c.path, {
+        path: c.path,
+        additions: (cur?.additions ?? 0) + (reverted ? 0 : c.additions),
+        deletions: (cur?.deletions ?? 0) + (reverted ? 0 : c.deletions),
+        added: cur ? cur.added : /^--- \/dev\/null$/m.test(c.patch ?? ''),
+        reverted: (cur ? cur.reverted : true) && reverted,
+      });
+    }
+  }
+  return [...by.values()];
+}
+
+/** Totals for the header's files pill: files still changed (reverted ones left out) and their lines. */
+export function changedFilesTotals(files: ChangedFile[]): {
+  n: number;
+  a: number;
+  d: number;
+  paths: string[];
+} {
+  const live = files.filter((f) => !f.reverted);
+  return {
+    n: live.length,
+    a: live.reduce((n, f) => n + f.additions, 0),
+    d: live.reduce((n, f) => n + f.deletions, 0),
+    paths: live.map((f) => f.path),
+  };
+}
+
+/** Tool calls that ran while the session was in Yolo (ag-yolo marks them "ran without asking"). */
+export function yoloSpans(items: ChatItem[]): Set<string> {
+  const out = new Set<string>();
+  let on = false;
+  for (const it of items) {
+    if (it.kind === 'system' && it.code === 'yolo-on') on = true;
+    else if (it.kind === 'system' && it.code === 'yolo-off') on = false;
+    else if (
+      on &&
+      it.kind === 'tool' &&
+      ['execute', 'fetch', 'edit', 'delete', 'move'].includes(it.toolCall.kind)
+    )
+      out.add(it.toolCall.id);
+  }
+  return out;
+}
+
+/**
+ * A prompt the gate did not deliver (ARCHITECTURE §4.3): the registry records it as a system error
+ * right after its user item. Nothing else shows it in native mode, where the terminal is the chat.
+ * Other errors since the last prompt show too, without Send again.
+ */
+export function failedPrompt(items: ChatItem[]): { id: string; text: string; prompt?: string } | null {
+  let u = -1;
+  for (let i = items.length - 1; i >= 0; i--)
+    if (items[i]?.kind === 'user') {
+      u = i;
+      break;
+    }
+  const after = items[u + 1];
+  if (u >= 0 && after?.kind === 'system' && after.code === 'prompt-not-sent') {
+    const user = items[u] as Extract<ChatItem, { kind: 'user' }>;
+    return {
+      id: after.id,
+      text: after.text,
+      ...(user.delivery === 'not-sent' || user.images?.length ? {} : { prompt: user.text }),
+    };
+  }
+  for (let i = items.length - 1; i > u; i--) {
+    const it = items[i];
+    if (it?.kind === 'system' && it.level === 'error') return { id: it.id, text: it.text };
+  }
+  return null;
+}
+
+/* ---------------- tool calls ---------------- */
+
+/** Label and icon per tool kind; unknown kinds read as `other`. */
+export const KIND: Record<string, { label: string; icon: string }> = {
+  read: { label: 'read', icon: 'read' },
+  edit: { label: 'edit', icon: 'edit' },
+  delete: { label: 'delete', icon: 'trash' },
+  move: { label: 'move', icon: 'swap' },
+  search: { label: 'search', icon: 'search' },
+  execute: { label: 'shell', icon: 'term' },
+  think: { label: 'think', icon: 'spark' },
+  fetch: { label: 'fetch', icon: 'globe' },
+  hub: { label: 'hub', icon: 'hub' },
+  agent: { label: 'agent', icon: 'agent' },
+  other: { label: 'tool', icon: 'agent' },
+};
+
+export const kindInfo = (kind: string): { label: string; icon: string } =>
+  KIND[kind] ?? (KIND.other as { label: string; icon: string });
+
+/**
+ * What a tool card shows in its header: kind label and icon, the summed +/− of its changes, and a short status
+ * ("needs you", "failed", "cancelled"; empty while it runs or once it completed).
+ */
+export function toolMeta(t: ToolCall): {
+  kind: string;
+  label: string;
+  icon: string;
+  add: number;
+  del: number;
+  statusText: string;
+} {
+  const k = kindInfo(t.kind);
+  const changes = t.changes ?? [];
+  return {
+    kind: KIND[t.kind] ? t.kind : 'other',
+    label: k.label,
+    icon: k.icon,
+    add: changes.reduce((n, c) => n + c.additions, 0),
+    del: changes.reduce((n, c) => n + c.deletions, 0),
+    statusText:
+      t.status === 'awaiting-permission'
+        ? 'needs you'
+        : t.status === 'failed'
+          ? 'failed'
+          : t.status === 'cancelled'
+            ? 'cancelled'
+            : '',
+  };
+}
+
+/* ---------------- usage limit ---------------- */
+
+/** Time until a hit limit resets: "42:10" or "01:42:10"; null when the reset time is unknown. */
+export function limitCountdown(resetsAt: string | undefined, now: number): string | null {
+  const at = resetsAt ? new Date(resetsAt).getTime() : Number.NaN;
+  if (Number.isNaN(at)) return null;
+  return new Date(Math.max(0, at - now)).toISOString().slice(11, 19).replace(/^00:/, '');
+}
+
+/* ---------------- permission requests ---------------- */
+
+export interface PermissionAction {
+  optionId: string;
+  label: string;
+  /** Left group (allow and other choices) or right group (deny). */
+  side: 'allow' | 'deny';
+  /** The recommended answer (first allow). */
+  primary: boolean;
+  /** Plan approval's "no" options are quiet (ghost) buttons. */
+  quiet: boolean;
+  /** Keyboard hint shown on the button. */
+  key?: '⌘⏎' | '⌘⌫';
+  /** Deny once: may also be sent with a note to the agent. */
+  denyOnce: boolean;
+}
+
+/**
+ * The buttons for a permission request, in display order, with one wording for desktop and phone.
+ * Plan approval (`detail.tool === 'switch_mode'`) keeps the CLI's own labels ("Yes, and auto-accept edits",
+ * "No, keep planning"). Otherwise: Allow once (⌘⏎), Allow "<cmd>" this session, any other options with their
+ * own labels, then Deny (⌘⌫). `allowKey`/`denyKey` are the option ids ⌘⏎ / ⌘⌫ answer with.
+ */
+export function permissionActions(req: PermissionRequest): {
+  plan: boolean;
+  actions: PermissionAction[];
+  allowKey?: string;
+  denyKey?: string;
+} {
+  const allowOnce = req.options.find((o) => o.kind === 'allow_once');
+  const allowAlways = req.options.find((o) => o.kind === 'allow_always');
+  const rejectOnce =
+    req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind === 'reject_always');
+  const keys = {
+    ...(allowOnce ? { allowKey: allowOnce.id } : {}),
+    ...(rejectOnce ? { denyKey: rejectOnce.id } : {}),
+  };
+  const base = { primary: false, quiet: false, denyOnce: false };
+
+  if (req.detail.tool === 'switch_mode') {
+    const yes = req.options.filter((o) => o.kind.startsWith('allow'));
+    const no = req.options.filter((o) => o.kind.startsWith('reject'));
+    return {
+      plan: true,
+      ...keys,
+      actions: [
+        ...yes.map((o, i) => ({
+          ...base,
+          optionId: o.id,
+          label: o.label,
+          side: 'allow' as const,
+          primary: i === 0,
+          ...(i === 0 ? { key: '⌘⏎' as const } : {}),
+        })),
+        ...no.map((o) => ({ ...base, optionId: o.id, label: o.label, side: 'deny' as const, quiet: true })),
+      ],
+    };
+  }
+
+  const command = req.detail.command;
+  const others = req.options.filter((o) => o !== allowOnce && o !== allowAlways && o !== rejectOnce);
+  const actions: PermissionAction[] = [];
+  if (allowOnce)
+    actions.push({
+      ...base,
+      optionId: allowOnce.id,
+      label: 'Allow once',
+      side: 'allow',
+      primary: true,
+      key: '⌘⏎',
+    });
+  if (allowAlways)
+    actions.push({
+      ...base,
+      optionId: allowAlways.id,
+      label: command
+        ? `Allow “${command.split(/\s+/).slice(0, 2).join(' ')}” this session`
+        : allowAlways.label,
+      side: 'allow',
+    });
+  for (const o of others) actions.push({ ...base, optionId: o.id, label: o.label, side: 'allow' });
+  if (rejectOnce)
+    actions.push({
+      ...base,
+      optionId: rejectOnce.id,
+      label: 'Deny',
+      side: 'deny',
+      key: '⌘⌫',
+      denyOnce: true,
+    });
+  return { plan: false, ...keys, actions };
+}

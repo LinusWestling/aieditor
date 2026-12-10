@@ -1,10 +1,11 @@
 import { APP_NAME } from '@aieditor/shared';
 import { useEffect } from 'react';
 import { Icon } from '../../design/Icon.tsx';
-import { overlays, type SettingsPage as Page, useOverlays } from '../../shell/overlays.ts';
-import { useUpdate } from '../../shell/useUpdate.ts';
+import { PanelHeader } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
+import { overlays, type SettingsPage as Page, useOverlays } from '../../state/overlays.ts';
+import { useUpdate } from '../../state/update.ts';
 import { AgentsSettings } from './AgentsSettings.tsx';
 import { ApprovalsSettings } from './ApprovalsSettings.tsx';
 import { RemoteSettings } from './remoteSlot.tsx';
@@ -55,12 +56,7 @@ export function SettingsPage() {
   return (
     <>
       <aside className="panel side sets" data-testid="settings-nav">
-        <div className="ph">
-          <button type="button" className="btn icon sm ghost" title="Back" onClick={overlays.closeSettings}>
-            <Icon name="cl" size="s" />
-          </button>
-          <b>Settings</b>
-        </div>
+        <PanelHeader title={<b>Settings</b>} onBack={overlays.closeSettings} />
         <div className="list">
           {NAV.map(([id, icon, label]) => (
             <button
@@ -82,12 +78,7 @@ export function SettingsPage() {
           {update.state === 'downloaded' && (
             <>
               {' · '}
-              <button
-                type="button"
-                className="acc"
-                style={{ all: 'unset', cursor: 'pointer' }}
-                onClick={() => overlays.setUpdate(true)}
-              >
+              <button type="button" className="acc bare" onClick={() => overlays.setUpdate(true)}>
                 {update.version} ready
               </button>
             </>

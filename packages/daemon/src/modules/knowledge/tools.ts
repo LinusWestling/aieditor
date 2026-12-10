@@ -8,8 +8,8 @@ import {
   HUB_MCP_NAME,
   type McpServerInfo,
 } from '@aieditor/shared';
-import { claudeConfigDir, homeDir } from '../skills/paths.ts';
-import { claudePlugins, pluginMcpServers } from '../skills/plugins.ts';
+import { claudeConfigDir, homeDir } from '../../core/paths.ts';
+import { claudePlugins, pluginMcpServers } from '../skills/index.ts';
 
 /**
  * Built-in tools per CLI. No CLI lists them on request, so this is aieditor's table for the versions

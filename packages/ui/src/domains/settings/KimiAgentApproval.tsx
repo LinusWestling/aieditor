@@ -1,0 +1,39 @@
+import { useAction } from '../../api/action.ts';
+import { Toggle } from '../../design/controls.tsx';
+import { useApp } from '../../state/app.tsx';
+import { useSettings } from './data.ts';
+
+/**
+ * The D39 opt-in: let orchestrating sessions start Kimi and answer its permission requests. Off until the
+ * user switches it on. One saved setting (hub.kimiAgentApproval), shown in Settings → Agents, the Kimi
+ * knowledge page and the phone profile, kept in sync by `settings.changed`.
+ */
+export function KimiAgentApproval({
+  className = 'row',
+  testId = 'kimi-agent-approval',
+}: {
+  className?: string;
+  testId?: string;
+}) {
+  const { api } = useApp();
+  const { settings } = useSettings();
+  const on = settings?.hub.kimiAgentApproval === true;
+  const [set, busy] = useAction((enabled: boolean) => api.call('hub.kimiAgentApproval.set', { enabled }));
+  return (
+    <div className={className} data-testid={testId}>
+      <span className="stack grow" style={{ gap: 2 }}>
+        <span className="sm">Let agents approve Kimi</span>
+        <span className="t3 xs">
+          An orchestrating session may start Kimi and answer its permission requests without asking you.
+          Kimi&apos;s terms allow interactive personal use only, so this can get the account suspended.
+        </span>
+      </span>
+      <Toggle
+        on={on}
+        onChange={(v) => void set(v)}
+        label="Let agents approve Kimi"
+        disabled={!settings || busy}
+      />
+    </div>
+  );
+}

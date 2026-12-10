@@ -1,55 +1,15 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PROTOCOL_VERSION, type ProviderUsage, type SessionSummary } from '@aieditor/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
+import type { ProviderUsage, SessionSummary } from '@aieditor/shared';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { stopUsage } from '../src/modules/usage/index.ts';
-import { tempDir } from './helpers.ts';
+import { testConfig } from './support/context.ts';
+import { eventually } from './support/eventually.ts';
+import { tempDir } from './support/tmp.ts';
+import { connect } from './support/ws.ts';
 
 const TOKEN = 'usage-test-token';
-
-/** Minimal desktop RPC client; events are collected separately from responses. */
-async function connect(url: string) {
-  const ws = new WebSocket(`${url.replace('http', 'ws')}/ws`);
-  const pending = new Map<number, (f: Record<string, unknown>) => void>();
-  const events: Array<{ topic: string; data: unknown }> = [];
-  let welcomed: () => void = () => {};
-  const welcome = new Promise<void>((resolve) => {
-    welcomed = resolve;
-  });
-  ws.on('message', (raw) => {
-    const f = JSON.parse(raw.toString());
-    if (f.type === 'welcome') welcomed();
-    else if (f.type === 'event') events.push(f);
-    else if (f.type === 'res') pending.get(f.id)?.(f);
-  });
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-  });
-  ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION, token: TOKEN }));
-  // Requests sent before the handshake completes are not answered.
-  await welcome;
-  let id = 0;
-  const call = (method: string, params: unknown = {}) =>
-    new Promise<Record<string, unknown>>((resolve) => {
-      id += 1;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ type: 'req', id, method, params }));
-    });
-  return { ws, call, events };
-}
-
-async function until<T>(fn: () => T | undefined, ms = 5000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = fn();
-    if (v !== undefined) return v;
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
 
 describe('usage over the daemon WebSocket', () => {
   let d: RunningDaemon;
@@ -57,17 +17,9 @@ describe('usage over the daemon WebSocket', () => {
 
   beforeAll(async () => {
     dataDir = await tempDir();
-    d = await startDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      desktopToken: TOKEN,
-      dataDir,
-      uiDir: null,
-      dev: false,
-      allowedOrigins: [],
-      version: '0.0.0-test',
-      quiet: true,
-    });
+    d = await startDaemon(testConfig(dataDir, { desktopToken: TOKEN }));
+    // `usage.refresh` re-probes login; never run the real installed agent CLIs here (8-19 s under load).
+    vi.spyOn(d.ctx.sessions, 'probeAll').mockResolvedValue([]);
   });
   afterAll(async () => {
     stopUsage();
@@ -76,7 +28,9 @@ describe('usage over the daemon WebSocket', () => {
   });
 
   it('snapshot lists four providers as n/a, then a status-line drop file shows up once its session exists', async () => {
-    const c = await connect(d.url);
+    const c = await connect(d.url, { token: TOKEN });
+    // Requests sent before the handshake completes are not answered.
+    expect(await c.next()).toMatchObject({ type: 'welcome' });
     await c.call('events.subscribe', { topics: ['usage.updated'] });
     const snap = await c.call('usage.snapshot');
     expect(snap.ok).toBe(true);
@@ -109,13 +63,14 @@ describe('usage over the daemon WebSocket', () => {
       }),
     );
 
-    const ev = await until(() =>
+    const ev = await eventually(() =>
       c.events.map((e) => e.data as ProviderUsage).find((u) => u.provider === 'claude' && u.available),
     );
     expect(ev.windows[0]).toMatchObject({ id: 'session', usedPct: 55 });
     expect(ev.bySession?.[s.id]?.context).toEqual({ usedTokens: 1000, limitTokens: 200000 });
 
     const refreshed = await c.call('usage.refresh', { provider: 'claude' });
+    expect(d.ctx.sessions.probeAll).toHaveBeenCalledWith(true);
     expect((refreshed.result as ProviderUsage[]).find((u) => u.provider === 'claude')?.source).toBe(
       'claude-statusline',
     );

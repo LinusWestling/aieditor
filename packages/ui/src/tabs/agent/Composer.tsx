@@ -3,15 +3,32 @@ import {
   forwardRef,
   type ReactNode,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { IconButton } from '../../design/controls.tsx';
+import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { ProviderDot } from '../../design/ProviderDot.tsx';
+import {
+  applySkill,
+  backspaceToken,
+  insertSlash,
+  type SkillToken,
+  skillInsert,
+  skillNames,
+  skillTokens,
+  slashMatches,
+  slashTrigger,
+  splitTokens,
+  type TextEdit,
+} from '../../domains/sessions/slash.ts';
 import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
-import { ProviderDot } from './ProviderDot.tsx';
-import { SlashMenu, skillInsert, slashMatches, slashQuery, useSkills } from './SlashMenu.tsx';
+import { SlashMenu, slashOptionId, useSkills } from './SlashMenu.tsx';
 
 export interface ComposerImage {
   mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
@@ -36,6 +53,25 @@ export interface ComposerHandle {
   focus: (placeholder?: string) => void;
 }
 
+const DRAFT_PREFIX = 'composer-draft:';
+
+function readDraft(key: string | undefined): string {
+  if (!key) return '';
+  try {
+    return localStorage.getItem(DRAFT_PREFIX + key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeDraft(key: string | undefined, text: string): void {
+  if (!key) return;
+  try {
+    if (text) localStorage.setItem(DRAFT_PREFIX + key, text);
+    else localStorage.removeItem(DRAFT_PREFIX + key);
+  } catch {}
+}
+
 /**
  * The composer under every chat: text, approval-mode pill (ag-mode, ⇧⇥), agent/model pill,
  * stop (esc) and send (⏎). `picker` replaces the agent pill (ag-empty: pick who does it).
@@ -50,9 +86,15 @@ export const Composer = forwardRef<
     model?: string | undefined;
     working: boolean;
     disabled?: boolean;
+    modePending?: boolean;
     picker?: ReactNode;
     /** More quiet controls after the mode pill (the draft chat's workspace choice). */
     extra?: ReactNode;
+    /**
+     * Keeps unsent text under this key (a session id, or "new" for the draft chat) so it survives the
+     * composer being redrawn, another chat being opened, or the app reloading. Cleared on send.
+     */
+    draftKey?: string;
     /** Called as the text changes (a draft with text is kept when the user looks elsewhere). */
     onText?: (text: string) => void;
     /** Escape in an empty box (the draft chat discards itself). */
@@ -64,25 +106,56 @@ export const Composer = forwardRef<
     onMode: (m: ApprovalMode) => void;
   }
 >(function Composer(p, ref) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => readDraft(p.draftKey));
+  const [sending, setSending] = useState(false);
+  const sendInFlight = useRef(false);
   const onText = p.onText;
   // biome-ignore lint/correctness/useExhaustiveDependencies: report text changes only
   useEffect(() => onText?.(text), [text]);
-  const [menu, setMenu] = useState(false);
-  // `/word` at the start of the box lists the skills this agent can use (esc hides it until the text changes).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: save on text changes only
+  useEffect(() => writeDraft(p.draftKey, text), [text]);
+  // Mode menu: outside click and Escape close it; the pill and the menu share the wrapper.
+  const modeMenu = usePopover<HTMLSpanElement>();
+  // A `/word` at the caret (start of the box or after a space) lists the skills this agent can use
+  // (esc hides it until the text changes). Picked skills show as chips drawn behind the textarea.
   const skills = useSkills();
-  const sq = slashQuery(text);
+  const [caret, setCaret] = useState(() => text.length);
+  const trig = slashTrigger(text, caret);
   const [slashOff, setSlashOff] = useState<string | null>(null);
   const [slashAt, setSlashAt] = useState(0);
-  const slashItems = sq !== null && slashOff !== text ? slashMatches(skills, p.provider, sq) : null;
+  const matches = trig && slashOff !== text ? slashMatches(skills, p.provider, trig.query) : null;
+  // Mid-sentence, a slash that matches nothing (a path, "x /y") gets no "no skill matches" pop-up.
+  const slashItems = matches && (matches.length || trig?.start === 0 || trig?.query === '') ? matches : null;
+  const slashListId = useId();
+  const activeSlash = Math.min(slashAt, (slashItems?.length ?? 0) - 1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: back to the first match as the query changes
-  useEffect(() => setSlashAt(0), [sq]);
+  useEffect(() => setSlashAt(0), [trig?.query, trig?.start]);
+  const known = useMemo(() => skillNames(skills, p.provider), [skills, p.provider]);
+  const tokens = useMemo(() => skillTokens(text, known), [text, known]);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  // Where the caret goes after an edit made here (applied once React has written the new value).
+  const nextCaret = useRef<number | null>(null);
+  const edit = (e: TextEdit) => {
+    const el = ta.current;
+    el?.focus();
+    if (e.text === text) {
+      el?.setSelectionRange(e.caret, e.caret);
+    } else {
+      nextCaret.current = e.caret;
+      setText(e.text);
+    }
+    setCaret(e.caret);
+  };
+  const readCaret = () => {
+    const el = ta.current;
+    if (el) setCaret(el.selectionEnd);
+  };
   const pickSkill = (s: (typeof skills)[number]) => {
-    setText(skillInsert(s, p.provider));
-    ta.current?.focus();
+    const t = slashTrigger(text, caret);
+    if (t) edit(applySkill(text, t, caret, skillInsert(s, p.provider)));
   };
   const [ph, setPh] = useState<string | null>(null);
-  const ta = useRef<HTMLTextAreaElement>(null);
   const fileIn = useRef<HTMLInputElement>(null);
   const [imgs, setImgs] = useState<ComposerImage[]>([]);
   const [imgErr, setImgErr] = useState('');
@@ -102,6 +175,15 @@ export const Composer = forwardRef<
       ta.current?.focus();
     },
   }));
+  // The chip layer lies exactly under the textarea's text: same box, same scroll.
+  const syncMirror = () => {
+    const el = ta.current;
+    const m = mirror.current;
+    if (!el || !m) return;
+    m.style.width = `${el.clientWidth}px`;
+    m.style.height = `${el.clientHeight}px`;
+    m.scrollTop = el.scrollTop;
+  };
   // Grow with the text (up to ~40% of the window), back to one line after sending.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the text changes
   useLayoutEffect(() => {
@@ -109,20 +191,41 @@ export const Composer = forwardRef<
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, Math.max(120, window.innerHeight * 0.4))}px`;
+    if (nextCaret.current !== null && document.activeElement === el) {
+      el.setSelectionRange(nextCaret.current, nextCaret.current);
+    }
+    nextCaret.current = null;
   }, [text]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-align after the text or its chips change
+  useLayoutEffect(syncMirror, [text, tokens]);
+  const hasTokens = tokens.length > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: watch the box only while chips are drawn
+  useEffect(() => {
+    const el = ta.current;
+    if (!hasTokens || !el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncMirror);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasTokens]);
   const send = async () => {
     const t = text.trim();
-    if (!t || p.disabled) return;
-    if (await p.onSend(t, imgs.length ? imgs : undefined)) {
-      setText('');
-      setImgs([]);
-      setPh(null);
+    if (!t || p.disabled || p.modePending || sendInFlight.current) return;
+    sendInFlight.current = true;
+    setSending(true);
+    try {
+      if (await p.onSend(t, imgs.length ? imgs : undefined)) {
+        setText((draft) => (draft === text ? '' : draft));
+        setImgs((current) => current.filter((image) => !imgs.includes(image)));
+        setPh(null);
+      }
+    } finally {
+      sendInFlight.current = false;
+      setSending(false);
     }
   };
   return (
     <div
-      className="cmp ag-cmp"
-      style={{ position: 'relative' }}
+      className="cmp ag-cmp rel"
       data-testid="composer"
       onDragOver={(e) => p.attach && e.dataTransfer.types.includes('Files') && e.preventDefault()}
       onDrop={(e) => {
@@ -132,33 +235,16 @@ export const Composer = forwardRef<
       }}
     >
       {imgs.length > 0 && (
-        <div
-          style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px 0' }}
-          data-testid="attachments"
-        >
+        <div className="ag-attach" data-testid="attachments">
           {imgs.map((im, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: attachments have no id
-            <span key={i} style={{ position: 'relative' }}>
-              <img
-                alt="attachment"
-                src={`data:${im.mimeType};base64,${im.data}`}
-                style={{ height: 48, borderRadius: 6, display: 'block' }}
-              />
+            <span key={i} className="rel">
+              <img alt="attachment" src={`data:${im.mimeType};base64,${im.data}`} />
               <button
                 type="button"
                 title="Remove"
                 aria-label="Remove image"
                 onClick={() => setImgs((c) => c.filter((_, j) => j !== i))}
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  right: -4,
-                  width: 16,
-                  height: 16,
-                  borderRadius: 8,
-                  lineHeight: '14px',
-                  padding: 0,
-                }}
               >
                 ×
               </button>
@@ -166,82 +252,95 @@ export const Composer = forwardRef<
           ))}
         </div>
       )}
-      {imgErr && (
-        <div className="xs t2" style={{ padding: '4px 8px 0' }}>
-          {imgErr}
-        </div>
-      )}
-      {menu && (
-        <ModeMenu
-          cur={p.mode}
-          info={p.info}
-          provider={p.provider}
-          onPick={(m) => {
-            setMenu(false);
-            p.onMode(m);
-          }}
-          onClose={() => setMenu(false)}
-        />
-      )}
+      {imgErr && <div className="xs t2 ag-attach-err">{imgErr}</div>}
       {slashItems && (
         <SlashMenu
+          id={slashListId}
           items={slashItems}
           provider={p.provider}
-          active={Math.min(slashAt, Math.max(0, slashItems.length - 1))}
+          active={activeSlash}
           onPick={pickSkill}
           onHover={setSlashAt}
         />
       )}
-      <textarea
-        ref={ta}
-        placeholder={ph ?? p.placeholder}
-        value={text}
-        rows={1}
-        disabled={p.disabled}
-        aria-label="Message"
-        onChange={(e) => setText(e.target.value)}
-        onPaste={(e) => {
-          const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
-          if (p.attach && files.length) {
-            e.preventDefault();
-            void addFiles(files);
-          }
-        }}
-        onKeyDown={(e) => {
-          if (slashItems?.length) {
-            const n = slashItems.length;
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      <div className={`ag-cmp-field${hasTokens ? ' has-tok' : ''}`}>
+        {hasTokens && <TokenLayer ref={mirror} text={text} tokens={tokens} />}
+        <textarea
+          ref={ta}
+          placeholder={ph ?? p.placeholder}
+          value={text}
+          rows={1}
+          disabled={p.disabled}
+          role="combobox"
+          aria-label="Message"
+          aria-autocomplete="list"
+          aria-expanded={slashItems !== null}
+          aria-controls={slashItems ? slashListId : undefined}
+          aria-activedescendant={activeSlash >= 0 ? slashOptionId(slashListId, activeSlash) : undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionEnd);
+          }}
+          onSelect={readCaret}
+          onScroll={syncMirror}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+            if (p.attach && files.length) {
               e.preventDefault();
-              setSlashAt((i) => (Math.min(i, n - 1) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+              void addFiles(files);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (slashItems?.length) {
+              const n = slashItems.length;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashAt((i) => (Math.min(i, n - 1) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+                return;
+              }
+              if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) {
+                e.preventDefault();
+                const s = slashItems[activeSlash];
+                if (s) pickSkill(s);
+                return;
+              }
+            }
+            if (slashItems && e.key === 'Escape') {
+              e.preventDefault();
+              setSlashOff(text);
               return;
             }
-            if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) {
-              e.preventDefault();
-              const s = slashItems[Math.min(slashAt, n - 1)];
-              if (s) pickSkill(s);
-              return;
+            if (e.key === 'Backspace' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+              const el = e.currentTarget;
+              const cut =
+                el.selectionStart === el.selectionEnd ? backspaceToken(text, el.selectionEnd, known) : null;
+              if (cut) {
+                e.preventDefault();
+                edit(cut);
+                return;
+              }
             }
-          }
-          if (slashItems && e.key === 'Escape') {
-            e.preventDefault();
-            setSlashOff(text);
-            return;
-          }
-          if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-            e.preventDefault();
-            void send();
-          } else if (e.key === 'Tab' && e.shiftKey) {
-            e.preventDefault();
-            p.onMode(nextMode(p.mode, p.info));
-          } else if (e.key === 'Escape' && p.working && p.onStop) {
-            e.preventDefault();
-            p.onStop();
-          } else if (e.key === 'Escape' && !text && p.onEscapeEmpty && !document.querySelector('.cmp .pop')) {
-            e.preventDefault();
-            p.onEscapeEmpty();
-          }
-        }}
-      />
+            if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+              e.preventDefault();
+              void send();
+            } else if (e.key === 'Tab' && e.shiftKey) {
+              e.preventDefault();
+              if (!p.modePending && !sendInFlight.current) p.onMode(nextMode(p.mode, p.info));
+            } else if (e.key === 'Escape' && p.working && p.onStop) {
+              e.preventDefault();
+              p.onStop();
+            } else if (
+              e.key === 'Escape' &&
+              !text &&
+              p.onEscapeEmpty &&
+              !document.querySelector('.cmp .pop')
+            ) {
+              e.preventDefault();
+              p.onEscapeEmpty();
+            }
+          }}
+        />
+      </div>
       <div className="ft">
         {p.attach ? (
           <>
@@ -256,40 +355,61 @@ export const Composer = forwardRef<
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title="Attach image"
+            <IconButton
+              icon="clip"
+              label="Attach image"
+              size="s"
+              ghost
               data-testid="attach"
               onClick={() => fileIn.current?.click()}
-            >
-              <Icon name="clip" size="s" />
-            </button>
+            />
           </>
         ) : (
-          <span className="btn icon sm ghost" title="Attach file" style={{ opacity: 0.4 }}>
+          <span className="btn icon sm ghost ag-attach-off" title="Attach file">
             <Icon name="clip" size="s" />
           </span>
         )}
-        <button
-          type="button"
-          className="btn icon sm ghost"
+        <IconButton
+          icon="slash"
+          label="Skills"
           title="Skills (type / in the box)"
-          aria-label="Skills"
+          size="s"
+          ghost
           data-testid="slash-btn"
+          // Keep the text: a `/` goes in at the caret (as its own word) and the menu opens there.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             setSlashOff(null);
-            if (slashQuery(text) === null) setText('/');
-            ta.current?.focus();
+            const el = ta.current;
+            const from = el ? el.selectionStart : text.length;
+            const to = el ? el.selectionEnd : text.length;
+            edit(insertSlash(text, from, to));
           }}
-        >
-          <Icon name="slash" size="s" />
-        </button>
-        <ModePill mode={p.mode} onClick={() => setMenu((m) => !m)} />
+        />
+        <span ref={modeMenu.ref} className="row">
+          <ModePill mode={p.mode} pending={p.modePending} onClick={modeMenu.toggle} />
+          {modeMenu.open && (
+            <ModeMenu
+              cur={p.mode}
+              info={p.info}
+              provider={p.provider}
+              onPick={(m) => {
+                modeMenu.setOpen(false);
+                p.onMode(m);
+              }}
+              onClose={() => modeMenu.setOpen(false)}
+            />
+          )}
+        </span>
+        {sending && (
+          <span className="xs t3" role="status">
+            Sending…
+          </span>
+        )}
         {p.extra}
         <span className="sp" />
         {p.picker ?? (
-          <span className="pill ghost sm ag-cmp-agent" style={{ height: 26 }}>
+          <span className="pill ghost sm ag-cmp-agent">
             <ProviderDot provider={p.provider} />
             <span className="xs t2 ell" title={p.model || 'CLI default model'}>
               {p.model || p.info?.backend.replace(/-acp$/, '') || 'default'}
@@ -303,7 +423,8 @@ export const Composer = forwardRef<
         )}
         <button
           type="button"
-          className={`send${text.trim() && !p.disabled ? '' : ' off'}`}
+          className={`send${text.trim() && !p.disabled && !p.modePending && !sending ? '' : ' off'}`}
+          disabled={p.disabled || p.modePending || sending || !text.trim()}
           title="Send (⏎)"
           onClick={() => void send()}
           data-testid="send"
@@ -311,6 +432,33 @@ export const Composer = forwardRef<
           <Icon name="send" size="s" />
         </button>
       </div>
+    </div>
+  );
+});
+
+/**
+ * The chip layer behind the textarea: the same text in the same box, with skill tokens marked. The
+ * textarea's own text turns transparent over it (only while there is a token), so the chips show
+ * through while typing, the caret and selection stay the textarea's.
+ */
+const TokenLayer = forwardRef<HTMLDivElement, { text: string; tokens: SkillToken[] }>(function TokenLayer(
+  { text, tokens },
+  ref,
+) {
+  return (
+    <div ref={ref} className="ag-cmp-mirror" aria-hidden="true" data-testid="composer-tokens">
+      {splitTokens(text, tokens).map((part, i) =>
+        part.token ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: parts are redrawn from the text each time
+          <mark key={i} className="ag-skill-tok">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+      {/* A final newline needs a character after it to take up its line, as in the textarea. */}
+      {'​'}
     </div>
   );
 });

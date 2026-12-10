@@ -1,0 +1,276 @@
+import { formatTool, type PermissionRequest, type SessionSummary } from '@aieditor/shared';
+import { Icon } from '../../../design/Icon.tsx';
+import { ProviderDot } from '../../../design/ProviderDot.tsx';
+import { finishedChildren } from '../../../domains/sessions/archive.ts';
+import {
+  agentLabel,
+  agentParts,
+  below,
+  childKind,
+  countTitle,
+  formatAgo,
+  keeps,
+  matchesFilter,
+  parentActivity,
+  statusText,
+  subCounts,
+  type Tone,
+  type Tree,
+  toneOf,
+} from '../../../domains/sessions/list.ts';
+import { ChildHistory, FinishedFold, InlineAsk, RowCommand } from './RowParts.tsx';
+
+/** What every row reads from the sidebar: the data, the user's folds and filter, and what a row can do. */
+export interface RowEnv {
+  sessions: SessionSummary[];
+  selected: string | null;
+  perms: PermissionRequest[];
+  permSet: ReadonlySet<string>;
+  byId: ReadonlyMap<string, SessionSummary>;
+  /** Tags for sessions that share a title (`sameTitleTags`). */
+  tags: ReadonlyMap<string, string>;
+  now: number;
+  /** Active filter text, lower-cased ('' = none). */
+  q: string;
+  /** All-repositories scope: archived rows name their repository. */
+  allScope: boolean;
+  repoName: ReadonlyMap<string, string>;
+  collapsed: ReadonlySet<string>;
+  showFin: ReadonlySet<string>;
+  toggleCollapsed: (id: string, to?: boolean) => void;
+  toggleFinished: (id: string) => void;
+  onSelect: (id: string) => void;
+  onArchive: (s: SessionSummary) => void;
+  onUnarchive: (s: SessionSummary) => void;
+  onArchiveFinished: (parent: SessionSummary, children: SessionSummary[]) => void;
+  /** Open the row menu for `s` at a screen point. */
+  openMenu: (s: SessionSummary, finished: SessionSummary[], x: number, y: number) => void;
+}
+
+const NO_COUNTS: ReturnType<typeof subCounts> = {
+  total: 0,
+  active: 0,
+  waiting: 0,
+  stopping: 0,
+  working: 0,
+  needs: false,
+  kinds: '',
+  activeKinds: '',
+  stoppingKinds: '',
+};
+
+/** One session at any depth in the tree, with its visible children below it. */
+export function SessionRow({
+  env,
+  tree: t,
+  s,
+  depth,
+  inArchive,
+  matchedAbove,
+}: {
+  env: RowEnv;
+  tree: Tree;
+  s: SessionSummary;
+  depth: number;
+  inArchive: boolean;
+  /** An ancestor matched the filter, so all its children show. */
+  matchedAbove: boolean;
+}) {
+  const { selected, perms, permSet, byId, now, q } = env;
+  const kid = depth > 0;
+  // A child is a sub-session (its own session, started through the hub) or a sub-agent (inside the parent's CLI).
+  const ck = kid ? childKind(s) : undefined;
+  const waiting = permSet.has(s.id);
+  const perm = waiting ? perms.find((p) => p.sessionId === s.id) : undefined;
+  const parent = s.parentId ? byId.get(s.parentId) : undefined;
+  const all = t.kids.get(s.id) ?? [];
+  const counts = inArchive ? NO_COUNTS : subCounts(t, s.id, permSet);
+  const fin = inArchive || s.archived ? [] : finishedChildren(env.sessions, s.id);
+  const finSet = new Set(fin.map((c) => c.id));
+  const selInFin = fin.some((c) => c.id === selected || below(t, c.id).some((d) => d.id === selected));
+  const finOpen = env.showFin.has(s.id) || selInFin || q !== '';
+  const foldedKids = env.collapsed.has(s.id) && q === '';
+  const selfMatch = matchesFilter(s, q);
+  const shownKids = foldedKids
+    ? []
+    : all.filter((c) => {
+        if (!inArchive && finSet.has(c.id) && !finOpen) return false;
+        if (!q) return true;
+        return selfMatch || matchedAbove || keeps(t, c, q);
+      });
+  const pa = inArchive ? null : parentActivity(s, counts);
+  const tone: Tone = pa?.tone ?? toneOf(s, waiting);
+  const sub = statusText(s, waiting, parent);
+  // Across repositories an archived session says where it came from (live ones sit under their heading).
+  if (s.archived && env.allScope)
+    sub.text = `Archived · ${env.repoName.get(s.repoId) ?? 'unknown repository'}`;
+  const last = s.recent?.at(-1);
+  const cmdFmt = perm
+    ? perm.detail.command
+      ? { text: perm.detail.command, mono: true }
+      : formatTool('other', perm.title)
+    : last
+      ? { text: last.title, mono: last.mono === true }
+      : undefined;
+  const cmdText = cmdFmt?.text;
+  const on = s.id === selected;
+  const tag = agentLabel(s);
+  const parts = agentParts(s);
+  const showTag = !kid || !parent || agentLabel(parent) !== tag;
+  const kind =
+    s.agentType && !['general-purpose', 'Sub-agent'].includes(s.agentType) ? s.agentType : undefined;
+  const title = [s.title, env.tags.get(s.id), kind].filter(Boolean).join(' · ');
+  const ask = kid && perm && perm.detail.tool !== 'switch_mode' ? perm : undefined;
+  const hist = on && kid ? (s.recent ?? []).slice(0, -1).reverse().slice(0, 4) : [];
+  const more = on && kid ? Math.max(0, (s.toolCount ?? 0) - 1 - hist.length) : 0;
+  const open = (x: number, y: number) => env.openMenu(s, fin, x, y);
+  const select = () => env.onSelect(s.id);
+  const archiveToggle = () => (s.archived ? env.onUnarchive(s) : env.onArchive(s));
+
+  // Running or selected rows show their last two commands (current with a timer, then the one before with its outcome).
+  const roomy = !s.archived && (tone === 'run' || tone === 'need' || on);
+  const shown = perm ? [] : (s.recent ?? []).slice(-(roomy ? 2 : 1)).reverse();
+  const second = (() => {
+    if (pa) return <span className={`sx-st ${pa.tone === 'need' ? 'need' : 'run'}`}>{pa.text}</span>;
+    if (s.statusLine === 'stopping') return <span className="sx-st">{sub.text}</span>;
+    if (perm && cmdText)
+      return (
+        <span className={`sx-cmd${cmdFmt?.mono ? ' mono' : ''}`} title={cmdText}>
+          <span className="tx">{cmdText}</span>
+        </span>
+      );
+    if ((kid || tone === 'run') && shown.length > 0 && !s.archived)
+      return shown.map((c, i) => <RowCommand key={c.id} s={s} c={c} prev={i > 0} now={now} />);
+    return <span className={`sx-st ${sub.cls}`}>{sub.text}</span>;
+  })();
+  const showFold = fin.length > 0 && !foldedKids && q === '';
+
+  return (
+    <div className="sx-node" role="none">
+      <div
+        className={`sx-row${kid ? ' kid' : ''}${on ? ' on' : ''}${s.archived ? ' arch' : ''}${tone ? ` t-${tone}` : s.archived ? '' : ' t-idle'}`}
+        role="none"
+      >
+        <button
+          type="button"
+          role="treeitem"
+          aria-level={depth + 1}
+          aria-selected={on}
+          aria-expanded={counts.total > 0 ? !foldedKids : undefined}
+          className="sx"
+          onClick={select}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            open(e.clientX, e.clientY);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+              const r = e.currentTarget.getBoundingClientRect();
+              e.preventDefault();
+              open(r.left + 24, r.bottom);
+            } else if (e.key === 'Delete' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              e.preventDefault();
+              archiveToggle();
+            } else if (e.key === 'ArrowRight' && counts.total > 0 && foldedKids) {
+              e.preventDefault();
+              env.toggleCollapsed(s.id, false);
+            } else if (e.key === 'ArrowLeft' && counts.total > 0 && !foldedKids) {
+              e.preventDefault();
+              env.toggleCollapsed(s.id, true);
+            }
+          }}
+          aria-keyshortcuts="Delete"
+          data-testid="session-row"
+          data-archived={s.archived ? 'true' : undefined}
+          data-child={kid ? 'true' : undefined}
+        >
+          <span className="sx-l1">
+            {(!kid || ck === 'session') && <ProviderDot provider={s.provider} />}
+            <span className="sx-t" title={title}>
+              {s.title}
+            </span>
+            {showTag && (
+              <span className="sx-ag" title={tag}>
+                <span>{parts.model}</span>
+                {parts.effort && <span className="e"> · {parts.effort}</span>}
+              </span>
+            )}
+            <span className="sx-r">
+              {tone && <i className={`sx-dot ${tone}`} />}
+              {formatAgo(s.updatedAt, now)}
+            </span>
+          </span>
+          <span className="sx-l2">{second}</span>
+        </button>
+        <span className="sx-acts">
+          <button
+            type="button"
+            className="sx-ib"
+            title={s.archived ? 'Unarchive' : 'Archive (Delete)'}
+            aria-label={`${s.archived ? 'Unarchive' : 'Archive'} ${s.title}`}
+            data-testid={s.archived ? 'session-unarchive' : 'session-archive'}
+            onClick={archiveToggle}
+          >
+            <Icon name={s.archived ? 'undo' : 'archive'} size="s" />
+          </button>
+          <button
+            type="button"
+            className="sx-ib"
+            title="More"
+            aria-label={`More for ${s.title}`}
+            aria-haspopup="menu"
+            data-testid="session-more"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              open(r.left, r.bottom + 4);
+            }}
+          >
+            <Icon name="more" size="s" />
+          </button>
+        </span>
+        {counts.total > 0 && (
+          <button
+            type="button"
+            className={`sx-count${counts.needs ? ' need' : counts.active > 0 ? ' act' : ''}`}
+            title={countTitle(counts.active, counts.total, counts.kinds)}
+            aria-label={`${foldedKids ? 'Expand' : 'Collapse'} children, ${countTitle(counts.active, counts.total, counts.kinds)}`}
+            aria-expanded={!foldedKids}
+            data-testid="subs-toggle"
+            onClick={() => env.toggleCollapsed(s.id)}
+          >
+            <Icon name="cd" size="s" />
+            <span data-testid="subs-count">
+              {counts.active}/{counts.total}
+            </span>
+          </button>
+        )}
+        {ask && <InlineAsk ask={ask} onOpen={select} />}
+        {hist.length > 0 && <ChildHistory hist={hist} more={more} now={now} onOpen={select} />}
+      </div>
+      {(shownKids.length > 0 || showFold) && (
+        // biome-ignore lint/a11y/useSemanticElements: tree group, not a form fieldset
+        <div className="sx-kids" role="group">
+          {shownKids.map((c) => (
+            <SessionRow
+              key={c.id}
+              env={env}
+              tree={t}
+              s={c}
+              depth={depth + 1}
+              inArchive={inArchive}
+              matchedAbove={selfMatch || matchedAbove}
+            />
+          ))}
+          {showFold && (
+            <FinishedFold
+              fin={fin}
+              open={finOpen}
+              onToggle={() => env.toggleFinished(s.id)}
+              onArchive={() => env.onArchiveFinished(s, fin)}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

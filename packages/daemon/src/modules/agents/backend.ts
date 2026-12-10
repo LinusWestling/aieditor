@@ -65,6 +65,14 @@ export interface LaunchSpec {
   mock: boolean;
 }
 
+/** Why a prompt failed, attached as `failure` to the error a backend's `prompt` rejects with (the failure screens). */
+export interface ErrorClass {
+  code: 'auth-expired' | 'rate-limited' | 'limit' | 'agent-error';
+  retryAfterSec?: number;
+  /** ISO time the used-up window resets, when the agent says (usage limit). */
+  resetsAt?: string;
+}
+
 export interface HubLaunch {
   command: string;
   args: string[];
@@ -128,6 +136,8 @@ export interface BackendSession {
   respond(requestId: string, optionId: string): Promise<void>;
   /** Cancel one of the CLI's own sub-agents, if the CLI allows it (ACP subagent `cancel`). */
   cancelChild?(childExternalId: string): boolean;
+  /** The CLI answers this prompt beside the running turn, without notes or a queue (Claude native `/btw`). */
+  isSideQuestion?(text: string): boolean;
   /** Deliver an untrusted hub message (native: asyncRewake hook, never the keyboard). */
   deliverHubMessage(text: string, fromSessionId: string): Promise<void>;
   close(): Promise<void>;

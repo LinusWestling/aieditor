@@ -1,19 +1,22 @@
 /** Agent providers, backends, approval modes and the session model (D4, D5, D22, D32–D34). */
 
-export type ProviderId = 'claude' | 'codex' | 'gemini' | 'kimi';
+export const PROVIDER_IDS = ['claude', 'codex', 'gemini', 'kimi'] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /**
  * A provider can have several backends. Claude: native PTY for subscription users,
  * ACP for API keys (D22). Gemini: Antigravity for Google accounts, Gemini CLI for
  * API key / enterprise (D32). Shown to the user as one provider.
  */
-export type BackendId =
-  | 'claude-native'
-  | 'claude-acp'
-  | 'codex-acp'
-  | 'antigravity-acp'
-  | 'gemini-cli-acp'
-  | 'kimi-acp';
+export const BACKEND_IDS = [
+  'claude-native',
+  'claude-acp',
+  'codex-acp',
+  'antigravity-acp',
+  'gemini-cli-acp',
+  'kimi-acp',
+] as const;
+export type BackendId = (typeof BACKEND_IDS)[number];
 
 export const PROVIDERS: Record<ProviderId, { label: string; monogram: string; backends: BackendId[] }> = {
   claude: { label: 'Claude Code', monogram: 'CC', backends: ['claude-native', 'claude-acp'] },
@@ -32,7 +35,8 @@ export const BACKEND_PROVIDER: Record<BackendId, ProviderId> = {
 };
 
 /** App-level approval modes (D34). Default: accept-edits. */
-export type ApprovalMode = 'ask' | 'accept-edits' | 'plan' | 'yolo';
+export const APPROVAL_MODES = ['ask', 'accept-edits', 'plan', 'yolo'] as const;
+export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'accept-edits';
 
 /** One row of the st-approvals mapping table: the CLI's own name for a mode, or why it's unavailable. */
@@ -399,9 +403,10 @@ export type ChatItem =
       images?: ChatImage[];
       /**
        * Sent while the agent was busy: `queued` until the agent picks it up (then `sent` with `sentAt`);
-       * `not-sent` when the user stopped the turn first (Send / Discard); `discarded` is hidden.
+       * `not-sent` when delivery was blocked (Send / Discard), `unconfirmed` when the terminal
+       * could not confirm submission, and `discarded` when the user hid an unsent message.
        */
-      delivery?: 'queued' | 'sent' | 'not-sent' | 'discarded';
+      delivery?: 'queued' | 'sent' | 'not-sent' | 'unconfirmed' | 'discarded';
       /** When a queued message was handed to the agent; the chat shows it at that point. */
       sentAt?: string;
     }

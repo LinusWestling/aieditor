@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Icon } from '../../design/Icon.tsx';
+import { IconButton } from '../../design/controls.tsx';
+import { Modal } from '../../design/Modal.tsx';
 import { PairPanel } from './PairPanel.tsx';
 import { RemoteSettings } from './RemoteSettings.tsx';
 import { RemoteSetup } from './RemoteSetup.tsx';
@@ -24,49 +25,32 @@ export function RemoteOverlay() {
     window.addEventListener(EVT, on);
     return () => window.removeEventListener(EVT, on);
   }, []);
-  useEffect(() => {
-    if (!view) return;
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setView(null);
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [view]);
   if (!view) return null;
   const title =
     view === 'pair' ? 'Pair your phone' : view === 'setup' ? 'Remote access' : 'Remote access & devices';
   return (
-    <div
-      className="veil"
-      onMouseDown={(e) => e.target === e.currentTarget && setView(null)}
-      data-testid="remote-overlay"
-    >
-      <div className="modal rmodal" role="dialog" aria-label={title}>
-        <div className="hd">
+    <Modal
+      title={
+        <>
           {view !== 'settings' && (
-            <button
-              type="button"
-              className="btn icon sm ghost"
-              title="Back"
-              onClick={() => setView('settings')}
-            >
-              <Icon name="cl" size="s" />
-            </button>
+            <IconButton icon="cl" label="Back" size="s" ghost onClick={() => setView('settings')} />
           )}
-          <span className="ttl">{title}</span>
-          <span className="sp" />
-          <button type="button" className="btn icon sm ghost" title="Close" onClick={() => setView(null)}>
-            <Icon name="x" size="s" />
-          </button>
-        </div>
-        <div className="bd">
-          {view === 'settings' && (
-            <RemoteSettings onPair={() => setView('pair')} onSetup={() => setView('setup')} />
-          )}
-          {view === 'setup' && (
-            <RemoteSetup onDone={() => setView('settings')} onSkip={() => setView('settings')} />
-          )}
-          {view === 'pair' && <PairPanel />}
-        </div>
-      </div>
-    </div>
+          {title}
+        </>
+      }
+      width={720}
+      className="rmodal"
+      closeButton
+      onClose={() => setView(null)}
+      testId="remote-overlay"
+    >
+      {view === 'settings' && (
+        <RemoteSettings onPair={() => setView('pair')} onSetup={() => setView('setup')} />
+      )}
+      {view === 'setup' && (
+        <RemoteSetup onDone={() => setView('settings')} onSkip={() => setView('settings')} />
+      )}
+      {view === 'pair' && <PairPanel />}
+    </Modal>
   );
 }

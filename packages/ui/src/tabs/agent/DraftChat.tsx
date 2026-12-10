@@ -1,44 +1,23 @@
 import {
-  APP_NAME,
   type ApprovalMode,
+  type BackendId,
   PROVIDERS,
   type ProviderId,
   type SessionSummary,
 } from '@aieditor/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
-import { useSettings } from '../../features/settings/useSettings.ts';
+import type { useAgentList } from '../../domains/agents/data.ts';
+import { draftProvider, lastPickFor, rememberBackend, rememberPick } from '../../domains/agents/picks.ts';
+import { providerStatus } from '../../domains/agents/providerStatus.ts';
+import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { AgentPicker } from './AgentPicker.tsx';
+import { AgentPicker, EffortControl } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
+import { clampEffort } from './effort.ts';
 import { YoloConfirm } from './Modes.tsx';
-import { providerStatus } from './providerStatus.ts';
-import { type useAgents, useDefaultMode } from './useSessions.ts';
 
-const PICK_KEY = `${APP_NAME}.agentPick`;
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
-
-function lastPick(): { provider?: ProviderId; model?: string } {
-  try {
-    const v = JSON.parse(localStorage.getItem(PICK_KEY) ?? 'null') as {
-      provider?: string;
-      model?: string;
-    } | null;
-    if (v?.provider && v.provider in PROVIDERS)
-      return { provider: v.provider as ProviderId, ...(v.model ? { model: v.model } : {}) };
-  } catch {}
-  return {};
-}
-
-/** The provider a draft starts with: Settings default, else the last pick, else the first ready harness. */
-export function draftProvider(
-  agents: Parameters<typeof providerStatus>[1],
-  defaultProvider: ProviderId | null | undefined,
-): ProviderId {
-  const last = lastPick().provider;
-  const ok = (p: ProviderId | null | undefined): p is ProviderId => !!p && providerStatus(p, agents).ok;
-  return [defaultProvider, last].find(ok) ?? PROVIDER_IDS.find(ok) ?? 'claude';
-}
 
 /**
  * A new session without a popup: an empty chat whose composer carries the same quiet controls as every
@@ -54,7 +33,7 @@ export function DraftChat({
   onDiscard,
   autoFocus = true,
 }: {
-  agents: ReturnType<typeof useAgents>['agents'];
+  agents: ReturnType<typeof useAgentList>['agents'];
   /** Another session is working in the main checkout: start in an own worktree. */
   mainBusy: boolean;
   onCreated: (s: SessionSummary) => void;
@@ -66,7 +45,6 @@ export function DraftChat({
 }) {
   const { api, repo, toast } = useApp();
   const { settings } = useSettings();
-  const last = useMemo(lastPick, []);
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => {
     if (autoFocus) composer.current?.focus();
@@ -78,19 +56,31 @@ export function DraftChat({
     effort: string | undefined;
   } | null>(null);
   const provider = pick?.provider ?? draftProvider(agents, settings?.defaultProvider);
-  const model =
-    pick && pick.provider === provider
-      ? pick.model
-      : settings?.defaultModels[provider] ||
-        (last.provider === provider ? last.model : undefined) ||
-        undefined;
-  const effort =
-    pick && pick.provider === provider ? pick.effort : settings?.defaultEfforts?.[provider] || undefined;
-  useEffect(() => onProvider(provider), [provider, onProvider]);
-
   const st = providerStatus(provider, agents);
-  const info = agents?.find((a) => a.backend === st.backend);
-  const def = useDefaultMode(st.backend);
+  // The default backend of a harness, unless another installed one was chosen under Advanced.
+  const [chosen, setChosen] = useState<Partial<Record<ProviderId, BackendId | undefined>>>(() =>
+    Object.fromEntries(PROVIDER_IDS.map((p) => [p, lastPickFor(p).backend])),
+  );
+  const infoFor = (p: ProviderId) =>
+    agents?.find((a) => a.backend === chosen[p] && a.installed) ??
+    agents?.find((a) => a.backend === providerStatus(p, agents).backend);
+  const info = infoFor(provider);
+  // Defaults: the last manual pick for this provider, else Settings, else the CLI's own effort level.
+  const last = useMemo(() => lastPickFor(provider), [provider]);
+  const defaultModel = last.model === null ? undefined : last.model || settings?.defaultModels[provider];
+  const model = pick && pick.provider === provider ? pick.model : defaultModel || undefined;
+  const wanted =
+    pick && pick.provider === provider
+      ? pick.effort
+      : (model ? last.efforts?.[model] : undefined) ||
+        last.effort ||
+        settings?.defaultEfforts?.[provider] ||
+        info?.defaultEffort ||
+        undefined;
+  // What this backend takes; the wish itself is kept, so switching back restores it.
+  const effort = clampEffort(wanted, info?.efforts, info?.defaultEffort);
+  useEffect(() => onProvider(provider), [provider, onProvider]);
+  const def = useDefaultMode(info?.backend);
   const [picked, setPicked] = useState<ApprovalMode | null>(null);
   const modeRow = (m: ApprovalMode) => info?.modes.find((r) => r.mode === m);
   // A mode this backend lacks falls back to Accept edits.
@@ -106,26 +96,24 @@ export function DraftChat({
   const branch = repo?.head.branch ?? 'main';
 
   const send = async (text: string, images?: ComposerImage[]) => {
-    if (!repo || !st.backend || busy) return false;
+    if (!repo || !info || busy) return false;
     setBusy(true);
     try {
       const base = {
         repoId: repo.id,
         provider,
-        backend: st.backend,
+        backend: info.backend,
         mode,
         worktree: ownWt ? ('new' as const) : ('main' as const),
         ...(model ? { model } : {}),
-        ...(effort && info?.efforts?.includes(effort) ? { effort } : {}),
+        ...(effort && info.efforts?.includes(effort) ? { effort } : {}),
       };
       // Images ride on the prompt call (session.create takes text only).
       const s = images?.length
         ? await api.call('session.create', base)
         : await api.call('session.create', { ...base, prompt: text });
       if (images?.length) await api.call('session.prompt', { sessionId: s.id, text, images });
-      try {
-        localStorage.setItem(PICK_KEY, JSON.stringify({ provider, ...(model ? { model } : {}) }));
-      } catch {}
+      rememberPick(provider, model, effort);
       onCreated(s);
       return true;
     } catch (e) {
@@ -136,7 +124,7 @@ export function DraftChat({
   };
 
   return (
-    <section className="panel grow ag-main ag-draft" style={{ position: 'relative' }} data-testid="agent-tab">
+    <section className="panel grow ag-main ag-draft rel" data-testid="agent-tab">
       <div className="ag-draft-hero">
         <div className="ag-draft-h">What should we work on?</div>
         {!repo && <div className="t3 sm">Open a repository first</div>}
@@ -144,6 +132,7 @@ export function DraftChat({
       <div className="ag-draft-cmp">
         <Composer
           ref={composer}
+          draftKey="new"
           placeholder="Describe the task…"
           mode={mode}
           info={info}
@@ -152,13 +141,40 @@ export function DraftChat({
           disabled={!repo || !st.ok}
           attach
           picker={
-            <AgentPicker
-              agents={agents}
-              provider={provider}
-              model={model}
-              effort={effort}
-              onPick={(p, m, e) => setPick({ provider: p, model: m, effort: e })}
-            />
+            <span className="ag-modelbar">
+              <AgentPicker
+                agents={agents}
+                provider={provider}
+                model={model}
+                infoFor={infoFor}
+                onBackend={(p, b) => {
+                  if (b === infoFor(p)?.backend) return;
+                  if (p === provider) setPick({ provider, model: undefined, effort: wanted });
+                  const own = b === providerStatus(p, agents).backend ? undefined : b;
+                  setChosen((c) => ({ ...c, [p]: own }));
+                  rememberBackend(p, own);
+                }}
+                onPick={(p, m) => {
+                  // A pick becomes the default for the next new chat. The model's own last effort wins,
+                  // else the effort stays (another harness starts on its own).
+                  const prev = lastPickFor(p);
+                  const e =
+                    (m ? prev.efforts?.[m] : undefined) ??
+                    (p === provider ? wanted : (prev.effort ?? settings?.defaultEfforts?.[p] ?? wanted));
+                  setPick({ provider: p, model: m, effort: e });
+                  const to = infoFor(p);
+                  rememberPick(p, m, clampEffort(e, to?.efforts, to?.defaultEffort));
+                }}
+              />
+              <EffortControl
+                info={info}
+                value={effort}
+                onChange={(e) => {
+                  setPick({ provider, model, effort: e });
+                  rememberPick(provider, model, e);
+                }}
+              />
+            </span>
           }
           extra={
             <button

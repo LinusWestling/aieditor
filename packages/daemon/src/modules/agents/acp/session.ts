@@ -1,0 +1,553 @@
+import { type ApprovalMode, HARNESSES, HUB_MCP_NAME, type SessionState } from '@aieditor/shared';
+import { RpcFailure } from '../../../core/errors.ts';
+import type { Logger } from '../../../core/log.ts';
+import type {
+  BackendSession,
+  BackendSink,
+  BackendStartOptions,
+  ErrorClass,
+  PromptImage,
+  RelaunchOpts,
+} from '../backend.ts';
+import type { AcpBackend } from './backend.ts';
+import { SessionConfig } from './config.ts';
+import { classify } from './errors.ts';
+import { sys } from './items.ts';
+import { JsonRpcError } from './jsonrpc.ts';
+import { AcpPermissions } from './permissions.ts';
+import { type AgentProcess, withTimeout } from './process.ts';
+import { Transcript } from './transcript.ts';
+import type {
+  AcpAuthStatus,
+  AcpConfigOption,
+  AcpInitializeResult,
+  AcpPermissionParams,
+  AcpSessionSetup,
+  AcpSessionUpdate,
+} from './types.ts';
+
+type Turn = {
+  text: string;
+  images?: PromptImage[];
+  resolve: () => void;
+  reject: (e: unknown) => void;
+  onStart?: () => void;
+  waitForTurn?: boolean;
+};
+
+/** One live ACP session: the parent plus any sub-agent children the CLI starts. */
+interface RateMeta {
+  status?: number | string;
+  retryAfterSec?: number;
+  attempt?: number;
+  maxAttempts?: number;
+}
+
+export class AcpSession implements BackendSession {
+  #backend: AcpBackend;
+  #proc: AgentProcess;
+  #opts: BackendStartOptions;
+  #sink: BackendSink;
+  #log: Logger;
+  #acpId = '';
+  #init: AcpInitializeResult | null = null;
+  #root!: Transcript;
+  /** ACP session id → transcript (root + children). */
+  #byAcp = new Map<string, Transcript>();
+  #childCancel = new Set<string>();
+  #permissions = new AcpPermissions();
+  #config: SessionConfig;
+  #queue: Turn[] = [];
+  #busy = false;
+  #promptActive = false;
+  #steering = false;
+  #supportsSteering = false;
+  #cancelCount = 0;
+  /** Collecting the reply of a quiet usage command (HarnessSpec.usageCommand); null otherwise. */
+  #usageReply: string | null = null;
+  /** Replaying history: skip a past usage command and its reply. */
+  #skipUsageReply = false;
+  #closing = false;
+  #replaying = false;
+  /** auth/status_update said "unauthenticated" during the current turn. */
+  #authLost = false;
+
+  constructor(
+    backend: AcpBackend,
+    proc: AgentProcess,
+    opts: BackendStartOptions,
+    sink: BackendSink,
+    log: Logger,
+  ) {
+    this.#backend = backend;
+    this.#proc = proc;
+    this.#opts = opts;
+    this.#sink = sink;
+    this.#log = log;
+    this.#config = new SessionConfig(backend, proc.peer, sink, () => this.#acpId);
+  }
+
+  get externalId(): string {
+    return this.#acpId;
+  }
+
+  /** Advertised native mode ids (modes or mode config option), for the registry's checks. */
+  get advertisedModes(): string[] {
+    return this.#config.modes;
+  }
+
+  async open(initParams: object, timeoutMs: number): Promise<void> {
+    const peer = this.#proc.peer;
+    peer.onNotification((m, p) => this.#onNotification(m, p));
+    peer.onRequest((m, p) => this.#onRequest(m, p));
+    void this.#proc.exited.then(() => this.#onExit());
+
+    this.#init = await withTimeout(
+      peer.request<AcpInitializeResult>('initialize', initParams),
+      timeoutMs,
+      'initialize',
+    );
+    this.#supportsSteering =
+      this.#backend.id === 'codex-acp' && this.#init._meta?.steering?.supported === true;
+    if (this.#init.protocolVersion !== 1)
+      this.#log.warn('agent negotiated another ACP version', { v: this.#init.protocolVersion });
+
+    const mcpServers = this.#opts.hub
+      ? [
+          {
+            name: HUB_MCP_NAME,
+            command: this.#opts.hub.command,
+            args: this.#opts.hub.args,
+            env: Object.entries(this.#opts.hub.env).map(([name, value]) => ({ name, value })),
+          },
+        ]
+      : [];
+    const caps = this.#init.agentCapabilities;
+    let setup: AcpSessionSetup;
+    const resumeId = this.#opts.resumeExternalId;
+    if (resumeId) {
+      this.#acpId = resumeId;
+      this.#root = this.#transcript(resumeId, this.#opts.sessionId, this.#sink);
+      const params = { sessionId: resumeId, cwd: this.#opts.cwd, mcpServers };
+      if (this.#opts.replayHistory && caps?.loadSession) {
+        this.#replaying = true;
+        setup = await peer.request<AcpSessionSetup>('session/load', params);
+        this.#root.endTurn();
+        this.#replaying = false;
+      } else if (caps?.sessionCapabilities?.resume) {
+        setup = await peer.request<AcpSessionSetup>('session/resume', params);
+      } else if (caps?.loadSession) {
+        // Load replays history we already have: swallow the replay.
+        this.#replaying = true;
+        const mute = this.#root;
+        this.#byAcp.delete(resumeId);
+        setup = await peer.request<AcpSessionSetup>('session/load', params);
+        this.#byAcp.set(resumeId, mute);
+        this.#replaying = false;
+      } else {
+        throw new RpcFailure('unsupported', 'this CLI cannot resume sessions');
+      }
+    } else {
+      setup = await peer.request<AcpSessionSetup>('session/new', { cwd: this.#opts.cwd, mcpServers });
+      if (!setup.sessionId) throw new Error('agent returned no sessionId');
+      this.#acpId = setup.sessionId;
+      this.#root = this.#transcript(setup.sessionId, this.#opts.sessionId, this.#sink);
+    }
+    this.#sink.externalId(this.#acpId);
+    this.#config.read(setup);
+    await this.#config.applyStart(this.#opts);
+    // The registry moves the session to idle, or straight into its first prompt.
+  }
+
+  #transcript(acpId: string, ourId: string, sink: BackendSink): Transcript {
+    const t = new Transcript(ourId, this.#opts.cwd, sink);
+    this.#byAcp.set(acpId, t);
+    return t;
+  }
+
+  /* ---------- prompts (serialized; hub messages queue behind the user's turn) ---------- */
+
+  prompt(
+    text: string,
+    _from?: 'desktop' | 'device',
+    hooks?: { onStart?: () => void; images?: PromptImage[] },
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.#queue.push({
+        text,
+        resolve,
+        reject,
+        ...(hooks?.onStart ? { onStart: hooks.onStart } : {}),
+        ...(hooks?.images?.length ? { images: hooks.images } : {}),
+      });
+      void this.#drain();
+    });
+  }
+
+  #promptBlocks(turn: Turn) {
+    return [
+      { type: 'text', text: turn.text },
+      ...(turn.images ?? []).map((image) => ({ type: 'image', mimeType: image.mimeType, data: image.data })),
+    ];
+  }
+
+  async #drain(): Promise<void> {
+    if (this.#steering || this.#closing) return;
+    if (this.#busy) {
+      const first = this.#queue[0];
+      if (
+        first &&
+        !first.waitForTurn &&
+        this.#promptActive &&
+        this.#supportsSteering &&
+        !this.#permissions.hasPending
+      ) {
+        this.#queue.shift();
+        await this.#steer(first);
+      }
+      return;
+    }
+    const turn = this.#queue.shift();
+    if (!turn) return;
+    this.#busy = true;
+    this.#promptActive = true;
+    turn.onStart?.();
+    this.#sink.state('running', 'working');
+    try {
+      const res = await this.#proc.peer.request<{ stopReason?: string }>('session/prompt', {
+        sessionId: this.#acpId,
+        prompt: this.#promptBlocks(turn),
+      });
+      this.#root.endTurn();
+      this.#permissions.cancelAll();
+      const stop = res?.stopReason ?? 'end_turn';
+      if (stop === 'refusal') {
+        this.#sink.item('append', sys('warn', 'The agent declined this request.', 'refusal'));
+      } else if (stop === 'max_tokens' || stop === 'max_turn_requests') {
+        this.#sink.item('append', sys('warn', `The agent stopped early (${stop.replace(/_/g, ' ')}).`, stop));
+      }
+      this.#sink.state('idle', stop === 'cancelled' ? 'stopped' : 'your turn');
+      turn.resolve();
+    } catch (e) {
+      this.#root.endTurn();
+      this.#permissions.cancelAll();
+      if (this.#proc.running && !this.#closing) {
+        const c = this.#authLost ? { code: 'auth-expired' as const } : classify(e);
+        this.#authLost = false;
+        const msg = e instanceof Error ? e.message : String(e);
+        const failure = Object.assign(new Error(msg), { failure: c });
+        turn.reject(failure);
+      } else turn.reject(e);
+    } finally {
+      this.#promptActive = false;
+      if (!this.#queue.length && !this.#steering) await this.#readUsage();
+      this.#busy = false;
+      if (this.#queue.length) void this.#drain();
+    }
+  }
+
+  /** ACP steering never starts a turn itself. The regular queue owns the idle fallback. */
+  async #steer(turn: Turn): Promise<void> {
+    const cancelCount = this.#cancelCount;
+    this.#steering = true;
+    const fallback = () => {
+      if (this.#closing || !this.#proc.running) {
+        turn.reject(new Error('agent exited'));
+      } else if (cancelCount !== this.#cancelCount) {
+        turn.reject(Object.assign(new Error('cancelled'), { cancelled: true }));
+      } else {
+        turn.waitForTurn = true;
+        this.#queue.unshift(turn);
+      }
+    };
+    try {
+      const result = await withTimeout(
+        this.#proc.peer.request<{ outcome?: string }>('_session/steering', {
+          sessionId: this.#acpId,
+          prompt: this.#promptBlocks(turn),
+          _meta: { steering: { idleBehavior: 'promptRequired' } },
+        }),
+        10_000,
+        'steering',
+      );
+      if (result.outcome === 'injected') {
+        turn.onStart?.();
+        turn.resolve();
+      } else if (result.outcome === 'promptRequired') {
+        fallback();
+      } else {
+        throw new Error('The adapter could not confirm steering');
+      }
+    } catch (error) {
+      if (error instanceof JsonRpcError && error.code === -32601) {
+        this.#supportsSteering = false;
+        fallback();
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        turn.reject(
+          new RpcFailure('agent_failed', `Could not confirm Codex received the follow-up. ${message}`, {
+            delivery: 'unconfirmed',
+          }),
+        );
+      }
+    } finally {
+      this.#steering = false;
+      void this.#drain();
+    }
+  }
+
+  /** Context use for an agent without usage_update: its own usage command, run quietly between turns. */
+  async #readUsage(): Promise<void> {
+    const cmd = HARNESSES[this.#backend.id].usageCommand;
+    if (!cmd || !this.#proc.running || this.#closing) return;
+    this.#usageReply = '';
+    try {
+      await withTimeout(
+        this.#proc.peer.request('session/prompt', {
+          sessionId: this.#acpId,
+          prompt: [{ type: 'text', text: cmd.prompt }],
+        }),
+        10_000,
+        'usage',
+      );
+      const g = cmd.context.exec(this.#usageReply ?? '')?.groups;
+      const used = Number(g?.used?.replace(/,/g, ''));
+      const size = Number(g?.size?.replace(/,/g, ''));
+      if (Number.isFinite(used) && size > 0) this.#sink.usage({ sessionUpdate: 'usage_update', used, size });
+    } catch {
+      // Best effort: no gauge this turn.
+    } finally {
+      this.#usageReply = null;
+    }
+  }
+
+  async cancel(): Promise<void> {
+    this.#cancelCount += 1;
+    for (const t of this.#queue.splice(0))
+      t.reject(Object.assign(new Error('cancelled'), { cancelled: true }));
+    if (this.#busy && this.#root) this.#root.cancelling = true;
+    this.#proc.peer.notify('session/cancel', { sessionId: this.#acpId });
+    this.#permissions.cancelAll();
+  }
+
+  /** Cancel one sub-agent child (only when it advertised cancel). */
+  cancelChild(childAcpId: string): boolean {
+    if (!this.#childCancel.has(childAcpId)) return false;
+    this.#proc.peer.notify('session/cancel', { sessionId: childAcpId });
+    return true;
+  }
+
+  setMode(mode: ApprovalMode, init: boolean | RelaunchOpts = false): Promise<void> {
+    return this.#config.setMode(mode, init);
+  }
+
+  setEffort(effort: string): Promise<void> {
+    return this.#config.setEffort(effort);
+  }
+
+  setModel(model: string): Promise<void> {
+    return this.#config.setModel(model);
+  }
+
+  async respond(requestId: string, optionId: string): Promise<void> {
+    this.#permissions.respond(requestId, optionId);
+    if (!this.#permissions.hasPending) this.#sink.state('running', 'working');
+  }
+
+  async deliverHubMessage(text: string): Promise<void> {
+    // Already wrapped in the fixed envelope by the registry (ARCHITECTURE §4.5).
+    void this.prompt(text).catch((e: unknown) => this.#hubTurnFailed(e));
+  }
+
+  /**
+   * Nobody awaits a hub message's turn, so its failure ends the turn here (the registry's prompt
+   * delivery does this for user prompts); otherwise the session would stay `running` for good.
+   */
+  #hubTurnFailed(e: unknown): void {
+    const err = e as Error & { failure?: ErrorClass; cancelled?: boolean };
+    if (err.cancelled || this.#closing || !this.#proc.running) return;
+    const msg = err.message ?? String(e);
+    const f = err.failure;
+    if (!f) {
+      // Steering could not hand it over: the running turn goes on.
+      this.#sink.item('append', sys('error', `A hub message could not be delivered: ${msg}`, 'hub-failed'));
+      return;
+    }
+    if (f.code === 'limit') {
+      const when = f.resetsAt
+        ? { resetsAt: f.resetsAt }
+        : f.retryAfterSec
+          ? { retryAfter: f.retryAfterSec }
+          : {};
+      this.#sink.usage({ limitHit: { message: msg, ...when } });
+      this.#sink.item('append', sys('error', msg, 'limit'));
+      this.#sink.state('error', 'limit reached');
+    } else if (f.code === 'auth-expired') {
+      this.#sink.item('append', sys('warn', msg, 'auth-expired'));
+      this.#sink.state('error', 'signed out');
+    } else {
+      this.#sink.item('append', sys('error', msg, 'agent-error'));
+      this.#sink.state('idle', 'error · your turn');
+    }
+  }
+
+  /** open() failed: the registry reports the start error, so the kill that follows is not a crash. */
+  abandon(): void {
+    this.#closing = true;
+  }
+
+  async close(): Promise<void> {
+    this.#closing = true;
+    this.#permissions.cancelAll();
+    if (this.#proc.running && this.#init?.agentCapabilities?.sessionCapabilities?.close) {
+      await withTimeout(
+        this.#proc.peer.request('session/close', { sessionId: this.#acpId }),
+        2000,
+        'close',
+      ).catch(() => {});
+    }
+    await this.#proc.kill();
+  }
+
+  /* ---------- agent → client ---------- */
+
+  #onNotification(method: string, params: unknown): void {
+    if (method === 'session/update') {
+      const p = params as { sessionId?: string; update?: AcpSessionUpdate };
+      if (!p?.update || !p.sessionId) return;
+      const t = this.#byAcp.get(p.sessionId);
+      if (!t) return; // muted replay or unknown session
+      this.#onUpdate(t, p.update);
+      return;
+    }
+    if (method === 'auth/status_update') {
+      const s = params as AcpAuthStatus;
+      if (s?.state === 'unauthenticated') {
+        // Mid-turn the failing prompt brings the sign-in card; only an idle sign-out needs its own line.
+        if (this.#busy) this.#authLost = true;
+        else this.#sink.item('append', sys('warn', 'The CLI reports it is signed out.', 'auth-expired'));
+      }
+    }
+  }
+
+  #onUpdate(t: Transcript, u: AcpSessionUpdate): void {
+    switch (u.sessionUpdate) {
+      case 'subagent_update': {
+        const s = u as Extract<AcpSessionUpdate, { sessionUpdate: 'subagent_update'; title?: string | null }>;
+        let child = this.#byAcp.get(s.sessionId);
+        if (!child) {
+          const childId = t.sink.subSession(s.sessionId, s.title || s.description || 'Sub-agent');
+          child = this.#transcript(s.sessionId, childId, t.sink.childSink(childId));
+        }
+        if (s.capabilities !== undefined) {
+          if (s.capabilities?.cancel) this.#childCancel.add(s.sessionId);
+          else this.#childCancel.delete(s.sessionId);
+        }
+        if (s.state) {
+          const st = s.state.state;
+          const map: Record<string, SessionState> = {
+            running: 'running',
+            requires_action: 'waiting',
+            idle: 'done',
+          };
+          const next = map[st] ?? 'running';
+          if (st === 'idle') child.endTurn();
+          const err = s.state.stopReason === 'error';
+          child.sink.state(
+            err ? 'error' : next,
+            err ? (s.state.error?.message ?? 'failed') : s.title || undefined,
+          );
+        }
+        return;
+      }
+      case 'session_message': {
+        const m = u as { senderSessionId?: string | null; content?: unknown };
+        const blocks = Array.isArray(m.content) ? m.content : m.content ? [m.content] : [];
+        const text = blocks.map((b) => (b as { text?: string }).text ?? '').join('');
+        if (text) t.sink.item('append', sys('info', text, 'subagent-message'));
+        return;
+      }
+      case 'usage_update':
+        t.sink.usage(u);
+        return;
+      case 'session_info_update': {
+        const title = (u as { title?: string | null }).title;
+        if (title && t === this.#root) t.sink.info({ title });
+        return;
+      }
+      case 'config_option_update': {
+        const opts = (u as { configOptions?: AcpConfigOption[] }).configOptions;
+        if (opts && t === this.#root) this.#config.update(opts);
+        return;
+      }
+      case 'current_mode_update': {
+        const native = (u as { currentModeId?: string }).currentModeId;
+        const row = this.#backend.profile.modes.find((m) => m.native === native);
+        if (row && t === this.#root) t.sink.info({ mode: row.mode });
+        return;
+      }
+      case 'agent_message_chunk': {
+        if (this.#usageReply !== null && t === this.#root) {
+          this.#usageReply += (u as { content?: { text?: string } }).content?.text ?? '';
+          return;
+        }
+        if (this.#skipUsageReply && this.#replaying && t === this.#root) return;
+        // A CLI retrying a 429 on its own says so on a message chunk (_meta.rateLimit); show ag-rate.
+        const rl = (u as { _meta?: { rateLimit?: RateMeta } })._meta?.rateLimit;
+        if (rl) {
+          this.#rateNotice(t, u, rl);
+          return;
+        }
+        if (this.#replaying && t === this.#root && !this.#opts.replayHistory) return;
+        t.apply(u);
+        return;
+      }
+      default:
+        // The quiet usage command's own echo and updates never reach the chat.
+        if (this.#usageReply !== null && t === this.#root) return;
+        if (this.#replaying && t === this.#root && u.sessionUpdate === 'user_message_chunk') {
+          const text = (u as { content?: { text?: string } }).content?.text?.trim();
+          this.#skipUsageReply = !!text && text === HARNESSES[this.#backend.id].usageCommand?.prompt;
+          if (this.#skipUsageReply) return;
+        }
+        if (this.#replaying && t === this.#root && !this.#opts.replayHistory) return;
+        t.apply(u);
+    }
+  }
+
+  #rateNotice(t: Transcript, u: AcpSessionUpdate, rl: RateMeta): void {
+    if (this.#replaying) return;
+    if (rl.status !== 429) {
+      // "retrying now": the card stops counting down.
+      t.sink.state('running');
+      return;
+    }
+    const raw = (u as { content?: { text?: string } }).content?.text?.trim() || '429 Too Many Requests';
+    const msg = raw.split('\n')[0] ?? raw;
+    const sec = Math.max(1, Number(rl.retryAfterSec) || 15);
+    const at = new Date(Date.now() + sec * 1000).toISOString();
+    const attempt = rl.attempt && rl.maxAttempts ? ` · attempt ${rl.attempt} of ${rl.maxAttempts}` : '';
+    t.sink.item('append', sys('warn', `${msg}\nretrying at ${at}${attempt} · cli retries`, 'rate-limited'));
+    t.sink.state('waiting', `retrying in ${sec} s`);
+  }
+
+  async #onRequest(method: string, params: unknown): Promise<unknown> {
+    if (method === 'session/request_permission') {
+      const request = params as AcpPermissionParams;
+      const transcript = this.#byAcp.get(request.sessionId);
+      return this.#permissions.request(request, this.#closing ? undefined : transcript, this.#opts.cwd);
+    }
+    // We declare no fs/terminal client capabilities (research: don't rely on them).
+    throw new JsonRpcError(-32601, `method not supported by this client: ${method}`);
+  }
+
+  #onExit(): void {
+    this.#permissions.cancelAll();
+    for (const t of this.#queue.splice(0)) t.reject(new Error('agent exited'));
+    if (this.#closing) return;
+    const code =
+      this.#proc.exitCode ?? (this.#proc.exitSignal === 'SIGKILL' ? 137 : this.#proc.exitSignal ? 143 : null);
+    this.#root?.endTurn();
+    this.#sink.exited(code, this.#proc.tail());
+  }
+}

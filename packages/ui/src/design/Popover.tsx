@@ -1,0 +1,175 @@
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useEscape } from './hooks/useEscape.ts';
+import { Icon } from './Icon.tsx';
+import { atPoint, belowAnchor } from './position.ts';
+
+export { usePopover } from './hooks/usePopover.ts';
+
+const appWindow = () => document.querySelector('.win.app') as HTMLElement | null;
+
+/**
+ * A `.pop` dropped under its trigger, inside the trigger's positioned wrapper (`.rel`, usually the
+ * element holding `usePopover().ref`). The wrapper owns open state and outside-click.
+ */
+export function Popover({
+  align = 'left',
+  width,
+  maxHeight,
+  className,
+  testId,
+  children,
+}: {
+  align?: 'left' | 'right';
+  width: number;
+  maxHeight?: number;
+  className?: string;
+  testId?: string;
+  children: ReactNode;
+}) {
+  const cls = ['pop inline', align, maxHeight ? 'limited' : '', className].filter(Boolean).join(' ');
+  return (
+    <div className={cls} style={{ width, maxHeight }} data-testid={testId}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A popover anchored to a button but rendered in the app window, so side panels (which clip their
+ * content) never cut it off. Closes on outside click and Escape.
+ */
+export function PortalPopover({
+  anchor,
+  width,
+  align = 'left',
+  onClose,
+  children,
+  testId,
+}: {
+  anchor: HTMLElement | null;
+  width: number;
+  align?: 'left' | 'right';
+  onClose: () => void;
+  children: ReactNode;
+  testId?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const host = appWindow();
+
+  useLayoutEffect(() => {
+    if (!anchor || !host) return;
+    setPos(belowAnchor(anchor.getBoundingClientRect(), host.getBoundingClientRect(), width, align));
+  }, [anchor, host, width, align]);
+
+  useEscape(onClose);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || anchor?.contains(t)) return;
+      onClose();
+    };
+    document.addEventListener('mousedown', down);
+    return () => document.removeEventListener('mousedown', down);
+  }, [anchor, onClose]);
+
+  if (!host || !pos) return null;
+  return createPortal(
+    <div ref={ref} className="pop" style={{ left: pos.left, top: pos.top, width }} data-testid={testId}>
+      {children}
+    </div>,
+    host,
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon?: string;
+  run: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  testid?: string;
+  /** A separator line above this item. */
+  divider?: boolean;
+}
+
+/**
+ * A small action menu in the app window: at a point (context menu) or under an anchor. Focus starts
+ * on the first item, arrow keys move, Escape, an outside click or leaving the window closes it, and
+ * picking an item closes it before running.
+ */
+export function Menu({
+  items,
+  at,
+  anchor,
+  align = 'left',
+  width = 240,
+  onClose,
+  testId,
+}: {
+  items: MenuItem[];
+  at?: { x: number; y: number };
+  anchor?: HTMLElement | null;
+  align?: 'left' | 'right';
+  width?: number;
+  onClose: () => void;
+  testId?: string;
+}) {
+  const host = appWindow();
+  const ref = useRef<HTMLDivElement>(null);
+  useEscape(onClose);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || anchor?.contains(t)) return;
+      onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const n = buttons.length;
+      buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n]?.focus();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    window.addEventListener('blur', onClose);
+    ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [anchor, onClose]);
+  if (!host) return null;
+  const h = host.getBoundingClientRect();
+  const pos = anchor
+    ? belowAnchor(anchor.getBoundingClientRect(), h, width, align)
+    : atPoint(at?.x ?? 0, at?.y ?? 0, h, width, 40 + items.length * 34);
+  return createPortal(
+    <div ref={ref} className="pop" style={{ ...pos, width }} role="menu" data-testid={testId}>
+      {items.map((it) => (
+        <Fragment key={it.testid ?? it.label}>
+          {it.divider && <hr className="d" />}
+          <button
+            type="button"
+            role="menuitem"
+            className={`it${it.danger ? ' danger' : ''}`}
+            disabled={it.disabled}
+            data-testid={it.testid}
+            onClick={() => {
+              onClose();
+              it.run();
+            }}
+          >
+            {it.icon && <Icon name={it.icon} size="s" />}
+            {it.label}
+          </button>
+        </Fragment>
+      ))}
+    </div>,
+    host,
+  );
+}

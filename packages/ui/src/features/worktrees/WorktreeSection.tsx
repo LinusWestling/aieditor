@@ -1,6 +1,6 @@
 import type { RepoInfo } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
-import { useWorktreeActions, useWorktrees, worktreeState } from './useWorktrees.ts';
+import { useWorktreeActions, useWorktrees, worktreeState } from '../../domains/git/worktrees.ts';
 
 /**
  * sh-switcher, worktree part: the current repo's checkouts. Picking one opens it in Code review
@@ -34,7 +34,7 @@ export function WorktreeSection({ repo, onClose }: { repo: RepoInfo; onClose: ()
             }}
           >
             <Icon name="wt" size="s" />
-            <span className="mono sm ell" style={{ minWidth: 0 }} title={w.branch ?? undefined}>
+            <span className="mono sm ell min0" title={w.branch ?? undefined}>
               {w.isMain ? 'main checkout' : (w.branch ?? 'detached')}
             </span>
             <span className="sp" />

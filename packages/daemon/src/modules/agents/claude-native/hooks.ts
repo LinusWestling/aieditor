@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HTTP } from '@aieditor/shared';
 import type { Logger } from '../../../core/log.ts';
-import { secretEquals } from '../../../server/auth.ts';
+import { secretEquals } from '../../../core/signing.ts';
 import { HOOK_TOKEN_HEADER } from './settings.ts';
 
 /**

@@ -1,0 +1,160 @@
+import {
+  type AgentBackendInfo,
+  type ApprovalMode,
+  PROVIDERS,
+  type ProviderUsage,
+  type SessionSummary,
+} from '@aieditor/shared';
+import { useNow } from '../../design/hooks/useNow.ts';
+import { Icon } from '../../design/Icon.tsx';
+import { Glyph } from '../../design/layout.tsx';
+import { Sheet } from '../../design/Sheet.tsx';
+import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
+import { ProviderUsageRows } from '../../domains/usage/ProviderUsageRows.tsx';
+
+/* Bottom sheets of the phone chat: usage (ph-usage), approval mode (ph-mode), Yolo confirm (ph-yolo-confirm). */
+
+export function UsageSheet({
+  usage,
+  current,
+  onClose,
+}: {
+  usage: ProviderUsage[];
+  current?: ProviderUsage | undefined;
+  onClose: () => void;
+}) {
+  const now = useNow(1000);
+  const upd =
+    usage
+      .map((u) => u.updatedAt)
+      .sort()
+      .pop() ?? '';
+  return (
+    <Sheet onClose={onClose} gap="var(--s2)" testId="ph-usage">
+      <div className="row">
+        <b className="lg">Usage</b>
+        {upd && (
+          <span className="t3 xs">
+            updated {Math.max(0, Math.round((now - new Date(upd).getTime()) / 1000))} s ago
+          </span>
+        )}
+      </div>
+      {current?.context && (
+        <div className="row xs t2 pctx">
+          {current.cache && <span className={`dot ${current.cache === 'warm' ? 'ok' : 'cold'}`} />}
+          {current.cache ? `cache ${current.cache} · ` : ''}
+          <b>{Math.round(current.context.usedTokens / 1000)}k</b>
+          {current.context.limitTokens
+            ? ` of ${Math.round(current.context.limitTokens / 1000)}k context`
+            : ' context'}
+        </div>
+      )}
+      <ProviderUsageRows usage={usage} />
+    </Sheet>
+  );
+}
+
+export function ModeSheet({
+  s,
+  info,
+  onPick,
+  onClose,
+}: {
+  s: SessionSummary;
+  info?: AgentBackendInfo | undefined;
+  onPick: (m: ApprovalMode) => void;
+  onClose: () => void;
+}) {
+  const label = PROVIDERS[s.provider].label;
+  return (
+    <Sheet onClose={onClose} gap="2px" testId="ph-mode">
+      <div className="row psheet-hd">
+        <b className="lg">Approval mode</b>
+        <span className="t3 xs">this session · {label}</span>
+      </div>
+      {MODE_ORDER.map((k) => {
+        const map = info?.modes.find((m) => m.mode === k);
+        const off = !!map && map.native === null;
+        return (
+          <button
+            type="button"
+            key={k}
+            disabled={off}
+            className={`mi psheet${k === s.mode ? ' on' : ''}${k === 'yolo' ? ' yolo' : ''}${off ? ' off' : ''}`}
+            onClick={() => k !== s.mode && onPick(k)}
+          >
+            <Icon name={MODES[k].icon} size="s" />
+            <div>
+              <b className="sm">{MODES[k].label}</b>
+              <div className="t3 xs">
+                {off ? (map?.note ?? `${label} has no ${MODES[k].label.toLowerCase()} mode`) : MODES[k].desc}
+              </div>
+            </div>
+            <span className="m">
+              {k === s.mode && (
+                <span className="acc">
+                  <Icon name="check" size="s" />
+                </span>
+              )}
+            </span>
+          </button>
+        );
+      })}
+      <div className="t3 xs psheet-ft">
+        Default for new sessions is set on your computer, in Settings → Approvals.
+      </div>
+    </Sheet>
+  );
+}
+
+export function YoloSheet({
+  s,
+  onConfirm,
+  onCancel,
+}: {
+  s: SessionSummary;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const label = PROVIDERS[s.provider].label;
+  return (
+    <Sheet onClose={onCancel} testId="ph-yolo-confirm">
+      <div className="row">
+        <Glyph icon="bolt" tone="bad" size="l" />
+        <b className="lg">Turn on Yolo?</b>
+      </div>
+      <div className="t2 sm">
+        {label} will edit, run commands and use the network <b>without asking</b>. You’ll get no approval
+        requests for “{s.title}”.
+      </div>
+      <div className="stack t2 xs gap-1h">
+        <div className="row">
+          <Icon name="undo" size="s" />
+          Edits stay revertible on the desktop
+        </div>
+        <div className="row">
+          <span className="bad-t">
+            <Icon name="warn" size="s" />
+          </span>
+          Commands can’t be undone
+        </div>
+        <div className="row">
+          <Icon name="hub" size="s" />
+          Sub-sessions it starts run in Yolo too
+        </div>
+      </div>
+      <button
+        type="button"
+        className="btn lg block danger fillb"
+        onClick={onConfirm}
+        data-testid="ph-yolo-on"
+      >
+        <Icon name="bolt" size="s" />
+        Turn on Yolo
+      </button>
+      <button type="button" className="btn lg block ghost" onClick={onCancel}>
+        Cancel
+      </button>
+    </Sheet>
+  );
+}

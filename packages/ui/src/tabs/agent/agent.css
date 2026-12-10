@@ -18,6 +18,10 @@ button.it {
   border: 0;
   margin: 0;
 }
+/* The reset above (element + class) outranks `.acc`: keep the accent on accent links ("↑ parent", sub-agents). */
+button.ag-link.acc {
+  color: var(--ac-text);
+}
 button.ses,
 button.mi,
 button.it {
@@ -137,6 +141,45 @@ button.opt.ag-off {
 .ag-slash-it.on {
   background: var(--hover);
 }
+/* Skill chips: a picked /skill in the composer and in sent messages. */
+.ag-skill-tok {
+  font: inherit;
+  color: var(--ac-text);
+  background: color-mix(in srgb, var(--ac) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac) 18%, transparent);
+  border-radius: 4px;
+}
+.ag-bubble.me .ag-skill-tok,
+.msg.me .ag-skill-tok {
+  color: inherit;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
+}
+/* The composer draws its chips on a layer under the textarea, which then shows only its caret. */
+.ag-cmp-field {
+  position: relative;
+  min-width: 0;
+}
+.ag-cmp-field textarea {
+  position: relative;
+  overflow-wrap: break-word;
+}
+.ag-cmp-field.has-tok textarea {
+  color: transparent;
+  caret-color: var(--text);
+}
+.ag-cmp-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text);
+  font-size: var(--t-md);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
 /* ag-mode menu sits above the composer's mode pill. */
 .ag-mode-pop {
   left: 64px;
@@ -145,6 +188,76 @@ button.opt.ag-off {
   max-width: calc(100vw - 32px);
   padding: var(--s2);
   gap: 2px;
+}
+.ag-mode-pop .ag-mode-hd {
+  padding: var(--s1) var(--s2) var(--s2);
+}
+.ag-mode-pop .ag-mode-on {
+  margin-top: 3px;
+}
+.ag-mode-pop .ag-mode-note {
+  padding: var(--s1) var(--s2);
+}
+.ag-mode-pop .mi.ag-mode-def {
+  align-items: center;
+}
+.ag-mode-pop .ag-mode-def .m {
+  gap: 4px;
+  white-space: nowrap;
+}
+.yolo-tag.ag-yolo-inline {
+  vertical-align: -3px;
+}
+.card.ag-revert-diff {
+  overflow: hidden;
+}
+.ag-subnote {
+  padding: 8px 16px 10px;
+}
+.ttl.ag-ttl-b {
+  font-weight: 600;
+}
+.ag-attach {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px 0;
+}
+.ag-attach img {
+  height: 48px;
+  border-radius: 6px;
+  display: block;
+}
+.ag-attach button {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  line-height: 14px;
+  padding: 0;
+}
+.ag-attach-err {
+  padding: 4px 8px 0;
+}
+.ag-attach-off {
+  opacity: 0.4;
+}
+.tc > .bd.ag-bt0 {
+  border-top: 0;
+}
+.ag-slash-pop .ag-slash-hd {
+  padding: var(--s1) var(--s2);
+}
+.ag-slash-pop .ag-slash-none {
+  padding: var(--s2);
+}
+.ag-slash-pop .ag-nogrow {
+  flex: none;
+}
+.ag-relaunch {
+  padding: 4px 16px 0;
 }
 .cmp.ag-cmp textarea:disabled {
   cursor: not-allowed;
@@ -181,50 +294,138 @@ textarea.in.ag-ta {
   width: 100%;
 }
 
-/* ag-empty agent picker */
-.ag-picker {
-  position: relative;
-  gap: 5px;
-}
+/* Composer model chip: one menu, models under their harness names. */
 button.ag-picker {
   font-size: var(--t-xs);
   color: var(--text-2);
   cursor: pointer;
 }
-
-/* Composer agent picker: harness rows, each opening its model list to the right. */
 .ag-agentpick {
   position: relative;
   display: inline-flex;
 }
-.ag-agent-pop {
+.ag-model-pop {
   right: 0;
   bottom: calc(100% + 6px);
   width: 300px;
-  overflow: visible;
+  max-width: calc(100vw - 16px);
+  max-height: 480px;
+  z-index: 30;
 }
-.ag-agentrow {
-  position: relative;
-}
-.ag-agentrow > .mi {
+.ag-ml-search {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
   width: 100%;
+  padding: 6px var(--s2);
+  font-size: var(--t-sm);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
 }
-.ag-model-pop {
-  right: calc(100% + 8px);
-  bottom: 0;
-  width: 280px;
-  max-height: 380px;
-  overflow: auto;
+.ag-ml-search::placeholder {
+  color: var(--text-3);
 }
-.ag-picker select {
-  appearance: none;
-  background: transparent;
-  border: 0;
-  color: var(--text-2);
-  font: inherit;
+.ag-ml-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.ag-ml-list:empty::after {
+  content: 'No models match';
+  display: block;
+  padding: var(--s2);
   font-size: var(--t-xs);
-  padding-right: 2px;
+  color: var(--text-3);
+}
+.ag-ml-group + .ag-ml-group {
+  margin-top: var(--s1);
+  border-top: 1px solid var(--line);
+}
+.ag-ml-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--s2) var(--s2) var(--s1);
+  cursor: default;
+  user-select: none;
+}
+.ag-ml-head .cap {
+  padding: 0;
+  white-space: nowrap;
+}
+.ag-ml-group.off {
+  opacity: 0.55;
+}
+.ag-ml-note {
+  padding: 2px var(--s2) var(--s2);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+.ag-ml-list .mi {
+  width: 100%;
+  align-items: center;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.ag-ml-list .mi:focus-visible,
+.ag-ml-adv:focus-visible {
+  background: var(--hover);
+  outline: 2px solid var(--ac-line);
+  outline-offset: -2px;
+}
+.ag-ml-adv {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px var(--s2);
+  border-radius: var(--r1);
+  font-size: var(--t-xs);
+  color: var(--text-3);
   cursor: pointer;
+}
+.ag-ml-adv:hover {
+  color: var(--text);
+}
+.ag-ml-backends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px var(--s2) var(--s1) 26px;
+}
+.ag-ml-backends .chip {
+  cursor: pointer;
+}
+.ag-ml-backends .chip.on {
+  background: var(--sel);
+  box-shadow: var(--sel-ring);
+}
+/* Model chip and effort travel together; effort is its own one-click control. */
+/* Takes the room that is left: the chip truncates before the send button would wrap. */
+.cmp.ag-cmp .ft > .ag-modelbar {
+  display: flex;
+  flex: 1000 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: min(270px, 100%);
+}
+.ag-modelbar > :first-child {
+  flex: 1 1 0;
+  min-width: 72px;
+  justify-content: flex-end;
+}
+.ag-modelbar > .ag-cmp-agent:first-child {
+  max-width: none;
+}
+.seg.ag-effort {
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 0;
+}
+.seg.ag-effort > button {
+  padding: 0 6px;
 }
 
 @media (max-width: 700px) {
@@ -412,7 +613,7 @@ details.ag-thought > summary::-webkit-details-marker {
   padding: 4px 0 0 20px;
 }
 
-/* Markdown (timeline/Markdown.tsx). */
+/* Markdown (domains/sessions/components/Markdown.tsx). */
 .ag-md {
   min-width: 0;
 }
@@ -622,6 +823,12 @@ details.ag-thought > summary::-webkit-details-marker {
   max-width: 220px;
   min-width: 0;
 }
+.pill.ag-cmp-agent {
+  height: 26px;
+}
+.pill.ag-cmp-agent.fixed {
+  cursor: default;
+}
 .ag-agentpick {
   min-width: 0;
   max-width: 100%;
@@ -635,53 +842,6 @@ button.ag-picker > span {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-}
-.ag-agent-pop {
-  max-width: calc(100vw - 24px);
-  max-height: min(560px, 70vh);
-}
-.ag-agentrow .mi .stack {
-  min-width: 0;
-}
-/* Model list placement (AgentPicker measures the room): right of the harnesses, left, or inside. */
-.ag-model-pop.right {
-  left: calc(100% + 8px);
-  right: auto;
-}
-.ag-agent-pop.inline {
-  overflow: auto;
-}
-.ag-agent-pop > .ag-model-pop.inline {
-  position: static;
-  width: auto;
-  max-height: none;
-  box-shadow: none;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  backdrop-filter: none;
-  margin-top: 4px;
-}
-.ag-model-desc {
-  white-space: normal;
-  line-height: 1.35;
-}
-.ag-model-pop .mi {
-  height: auto;
-  min-height: 34px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-/* The list scrolls: rows keep their height instead of shrinking into each other (.pop is a flex column). */
-.ag-model-pop > * {
-  flex-shrink: 0;
-}
-/* Effort is its own group under the models. */
-.ag-model-pop > [role='group'] {
-  margin-top: var(--s1);
-  padding-top: var(--s1);
-  border-top: 1px solid var(--line);
 }
 .ag-prov {
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
@@ -741,6 +901,10 @@ button.ag-picker > span {
   flex-wrap: wrap;
   max-width: 100%;
   align-self: flex-start;
+}
+.stack.ag-resume-empty {
+  gap: 8px;
+  align-items: flex-start;
 }
 
 /* New session: an opaque sheet, so chat text behind it never shows through the label column. */
@@ -1098,27 +1262,6 @@ button.sx {
 }
 .sx-dot.done {
   opacity: 0.6;
-}
-.pdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  display: inline-block;
-  background: var(--pc);
-  opacity: 0.85;
-}
-.pdot.cl {
-  --pc: var(--p-cl);
-}
-.pdot.cx {
-  --pc: var(--p-cx);
-}
-.pdot.gm {
-  --pc: var(--p-gm);
-}
-.pdot.km {
-  --pc: var(--p-km);
 }
 .sx-st {
   font-size: var(--t-sm);

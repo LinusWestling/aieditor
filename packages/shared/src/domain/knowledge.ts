@@ -37,7 +37,8 @@ export interface AgentToolsInfo {
 
 /* ---------------- memory (profile menu → memory) ---------------- */
 
-export type MemoryType = 'user' | 'feedback' | 'project' | 'reference' | 'other';
+export const MEMORY_TYPES = ['user', 'feedback', 'project', 'reference', 'other'] as const;
+export type MemoryType = (typeof MEMORY_TYPES)[number];
 
 /** One fact an agent saved (Claude Code's file-per-memory store for this repository). */
 export interface MemoryEntry {
@@ -57,5 +58,3 @@ export interface MemoryList {
   dir: string;
   memories: MemoryEntry[];
 }
-
-export const MEMORY_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference', 'other'];

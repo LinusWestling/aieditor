@@ -1,21 +1,12 @@
 // Sandboxed preload (must be CommonJS). Exposes the smallest possible bridge; no Node APIs leak.
+// Types only from @aieditor/shared: the import is erased, so the built preload requires nothing but electron.
+import type { DesktopBridge, MenuEvent, UpdateEvent } from '@aieditor/shared';
+
 const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron');
 
 type Off = () => void;
-interface UpdateEvent {
-  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error';
-  version?: string;
-  notes?: string[];
-  error?: string;
-  /** Set on an error: the page to download the latest build from by hand. */
-  releasesUrl?: string;
-}
-/** `quit`: the user asked to quit (Quit item, window close): show the confirm modal, then call `quit()`. */
-interface MenuEvent {
-  action: 'settings' | 'quit';
-}
 
-contextBridge.exposeInMainWorld('desktopBridge', {
+const bridge = {
   platform: process.platform,
   appVersion: ipcRenderer.sendSync('desktop:appVersion') as string,
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('desktop:pickFolder'),
@@ -27,12 +18,22 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   restartForUpdate: (): void => ipcRenderer.send('desktop:restartForUpdate'),
   /** Replays the current state once, then every change. Returns the unsubscribe function. */
   onUpdate: (cb: (e: UpdateEvent) => void): Off => {
-    const h = (_: unknown, e: UpdateEvent) => cb(e);
+    // Mirror updateReplay.ts: the self-contained preload cannot require a companion module.
+    let active = true;
+    let liveArrived = false;
+    const h = (_: unknown, e: UpdateEvent) => {
+      if (!active) return;
+      liveArrived = true;
+      cb(e);
+    };
     ipcRenderer.on('desktop:update', h);
     void ipcRenderer.invoke('desktop:updateState').then((s: UpdateEvent) => {
-      if (s.state !== 'none') cb(s);
+      if (active && !liveArrived && s.state !== 'none') cb(s);
     });
-    return () => void ipcRenderer.removeListener('desktop:update', h);
+    return () => {
+      active = false;
+      ipcRenderer.removeListener('desktop:update', h);
+    };
   },
   /**
    * Menu actions. Main only asks the UI about quitting while at least one listener is subscribed
@@ -47,4 +48,6 @@ contextBridge.exposeInMainWorld('desktopBridge', {
       ipcRenderer.send('desktop:menu-subscribe', -1);
     };
   },
-});
+} satisfies DesktopBridge;
+
+contextBridge.exposeInMainWorld('desktopBridge', bridge);

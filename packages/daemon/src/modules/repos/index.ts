@@ -2,6 +2,9 @@ import type { DaemonContext } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
 import { RepoChildren } from './children.ts';
 
+/** Repo identity: the registry (owned by the daemon, on DaemonContext) and the id a path gets. */
+export { RepoRegistry, repoIdFor } from './registry.ts';
+
 export function registerRepos(router: Router, ctx: DaemonContext): void {
   const children = new RepoChildren(ctx.repos);
   router.register('repo.recent', () => ctx.repos.recent());

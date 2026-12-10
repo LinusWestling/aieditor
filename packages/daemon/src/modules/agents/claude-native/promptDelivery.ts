@@ -1,0 +1,421 @@
+import { randomUUID } from 'node:crypto';
+import type { SessionState } from '@aieditor/shared';
+import { RpcFailure } from '../../../core/errors.ts';
+import type { Logger } from '../../../core/log.ts';
+import type { Pty } from '../../terminal/index.ts';
+import type { BackendSink, PromptImage } from '../backend.ts';
+import {
+  analyzeScreen,
+  BLOCK_MESSAGES,
+  type GateBlock,
+  GateError,
+  type GateState,
+  isSideQuestion,
+  planInjection,
+  promptMatches,
+  readSideQuestion,
+  sanitizePrompt,
+} from './gate.ts';
+import type { HeadlessScreen } from './screen.ts';
+import type { NativeTiming } from './timing.ts';
+
+/** What prompt delivery needs from its session. */
+export interface DeliveryHost {
+  sessionId: string;
+  gate: GateState;
+  screen: HeadlessScreen;
+  sink: BackendSink;
+  log: Logger;
+  timing: NativeTiming;
+  state(): SessionState;
+  setState(state: SessionState, statusLine?: string): void;
+  closed(): boolean;
+  /** Bumped on every (re)spawn: a side answer from an older process is not waited for. */
+  generation(): number;
+  /** The live PTY; throws the gate's `exited` error when there is none. */
+  pty(): Pty;
+  /** The queued message (`attention().queued`) changed. */
+  queuedChanged(): void;
+}
+
+interface Confirm {
+  text: string;
+  from: 'desktop' | 'device';
+  resolve: () => void;
+  /** Typed during a turn: Claude holds it in its own queue and submits it later. */
+  queuedInClaude: boolean;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const now = () => new Date().toISOString();
+
+/**
+ * The daemon's writes into Claude's input box (§4.3 rules 1–6): one serialized paste at a time,
+ * confirmed by UserPromptSubmit (or the screen), with `/btw` side answers read off the screen.
+ * gate.ts decides whether a write is allowed; this module waits, writes and confirms.
+ */
+export class PromptDelivery {
+  readonly #host: DeliveryHost;
+  /** Prompts not yet typed into Claude, in order; Stop marks them dropped. */
+  readonly #held = new Set<{ dropped: boolean }>();
+  #chain: Promise<void> = Promise.resolve();
+  readonly #confirms = new Set<Confirm>();
+  /** The message held until Claude's input box is free (a dialog or startup in the way). */
+  #queued: { text: string; dropped: boolean } | null = null;
+
+  constructor(host: DeliveryHost) {
+    this.#host = host;
+  }
+
+  /** The message waiting for Claude's input box, for the attention card. */
+  get queued(): string | null {
+    return this.#queued?.text ?? null;
+  }
+
+  /**
+   * Rules 1–6 of §4.3. Throws `conflict` with the reason when the gate is closed; never retries.
+   * Writes are serialized. Plain follow-ups use Claude's live queue, and /btw opens a side panel.
+   * Other slash commands wait for idle. Approvals and unreadable input still block terminal writes.
+   */
+  async prompt(
+    text: string,
+    from: 'desktop' | 'device',
+    hooks?: { onStart?: () => void; images?: PromptImage[] },
+  ): Promise<void> {
+    const host = this.#host;
+    let clean: string;
+    try {
+      // The TUI reads images from file paths in the prompt.
+      const files = hooks?.images?.map((i) => i.path) ?? [];
+      const note = files.length
+        ? `\n\nAttached image${files.length > 1 ? 's' : ''}:\n${files.join('\n')}`
+        : '';
+      clean = sanitizePrompt(text + note, true).text;
+    } catch (e) {
+      throw new RpcFailure('bad_request', (e as Error).message);
+    }
+    const held = { dropped: false };
+    const prev = this.#chain;
+    let release = () => {};
+    this.#chain = new Promise<void>((r) => {
+      release = r;
+    });
+    this.#held.add(held);
+    try {
+      await prev;
+      const waitForIdle = /^[!/]/.test(clean.trimStart()) && !isSideQuestion(clean);
+      while (
+        (host.state() === 'waiting' ||
+          host.gate.dialogTools.size > 0 ||
+          (waitForIdle && host.state() === 'running')) &&
+        !host.closed() &&
+        !held.dropped
+      ) {
+        await sleep(150);
+      }
+      if (held.dropped) throw notSent();
+      await this.#inject(clean, from, held, hooks?.onStart);
+    } finally {
+      this.#held.delete(held);
+      release();
+    }
+  }
+
+  /**
+   * Stop: messages waiting for this turn to end are never sent (the chat offers Send now / Discard).
+   * True when a queued message was dropped: then nothing else may happen (Esc into a startup
+   * dialog could answer it; trust: "exit").
+   */
+  cancel(): boolean {
+    for (const h of this.#held) h.dropped = true;
+    if (!this.#queued) return false;
+    this.#queued.dropped = true;
+    return true;
+  }
+
+  /** A new or exited process: no earlier paste can be confirmed any more. */
+  resetConfirms(): void {
+    this.#confirms.clear();
+  }
+
+  /**
+   * Claude's turn was interrupted (Esc / Stop) and its own queue went with it: the prompts it held are
+   * never submitted, so a later identical prompt typed in the terminal must not be taken for ours.
+   */
+  dropQueuedInClaude(): void {
+    for (const c of this.#confirms) if (c.queuedInClaude) this.#confirms.delete(c);
+  }
+
+  /** UserPromptSubmit of a side question this module sent: it is not a turn. */
+  confirmSide(prompt: string): boolean {
+    const side = [...this.#confirms].find((c) => isSideQuestion(c.text) && promptMatches(c.text, prompt));
+    if (!side) return false;
+    side.resolve();
+    this.#confirms.delete(side);
+    return true;
+  }
+
+  /** UserPromptSubmit of a prompt this module sent (the registry already recorded it). */
+  confirm(prompt: string): boolean {
+    for (const c of this.#confirms) {
+      if (promptMatches(c.text, prompt)) {
+        c.resolve();
+        this.#confirms.delete(c);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Waits for the current turn to end before a command that must not land mid-turn (queued, cancellable). */
+  async waitIdle(text: string, what: 'model' | 'effort'): Promise<void> {
+    const host = this.#host;
+    if (host.state() !== 'running' && host.state() !== 'waiting') return;
+    const q = { text, dropped: false };
+    this.#queued = q;
+    host.queuedChanged();
+    const end = Date.now() + host.timing.queueMs;
+    try {
+      const cancelled = () => new RpcFailure('conflict', `The queued ${what} switch was cancelled`);
+      while ((host.state() === 'running' || host.state() === 'waiting') && !host.closed()) {
+        if (q.dropped) throw cancelled();
+        if (Date.now() > end)
+          throw new RpcFailure('conflict', `Claude is still working: switch the ${what} when it is done`);
+        await sleep(150);
+      }
+      if (q.dropped) throw cancelled();
+    } finally {
+      if (this.#queued === q) {
+        this.#queued = null;
+        host.queuedChanged();
+      }
+    }
+  }
+
+  async #inject(
+    clean: string,
+    from: 'desktop' | 'device',
+    held: { dropped: boolean },
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
+    const host = this.#host;
+    const block = await this.#waitForInput(clean);
+    if (held.dropped) throw notSent();
+    if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
+    const sideQuestion = isSideQuestion(clean);
+    const queuedInClaude = host.state() === 'running' && !sideQuestion;
+    const generation = host.generation();
+    const keyboardAt = host.gate.lastKeyboardAt;
+    host.gate.injecting = true;
+    let confirm: Confirm | null = null;
+    let entered = false;
+    try {
+      const plan = planInjection(clean);
+      const confirmed = new Promise<void>((resolve) => {
+        confirm = { text: clean, from, resolve, queuedInClaude };
+        this.#confirms.add(confirm);
+      });
+      const pty = host.pty();
+      if (plan.lead) pty.write(plan.lead);
+      pty.write(plan.paste);
+      await sleep(host.timing.settleMs);
+      const again = host.gate.check(await host.screen.state(), Date.now(), 'enter');
+      if (held.dropped) throw notSent();
+      if (again) {
+        throw new GateError(
+          'dialog-after-paste',
+          `${BLOCK_MESSAGES[again]}. Your text is in Claude’s input box but was not sent.`,
+        );
+      }
+      this.#held.delete(held);
+      host.pty().write(plan.enter);
+      entered = true;
+      if (sideQuestion) {
+        await this.#showSideAnswer(clean, generation, keyboardAt, onStart);
+      } else {
+        await this.#confirmSent(confirmed, clean, queuedInClaude, onStart);
+      }
+    } catch (e) {
+      if (e instanceof RpcFailure) throw e;
+      const ge = e as GateError;
+      host.log.warn('prompt not delivered', { session: host.sessionId, code: ge.code });
+      throw new RpcFailure('agent_failed', ge.message, { gate: ge.code });
+    } finally {
+      // A prompt queued by Claude fires UserPromptSubmit only when Claude picks it up.
+      if (confirm && (!queuedInClaude || !entered)) this.#confirms.delete(confirm);
+      host.gate.injecting = false;
+    }
+  }
+
+  /**
+   * Did Enter go through? UserPromptSubmit says so for ordinary prompts, but Claude's built-in
+   * commands (`/compact`, `/clear`, `/model`, …) never fire it. So the input box is the fallback:
+   * emptied (or replaced by the command's own picker) means Claude took the text. Only text still
+   * sitting in the box is a failure; a screen we can't read is reported as unknown, not as unsent.
+   */
+  async #confirmSent(
+    confirmed: Promise<void>,
+    text: string,
+    queuedInClaude: boolean,
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
+    const host = this.#host;
+    let hooked = false;
+    void confirmed.then(() => {
+      hooked = true;
+    });
+    const command = text.trimStart().startsWith('/');
+    const t0 = Date.now();
+    for (;;) {
+      if (hooked) {
+        onStart?.();
+        return;
+      }
+      const waited = Date.now() - t0;
+      // A slash command gets a short look: most never send the hook, so waiting the full time is pointless.
+      if (
+        waited >= host.timing.confirmMs ||
+        ((command || queuedInClaude) && waited >= host.timing.commandConfirmMs)
+      )
+        break;
+      await sleep(Math.min(100, host.timing.confirmMs));
+    }
+    await sleep(0);
+    if (hooked) {
+      onStart?.();
+      return;
+    }
+    const screen = await host.screen.state();
+    if (host.closed()) throw new GateError('not-confirmed', 'Claude exited before it took the message.');
+    if (screen.input.found && screen.input.draft.trim() === '') {
+      host.log.info('prompt confirmed from screen', { session: host.sessionId, command });
+      onStart?.();
+      return;
+    }
+    if (command && screen.dialog !== null && !screen.input.draft.trim()) {
+      onStart?.();
+      return;
+    }
+    if (screen.input.found)
+      throw new GateError(
+        'not-confirmed',
+        'Your text is still in Claude’s input box: Claude did not take it. Press Enter in the terminal, or clear it and send again.',
+      );
+    throw new GateError(
+      'not-confirmed',
+      'Could not tell whether Claude received this: check the terminal before sending it again.',
+    );
+  }
+
+  async #showSideAnswer(
+    command: string,
+    generation: number,
+    keyboardAt: number,
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
+    const host = this.#host;
+    const gate = host.gate;
+    let opened = false;
+    const started = Date.now();
+    while (!host.closed() && !gate.exited && generation === host.generation()) {
+      await host.screen.flushed();
+      const panel = readSideQuestion(host.screen.rows(), command);
+      if (panel && !opened) {
+        opened = true;
+        onStart?.();
+      }
+      if (panel?.answer) {
+        host.sink.item('append', {
+          kind: 'system',
+          id: randomUUID(),
+          at: now(),
+          level: 'info',
+          code: 'claude-side-answer',
+          text: panel.answer,
+        });
+        // The footer labels Esc as Close. Leave terminal control with anyone who has typed since send.
+        if (
+          !host.closed() &&
+          gate.lastKeyboardAt === keyboardAt &&
+          generation === host.generation() &&
+          !gate.exited &&
+          !gate.permissions.size &&
+          !gate.elicitations.size &&
+          !gate.dialogTools.size
+        ) {
+          host.pty().write('\x1b');
+        }
+        return;
+      }
+      if (opened && !panel && analyzeScreen(host.screen.rows()).input.found) return;
+      if (Date.now() - started >= (opened ? 60_000 : host.timing.confirmMs)) break;
+      await sleep(100);
+    }
+    throw new GateError(
+      'not-confirmed',
+      opened
+        ? 'Claude’s side answer is still in the terminal.'
+        : 'Could not verify that Claude opened the side question.',
+    );
+  }
+
+  /**
+   * The gate's verdict before a write, waiting where waiting is safe (nothing is written meanwhile):
+   * - Claude still starting, or a dialog on screen with no hook behind it (trust, the startup
+   *   promos, pickers): the message is queued, the session shows `waiting` and the view a card,
+   *   and it goes in by itself once the user has answered and the input box is free.
+   * - An input box not drawn yet, or a key pressed in Claude's terminal a moment ago: brief.
+   * A draft, an approval or a question from a hook still refuses at once (rules 1, 4).
+   */
+  async #waitForInput(text: string): Promise<GateBlock | null> {
+    const host = this.#host;
+    const q = { text, dropped: false };
+    const t0 = Date.now();
+    let transientSince = 0;
+    try {
+      for (;;) {
+        if (host.closed()) return 'exited';
+        const screen = await host.screen.state();
+        const block = host.gate.check(screen, Date.now());
+        if (!block || block === 'exited') return block;
+        if (q.dropped)
+          throw Object.assign(new RpcFailure('conflict', 'The queued message was cancelled'), {
+            cancelled: true,
+          });
+        const held = block === 'not-ready' || block === 'screen-dialog';
+        const transient = block === 'screen-unknown' || block === 'typing';
+        if (!held && !transient) return block;
+        if (transient) {
+          transientSince ||= Date.now();
+          if (Date.now() - transientSince >= host.timing.screenWaitMs) return block;
+        } else transientSince = 0;
+        if (held && Date.now() - t0 >= host.timing.queueMs) return block;
+        // Normal startup takes a moment: only a dialog, or a slow start, makes it a visible queue.
+        if (!this.#queued && (screen.dialog !== null || Date.now() - t0 > 3000)) {
+          this.#queued = q;
+          host.queuedChanged();
+        }
+        if (this.#queued === q) {
+          // The dialog card sits above the chat's composer (and above the TUI): point there.
+          const line = screen.dialog
+            ? 'Waiting for your answer'
+            : 'Claude is starting: your message is queued';
+          if (host.state() === 'starting') host.setState('waiting', line);
+        }
+        await sleep(150);
+      }
+    } finally {
+      if (this.#queued === q) {
+        this.#queued = null;
+        host.queuedChanged();
+      }
+    }
+  }
+}
+
+/** Stop came before this prompt reached Claude: the registry marks it "Not sent" (W2's contract). */
+function notSent(): Error {
+  return Object.assign(new RpcFailure('conflict', 'Not sent: you stopped the turn first'), {
+    cancelled: true,
+  });
+}

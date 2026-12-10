@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { reverseApply } from '../src/modules/agents/acp/diff.ts';
 import { parseAuthStatus } from '../src/modules/agents/claude-native/backend.ts';
 import { changesFromResponse, planFromTodos } from '../src/modules/agents/claude-native/tools.ts';
+import { reverseApply } from '../src/modules/agents/editPatch.ts';
 
 const cwd = '/repo';
 

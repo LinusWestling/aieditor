@@ -6,9 +6,13 @@ import {
   type SessionSummary,
 } from '@aieditor/shared';
 import { useState } from 'react';
-import { useRpc } from '../../../api/hooks.ts';
+import { useAction } from '../../../api/action.ts';
+import { Checkbox } from '../../../design/controls.tsx';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import { Modal } from '../../../design/Modal.tsx';
+import { useAgents } from '../../../domains/agents/data.ts';
 import { useApp } from '../../../state/app.tsx';
+import '../../../domains/sessions/components/hub.css';
 
 /**
  * ag-handoff: continue a paused (limit-hit) session with another provider. Never automatic (D35):
@@ -28,119 +32,44 @@ export function HandoffDialog({
   onClose: () => void;
   onStarted?: (s: SessionSummary) => void;
 }) {
-  const { api, toast } = useApp();
-  const agents = useRpc('agents.list', {}).data ?? [];
+  const { api } = useApp();
+  const { agents = [] } = useAgents();
   const others = (Object.keys(PROVIDERS) as ProviderId[]).filter((p) => p !== session.provider);
   const [provider, setProvider] = useState<ProviderId>(initialProvider ?? others[0] ?? 'claude');
   const [readChat, setReadChat] = useState(true);
   const [ownWorktree, setOwnWorktree] = useState(false);
   const [summary, setSummary] = useState(initialSummary ?? '');
-  const [busy, setBusy] = useState(false);
   const info: AgentBackendInfo | undefined = agents.find((a) => a.provider === provider && a.installed);
+  const ownLabel = PROVIDERS[session.provider].label;
 
-  const start = async () => {
-    setBusy(true);
-    try {
-      const s = await api.call('hub.handoff', {
-        sessionId: session.id,
-        provider,
-        ...(info ? { backend: info.backend } : {}),
-        summary,
-        readChat,
-        worktree: ownWorktree ? 'new' : 'same',
-      });
-      onStarted?.(s);
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [start, busy] = useAction(async () => {
+    const s = await api.call('hub.handoff', {
+      sessionId: session.id,
+      provider,
+      ...(info ? { backend: info.backend } : {}),
+      summary,
+      readChat,
+      worktree: ownWorktree ? 'new' : 'same',
+    });
+    onStarted?.(s);
+    onClose();
+  });
 
   return (
-    <div className="veil" data-testid="handoff-dialog">
-      <div className="modal" style={{ width: 580 }}>
-        <div className="hd">
+    <Modal
+      title={`Continue “${session.title}” with ${PROVIDERS[provider].label}`}
+      lead={
+        <>
           <Avatar provider={session.provider} size="l" />
           <Icon name="cr" size="s" />
           <Avatar provider={provider} size="l" />
-          <span className="ttl">
-            Continue “{session.title}” with {PROVIDERS[provider].label}
-          </span>
-        </div>
-        <div className="bd">
-          <div className="field">
-            <span className="lbl t2 sm" style={{ paddingTop: 5 }}>
-              Agent
-            </span>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              {others.map((p) => (
-                <button
-                  type="button"
-                  key={p}
-                  className={`pill${p === provider ? '' : ' ghost'}`}
-                  style={{ height: 28 }}
-                  onClick={() => setProvider(p)}
-                  aria-pressed={p === provider}
-                >
-                  <Avatar provider={p} size="s" />
-                  {PROVIDERS[p].label}
-                </button>
-              ))}
-              {info?.login.plan && <span className="t3 xs">{info.login.plan}</span>}
-            </div>
-          </div>
-          <div className="field">
-            <span className="lbl t2 sm" style={{ paddingTop: 3 }}>
-              Context
-            </span>
-            <div className="stack" style={{ gap: 4 }}>
-              <label className="row sm" style={{ cursor: 'pointer' }}>
-                <button
-                  type="button"
-                  className={`chk${readChat ? ' on' : ''}`}
-                  aria-pressed={readChat}
-                  aria-label="Read this chat"
-                  onClick={() => setReadChat((v) => !v)}
-                />
-                Let it read this chat first <span className="t3 xs">(read-only)</span>
-              </label>
-              <label className="row sm" style={{ cursor: 'pointer' }}>
-                <button
-                  type="button"
-                  className={`chk${ownWorktree ? '' : ' on'}`}
-                  aria-pressed={!ownWorktree}
-                  aria-label="Same checkout"
-                  onClick={() => setOwnWorktree((v) => !v)}
-                />
-                {session.state === 'running' || session.state === 'starting'
-                  ? `Same checkout · ${PROVIDERS[session.provider].label} is still working here: stop it or untick for a worktree`
-                  : session.state === 'waiting'
-                    ? `Same checkout · ${PROVIDERS[session.provider].label} is paused, so no clash`
-                    : `Same checkout · ${PROVIDERS[session.provider].label} is idle, so no clash`}
-              </label>
-            </div>
-          </div>
-          <div className="field">
-            <span className="lbl t2 sm" style={{ paddingTop: 5 }}>
-              Summary
-            </span>
-            <textarea
-              className="in ta"
-              rows={4}
-              value={summary}
-              placeholder="What should it finish? It also reads the chat."
-              onChange={(e) => setSummary(e.target.value)}
-              aria-label="Summary"
-            />
-          </div>
-          <div className="t3 xs">
-            Nothing starts until you press Start: {APP_NAME} never hands off on its own.{' '}
-            {PROVIDERS[session.provider].label} keeps its own chat; nothing is merged or switched.
-          </div>
-        </div>
-        <div className="ft">
+        </>
+      }
+      size="l"
+      onClose={onClose}
+      testId="handoff-dialog"
+      footer={
+        <>
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
@@ -148,13 +77,66 @@ export function HandoffDialog({
             type="button"
             className="btn pri"
             disabled={busy}
-            onClick={start}
+            onClick={() => void start()}
             data-testid="handoff-start"
           >
             Start {PROVIDERS[provider].label}
           </button>
+        </>
+      }
+    >
+      <div className="field">
+        <span className="lbl t2 sm hub-lbl">Agent</span>
+        <div className="row wrap">
+          {others.map((p) => (
+            <button
+              type="button"
+              key={p}
+              className={`pill hub-pill${p === provider ? '' : ' ghost'}`}
+              onClick={() => setProvider(p)}
+              aria-pressed={p === provider}
+            >
+              <Avatar provider={p} size="s" />
+              {PROVIDERS[p].label}
+            </button>
+          ))}
+          {info?.login.plan && <span className="t3 xs">{info.login.plan}</span>}
         </div>
       </div>
-    </div>
+      <div className="field">
+        <span className="lbl t2 sm hub-lbl at-chk">Context</span>
+        <div className="stack gap-1">
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control (a button) */}
+          <label className="row sm hub-chk-row">
+            <Checkbox on={readChat} onChange={setReadChat} label="Read this chat" />
+            Let it read this chat first <span className="t3 xs">(read-only)</span>
+          </label>
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control (a button) */}
+          <label className="row sm hub-chk-row">
+            <Checkbox on={!ownWorktree} onChange={(same) => setOwnWorktree(!same)} label="Same checkout" />
+            {session.state === 'running' || session.state === 'starting'
+              ? `Same checkout · ${ownLabel} is still working here: stop it or untick for a worktree`
+              : session.state === 'waiting'
+                ? `Same checkout · ${ownLabel} is paused, so no clash`
+                : `Same checkout · ${ownLabel} is idle, so no clash`}
+          </label>
+        </div>
+      </div>
+      <div className="field">
+        <span className="lbl t2 sm hub-lbl">Summary</span>
+        <textarea
+          className="in ta"
+          rows={4}
+          value={summary}
+          placeholder="What should it finish? It also reads the chat."
+          onChange={(e) => setSummary(e.target.value)}
+          aria-label="Summary"
+        />
+      </div>
+      <div className="t3 xs">
+        Nothing starts until you press Start: {APP_NAME} never hands off on its own.{' '}
+        {PROVIDERS[session.provider].label} keeps its own chat; nothing is merged or switched.
+      </div>
+    </Modal>
   );
 }

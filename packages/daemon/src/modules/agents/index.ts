@@ -1,0 +1,57 @@
+import type { DaemonContext } from '../../core/context.ts';
+import type { Router } from '../../core/router.ts';
+import type { TerminalHost } from '../terminal/index.ts';
+import { AcpBackend } from './acp/backend.ts';
+import { ACP_PROFILES } from './acp/profiles.ts';
+import type { LaunchSpec } from './backend.ts';
+import { ClaudeNativeBackend } from './claude-native/backend.ts';
+import { HookRouter } from './claude-native/hooks.ts';
+import { launcherFor } from './launch.ts';
+
+export { type SubagentHistory, subagentHistory } from './claude-native/subagent.ts';
+
+export interface AgentsModuleOptions {
+  /** The terminal drawer that shows claude-native's PTYs (registerTerminal's service). */
+  terminals: TerminalHost;
+  /** Tests inject their own ACP launcher (a fixture agent). */
+  resolveLaunch?: (backend: keyof typeof ACP_PROFILES) => LaunchSpec | Promise<LaunchSpec>;
+}
+
+/**
+ * Agent backends (D22): every ACP profile and Claude native mode, installed into the session
+ * registry once. Native mode also mounts its hook route and answers `native.attention`.
+ */
+export function registerAgents(router: Router, ctx: DaemonContext, opts: AgentsModuleOptions): void {
+  const launcher = launcherFor(ctx.settings);
+  const resolveAcp = opts.resolveLaunch ?? launcher;
+  for (const profile of Object.values(ACP_PROFILES)) {
+    ctx.sessions.registerBackend(
+      new AcpBackend(profile, {
+        resolveLaunch: resolveAcp,
+        log: ctx.log.child(profile.backend),
+        appVersion: ctx.config.version,
+      }),
+    );
+  }
+
+  const hooks = new HookRouter(ctx.log.child('hooks'));
+  let baseUrl: string | null = null;
+  ctx.onStart.push(({ url }) => {
+    baseUrl = url;
+  });
+  ctx.httpRoutes.push(hooks.route);
+  const native = new ClaudeNativeBackend({
+    terminals: opts.terminals,
+    hooks,
+    log: ctx.log.child('claude-native'),
+    dataDir: ctx.config.dataDir,
+    baseUrl: () => baseUrl,
+    resolveLaunch: () => launcher('claude-native'),
+    repoOf: (id) => ctx.sessions.get(id)?.repoId,
+    onAttention: (a) => ctx.bus.emit('native.attention', a),
+  });
+  ctx.sessions.registerBackend(native);
+  ctx.onStop.push(() => native.stopAll());
+
+  router.register('native.attention', ({ sessionId }) => native.attention(sessionId));
+}

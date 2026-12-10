@@ -1,8 +1,10 @@
 import type { SessionSummary } from '@aieditor/shared';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { usePref } from '../../../design/hooks/usePref.ts';
 import { Icon } from '../../../design/Icon.tsx';
+import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
+import { useSessionActions } from '../../../domains/sessions/data.ts';
 import { useApp } from '../../../state/app.tsx';
-import { NativeAsk, useAttention } from './NativeAttention.tsx';
 
 export type NativeView = 'chat' | 'terminal';
 const KEY = 'native-view:';
@@ -18,28 +20,20 @@ export function NativeSwitch({
   terminal,
 }: {
   s: SessionSummary;
-  chat: (x: {
-    headerExtra: ReactNode;
-    aboveComposer: ReactNode;
-    onSent: (text: string) => void;
-  }) => ReactNode;
+  chat: (x: { headerExtra: ReactNode; aboveComposer: ReactNode }) => ReactNode;
   terminal: (x: { headerExtra: ReactNode }) => ReactNode;
 }) {
-  const { api, toast } = useApp();
+  const { api } = useApp();
+  const actions = useSessionActions(s.id);
   const attention = useAttention(s.id);
-  const [picked, setPicked] = useState<NativeView>(
-    () => (localStorage.getItem(KEY + s.id) as NativeView | null) ?? 'chat',
+  const [picked, pick] = usePref<NativeView>(KEY + s.id, 'chat', (raw) =>
+    raw === 'terminal' ? 'terminal' : 'chat',
   );
-  const pick = (v: NativeView) => {
-    setPicked(v);
-    localStorage.setItem(KEY + s.id, v);
-  };
   const broken = attention?.transcript === 'broken';
   // The phone has no raw terminal (D15): it always gets the chat.
   const desktop = api.role === 'desktop';
   const view: NativeView = !desktop ? 'chat' : broken ? 'terminal' : picked;
-  const stop = () =>
-    api.call('session.cancel', { sessionId: s.id }).catch((e: Error) => toast(e.message, 'error'));
+  const stop = () => void actions.cancel();
 
   const toggle = desktop && (
     <button
@@ -69,10 +63,10 @@ export function NativeSwitch({
         aboveComposer: (
           <NativeAsk attention={attention} onTerminal={() => pick('terminal')} onCancelQueued={stop} />
         ),
-        // Slash commands answer in Claude's own UI (menus, /cost, /mcp …): show it.
-        onSent: (text) => {
-          if (desktop && text.trimStart().startsWith('/')) pick('terminal');
-        },
+        // Sending never switches views. A message that starts with `/` (a skill such as /delegate) is
+        // delivered as text (the gate prefixes a space, ARCHITECTURE §4.3 rule 3; only /btw runs as a
+        // command), so Claude answers it in the transcript and it belongs in the chat. Claude's own
+        // menus (/mcp, /cost …) are typed in the Terminal view.
       })}
     </>
   );

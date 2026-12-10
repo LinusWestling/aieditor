@@ -11,7 +11,14 @@
  * outstanding they return `pending` / `timed_out` and the agent calls `wait` again.
  */
 import { z } from 'zod';
-import { type BackendId, EFFORT_ID_RE, type ProviderId, type SessionState } from './domain/agents.ts';
+import {
+  BACKEND_IDS,
+  type BackendId,
+  EFFORT_ID_RE,
+  PROVIDER_IDS,
+  type ProviderId,
+  type SessionState,
+} from './domain/agents.ts';
 
 /** Longest a hub tool call blocks before answering `pending` / `timed_out`. */
 export const HUB_MAX_WAIT_S = 50;
@@ -43,15 +50,12 @@ export const HUB_TOOLS = {
     input: z.object({}).strict(),
   },
   spawn_session: {
-    description:
-      'Start a new agent session for a task on any listed provider (claude, codex, gemini, kimi), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.',
+    description: `Start a new agent session for a task on any listed provider (${PROVIDER_IDS.join(', ')}), optionally with a model and reasoning effort from list_agents. The user may have to approve it; you get its id or a request id to wait on. Errors list what is installed.`,
     input: z
       .object({
-        provider: z.enum(['claude', 'codex', 'gemini', 'kimi']),
+        provider: z.enum(PROVIDER_IDS),
         /** A specific backend of the provider (list_agents), e.g. claude-acp or gemini-cli-acp. Default: the preferred installed one. */
-        backend: z
-          .enum(['claude-native', 'claude-acp', 'codex-acp', 'antigravity-acp', 'gemini-cli-acp', 'kimi-acp'])
-          .optional(),
+        backend: z.enum(BACKEND_IDS).optional(),
         /** A model id from list_agents (or a Claude alias: opus, sonnet, haiku). Default: the CLI's own. */
         model: z.string().min(1).max(100).optional(),
         /** Reasoning effort from list_agents (e.g. low, medium, high, xhigh, max). Default: the CLI's own. */
@@ -92,9 +96,26 @@ export const HUB_TOOLS = {
       })
       .strict(),
   },
+  list_permissions: {
+    description:
+      'List permission requests your child sessions are waiting on (a command, an edit, a URL), with the options to answer them. Answer with answer_permission. wait also returns when a child is waiting on one.',
+    input: z.object({}).strict(),
+  },
+  answer_permission: {
+    description:
+      'Answer a permission request of one of your child sessions with one of its option ids (allow or reject). Judge it against the task you gave and the project rules; reject anything destructive, outside the task, or unclear.',
+    input: z
+      .object({ request_id: z.string().min(1).max(128), option_id: z.string().min(1).max(128) })
+      .strict(),
+  },
   archive_session: {
     description:
-      'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself.',
+      'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself. A session still working must be stopped first (stop_session).',
+    input: z.object({ session_id: sessionRef }).strict(),
+  },
+  stop_session: {
+    description:
+      "Stop a session you started (or one of its descendants) that is still working, like the user's Stop button: its turn and its working descendants' turns are cancelled, and a CLI that does not stop within a few seconds is shut down. Use it on a stuck or no longer needed child, then archive_session it. Not yourself.",
     input: z.object({ session_id: sessionRef }).strict(),
   },
 } as const;
@@ -138,7 +159,8 @@ export interface AgentBackendRow {
   /** Whether spawn_session can start it now. */
   available: boolean;
   /** Models to pass as `model` (empty: the CLI's own default only, or not known yet). */
-  models: Array<{ id: string; label: string }>;
+  /** `description`: the CLI's own one-liner about the model, when it gives one (Codex does). */
+  models: Array<{ id: string; label: string; description?: string }>;
   /** Levels to pass as `effort` (empty: no choice, or not known yet). */
   efforts: string[];
   note?: string;
@@ -185,6 +207,18 @@ export interface WaitSessionResult {
   /** True when the child sent a report with `done: true` (or stopped). */
   finished: boolean;
   timed_out: boolean;
+  /** Permission requests the child is waiting on that you may answer (answer_permission). */
+  permissions?: ChildPermission[];
+}
+
+/** A child's permission request as an orchestrating agent sees it. */
+export interface ChildPermission {
+  request_id: string;
+  session_id: string;
+  title: string;
+  kind: string;
+  detail: { command?: string; cwd?: string; url?: string; paths?: string[]; tool?: string };
+  options: Array<{ id: string; kind: string; label: string }>;
 }
 
 export type WaitResult = SpawnResult | WaitSessionResult;
@@ -206,6 +240,13 @@ export interface ArchiveSessionResult {
   count: number;
 }
 
+export interface StopSessionResult {
+  stopped: true;
+  session_id: string;
+  /** Sessions (the target and its descendants) that were working and were asked to stop. */
+  count: number;
+}
+
 export interface HubToolResultMap {
   list_sessions: ListSessionsResult;
   list_agents: ListAgentsResult;
@@ -215,6 +256,9 @@ export interface HubToolResultMap {
   wait: WaitResult;
   report_to_parent: ReportResult;
   archive_session: ArchiveSessionResult;
+  stop_session: StopSessionResult;
+  list_permissions: { permissions: ChildPermission[] };
+  answer_permission: { ok: true };
 }
 
 /** JSON Schema for MCP `tools/list` (zod 4 → draft 2020-12, minus `$schema`). */

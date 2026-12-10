@@ -1,8 +1,8 @@
 import { APP_NAME, type ApprovalMode, type BackendId, PROVIDERS, resolveDefaultMode } from '@aieditor/shared';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { useAgentStatus } from '../../domains/agents/data.ts';
+import { useSettings } from '../../domains/settings/data.ts';
 import { BACKEND_LABEL, MODE_LABEL, MODES, STATIC_MODES } from './modeTable.ts';
-import { useAgents } from './useAgents.ts';
-import { useSettings } from './useSettings.ts';
 
 const BACKENDS = Object.keys(BACKEND_LABEL) as BackendId[];
 const PROVIDER_OF = (b: BackendId) =>
@@ -13,7 +13,7 @@ const PROVIDER_OF = (b: BackendId) =>
 /** st-approvals (D9, D34): app-wide default plus a default per agent, mapped to each CLI's own mode. */
 export function ApprovalsSettings() {
   const { settings, patch } = useSettings();
-  const { agents } = useAgents();
+  const { agents } = useAgentStatus();
   if (!settings) return <div className="t3">Loading…</div>;
   return (
     <>
@@ -38,7 +38,7 @@ export function ApprovalsSettings() {
         </span>
       </div>
       <div className="sh3">Per agent</div>
-      <div className="card" style={{ overflowX: 'auto' }}>
+      <div className="card scroll-x">
         <table className="tbl fit" data-testid="approvals-table">
           <colgroup>
             <col style={{ width: '21%' }} />
@@ -70,7 +70,7 @@ export function ApprovalsSettings() {
               return (
                 <tr key={b} data-backend={b}>
                   <td>
-                    <div className="row" style={{ gap: 6 }}>
+                    <div className="row gap-1h">
                       <Avatar provider={PROVIDER_OF(b)} size="s" />
                       <div>
                         <div className="sm">{BACKEND_LABEL[b].name}</div>
@@ -132,7 +132,7 @@ export function ApprovalsSettings() {
         mode, so it is greyed out in sessions with that agent.
       </div>
       <div className="sh3">Safeguards</div>
-      <div className="card pad stack" style={{ gap: 8 }}>
+      <div className="card pad stack gap-2">
         <div className="row sm">
           <Icon name="bolt" size="s" />
           <span className="grow">

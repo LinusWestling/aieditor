@@ -54,18 +54,25 @@ export function registerPreview(router: Router, ctx: DaemonContext): void {
     };
   };
 
-  /** Which repo does an agent-written path belong to? Absolute paths by prefix; relative ones by the most recent repo. */
-  const repoFor = (p: string): { id: string; rel: string } | null => {
+  /**
+   * Which repo does an agent-written path belong to? Paths are relative to the session's own checkout,
+   * so they resolve against that session's repo; absolute paths go by prefix over the known repos.
+   */
+  const repoFor = (p: string, sessionId: string): { id: string; rel: string } | null => {
     const recent = ctx.repos.recent();
-    if (path.isAbsolute(p)) {
-      const hit = recent.find((r) => p === r.path || p.startsWith(r.path + path.sep));
-      return hit ? { id: hit.id, rel: path.relative(hit.path, p) } : null;
-    }
-    const first = recent[0];
-    return first ? { id: first.id, rel: p } : null;
+    const s = ctx.sessions.get(sessionId);
+    const own = s ? recent.find((r) => r.id === s.repoId) : undefined;
+    const abs = path.isAbsolute(p) ? p : own && s ? path.resolve(s.worktreePath || own.path, p) : null;
+    if (!abs) return null;
+    const inside = (root: string) => abs === root || abs.startsWith(root + path.sep);
+    // The session's repo first, then the most specific known repo that holds the file.
+    const hit = [...(own ? [own] : []), ...[...recent].sort((a, b) => b.path.length - a.path.length)].find(
+      (r) => inside(r.path),
+    );
+    return hit ? { id: hit.id, rel: path.relative(hit.path, abs) } : null;
   };
 
-  // Agent outputs: files a session wrote (toolcall.updated.changes/locations), previewable kinds only.
+  // Agent outputs: files a session wrote with its edit tools (toolcall.updated.changes), previewable kinds only.
   ctx.bus.onAny((topic, data) => {
     if (topic !== 'toolcall.updated') return;
     const tc = data as import('@aieditor/shared').ToolCall;
@@ -75,7 +82,7 @@ export function registerPreview(router: Router, ctx: DaemonContext): void {
   });
 
   async function recordOutput(p: string, sessionId: string): Promise<void> {
-    const target = repoFor(p);
+    const target = repoFor(p, sessionId);
     if (!target || target.rel.startsWith('..') || !isPreviewable(kindOf(target.rel))) return;
     await loaded;
     const entry: StoredOutput = { repoId: target.id, path: target.rel, sessionId, at: Date.now() };

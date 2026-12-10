@@ -1,13 +1,19 @@
 import type { BranchHead, GitBranch } from '@aieditor/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { useRpc } from '../../api/hooks.ts';
+import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { usePopover } from '../../shell/usePopover.ts';
+import { Modal } from '../../design/Modal.tsx';
+import { useBranches } from '../../domains/git/data.ts';
 import { useApp } from '../../state/app.tsx';
+import { SELECT_SESSION } from '../../state/reviewLink.ts';
 import { aheadBehind, dirtyNote, type PickItem, pickerRows } from './branchPicker.ts';
 import { GitToasts, pushToast } from './gitToast.tsx';
-import { Modal } from './Modal.tsx';
 import { useGit } from './useGit.ts';
-import { REVIEW_CMD, type ReviewCmd, relTime, SELECT_SESSION } from './util.ts';
+import { REVIEW_CMD, type ReviewCmd, relTime } from './util.ts';
+
+const NONE: GitBranch[] = [];
 
 /**
  * Branch pill in the top bar (cr-branch): switch to a local or remote branch, or create one from a base.
@@ -18,34 +24,25 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   const { api, repo, setTab, toast } = useApp();
   const pop = usePopover();
   const run = useGit();
-  const [branches, setBranches] = useState<GitBranch[]>([]);
+  // Loaded fresh each time the picker opens.
+  const branchList = useBranches(pop.open);
+  const status = useRpc('git.status', pop.open && repo ? { repoId: repo.id } : null);
+  const loaded = branchList.data !== undefined;
+  const branches = branchList.data ?? NONE;
+  const dirtyCount = status.data?.entries.length ?? 0;
   const [q, setQ] = useState('');
   const [from, setFrom] = useState<string | null>(null);
-  const [dirtyCount, setDirtyCount] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(-1);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ b: GitBranch; unmerged: boolean } | null>(null);
-
-  const load = useCallback(async () => {
-    if (!repo) return;
-    const [b, s] = await Promise.all([
-      api.call('git.branches', { repoId: repo.id }),
-      api.call('git.status', { repoId: repo.id }),
-    ]);
-    setBranches(b);
-    setDirtyCount(s.entries.length);
-  }, [api, repo]);
 
   useEffect(() => {
     if (pop.open) {
       setQ('');
       setRemoteOpen(false);
       setFrom(null);
-      void load();
-      setTimeout(() => input.current?.focus(), 0);
     }
-  }, [pop.open, load]);
+  }, [pop.open]);
 
   // "New branch…" from the ⋯ menu or the palette.
   useEffect(() => {
@@ -61,7 +58,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
   const rows = useMemo(() => pickerRows(branches, head, q), [branches, head, q]);
   const current = head?.branch ?? null;
   const base = from ?? current ?? 'HEAD';
-  const unborn = !!current && !branches.some((b) => !b.remote && b.lastCommit);
+  const unborn = loaded && !!current && !branches.some((b) => !b.remote && b.lastCommit);
   const showCreate = rows.canCreate && !unborn;
   const showRemote = rows.remote.length > 0 && (needle !== '' || remoteOpen);
   const items = useMemo<PickItem[]>(() => {
@@ -108,9 +105,14 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
     else if (it.kind === 'wt') void openWorktree(it.b);
     else void checkout(it.b.name);
   };
+  // A rejected call (lost connection, daemon error) is toasted by useAction instead of escaping as unhandled.
+  const [deleteBranch] = useAction((repoId: string, name: string, force: boolean) =>
+    api.call('git.branch.delete', { repoId, name, force }),
+  );
   const del = async (b: GitBranch, force: boolean) => {
     if (!repo) return;
-    const r = await api.call('git.branch.delete', { repoId: repo.id, name: b.name, force });
+    const r = await deleteBranch(repo.id, b.name, force);
+    if (!r) return setDeleting(null);
     const out = `${r.stderr}\n${r.stdout}`;
     if (r.ok) {
       setDeleting(null);
@@ -132,7 +134,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
             }
           : {}),
       });
-      void load();
+      branchList.reload();
     } else if (!force && /not fully merged/i.test(out)) setDeleting({ b, unmerged: true });
     else {
       setDeleting(null);
@@ -150,7 +152,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
 
   return (
     <>
-      <div ref={pop.ref} style={{ position: 'relative' }}>
+      <div ref={pop.ref} className="rel">
         <button
           type="button"
           className="pill ghost mono desk"
@@ -159,9 +161,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
           title="Switch or create a branch"
         >
           <Icon name="branch" size="s" />
-          <span className="ell" style={{ maxWidth: 200 }}>
-            {head?.branch ?? `detached ${head?.oid?.slice(0, 7) ?? ''}`}
-          </span>
+          <span className="ell bp-head">{head?.branch ?? `detached ${head?.oid?.slice(0, 7) ?? ''}`}</span>
           {head && (head.ahead > 0 || head.behind > 0) && (
             <span className="t3">
               ↑{head.ahead} ↓{head.behind}
@@ -173,7 +173,8 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
             <label className="bp-in">
               <Icon name="search" size="s" />
               <input
-                ref={input}
+                // biome-ignore lint/a11y/noAutofocus: the picker was opened by an explicit click or command
+                autoFocus
                 data-testid="branch-filter"
                 placeholder="Switch branch or create one…"
                 aria-label="Switch branch or create one"
@@ -243,7 +244,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
                   </div>
                 );
               })}
-              {rows.local.length === 0 && !showRemote && !showCreate && (
+              {loaded && rows.local.length === 0 && !showRemote && !showCreate && (
                 <div className="bp-empty">{needle ? 'No branch matches' : 'No branches yet'}</div>
               )}
               {unborn && !needle && (
@@ -332,7 +333,7 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
           title={deleting.unmerged ? 'Delete an unmerged branch?' : `Delete ${deleting.b.name}?`}
           glyph="trash"
           danger
-          width={460}
+          size="s"
           onClose={() => setDeleting(null)}
           footer={
             <>

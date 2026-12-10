@@ -6,7 +6,7 @@ import { fail } from '../../core/errors.ts';
 import { resolveInside } from '../../core/paths.ts';
 import type { Router } from '../../core/router.ts';
 import { Signer } from '../../core/signing.ts';
-import { runGit } from '../git/runner.ts';
+import { listCheckouts } from '../worktrees/index.ts';
 import { type DetectedServer, detectServers } from './detect.ts';
 import { type PreviewProxy, startPreviewProxy, TICKET_PARAM, TICKET_TTL_MS } from './proxy.ts';
 import { readRunConfigs, writeRunConfigs } from './runconfig.ts';
@@ -22,6 +22,8 @@ interface Found {
   repoId: string;
   server: DetectedServer;
   proxy?: PreviewProxy;
+  /** The proxy being bound: concurrent reads share it instead of each binding one. */
+  proxyStart?: Promise<PreviewProxy | undefined>;
   scope: string;
 }
 
@@ -66,9 +68,12 @@ const probe = (host: string, port: number) =>
 export function registerDevServer(router: Router, ctx: DaemonContext): void {
   const signer = new Signer();
   const runs = new Map<string, Run>();
+  /** A start in progress per key, reserved before its first await so a second start joins it. */
+  const starts = new Map<string, Promise<Run>>();
   const key = (repoId: string, configId: string) => `${repoId}\0${configId}`;
   const found = new Map<string, Found>();
   const scans = new Map<string, { at: number; p: Promise<Found[]> }>();
+  let detectWarned = false;
   const extraHosts = (process.env[`${APP_ENV_PREFIX}_PREVIEW_HOSTS`] ?? '').split(',').filter(Boolean);
 
   /** `full` carries URLs and a fresh single-use ticket; broadcast events never do. */
@@ -99,11 +104,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
 
   /** The repo and its linked worktrees: agents in a worktree run their servers there. */
   async function roots(repoPath: string): Promise<string[]> {
-    const r = await runGit(repoPath, ['worktree', 'list', '--porcelain']).catch(() => null);
-    const wt = (r?.exitCode === 0 ? r.stdout.split('\n') : [])
-      .filter((l) => l.startsWith('worktree '))
-      .map((l) => l.slice(9));
-    return [...new Set([repoPath, ...wt])];
+    const wt = await listCheckouts(repoPath).catch(() => []);
+    return [...new Set([repoPath, ...wt.map((c) => c.path)])];
   }
 
   function scan(repoId: string, repoPath: string): Promise<Found[]> {
@@ -118,7 +120,15 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
       }
       for (const f of found.values()) if (f.proxy) ours.ports.add(f.proxy.port);
       if (ctx.remote.previewPort) ours.ports.add(ctx.remote.previewPort);
-      const servers = await detectServers(await roots(repoPath), ours).catch(() => []);
+      const servers = await detectServers(await roots(repoPath), ours).catch((e: unknown) => {
+        if (!detectWarned) {
+          detectWarned = true;
+          ctx.log.warn('dev server detection unavailable: servers started outside the app are not listed', {
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+        return [];
+      });
       const live = new Set<string>();
       for (const server of servers) {
         const k = key(repoId, `${DETECTED_PREFIX}${server.port}`);
@@ -151,24 +161,49 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
       detected: { port: server.port, pid: server.pid, command: server.command, cwd: server.cwd },
     };
     // Same isolation as a configured server: the page is only ever shown through its own proxy origin.
-    f.proxy ??= await startPreviewProxy({
-      signer,
-      scope: f.scope,
-      target: () => ({ host: f.server.host, port: f.server.port }),
-      allowedHosts,
-    });
+    const proxy = await foundProxy(f);
     if (role === 'desktop') {
       const h = server.host.includes(':') ? `[${server.host}]` : server.host;
       s.localUrl = `http://${h === '127.0.0.1' ? 'localhost' : h}:${server.port}`;
-      const { token } = signer.sign({ k: 'preview-ticket', s: f.scope }, TICKET_TTL_MS);
-      s.previewUrl = `${f.proxy.origin}/?${TICKET_PARAM}=${token}`;
+      if (proxy) {
+        const { token } = signer.sign({ k: 'preview-ticket', s: f.scope }, TICKET_TTL_MS);
+        s.previewUrl = `${proxy.origin}/?${TICKET_PARAM}=${token}`;
+      }
     }
     return s;
   }
 
+  /** One proxy per detected server, however many reads race; none if it was forgotten meanwhile. */
+  function foundProxy(f: Found): Promise<PreviewProxy | undefined> {
+    if (f.proxy) return Promise.resolve(f.proxy);
+    f.proxyStart ??= startPreviewProxy({
+      signer,
+      scope: f.scope,
+      target: () => ({ host: f.server.host, port: f.server.port }),
+      allowedHosts,
+    }).then(
+      async (p) => {
+        f.proxyStart = undefined;
+        // Stopped, gone from the scan or shut down while it bound: nobody would close it later.
+        if (found.get(key(f.repoId, `${DETECTED_PREFIX}${f.server.port}`)) !== f) {
+          await p.close();
+          return undefined;
+        }
+        f.proxy = p;
+        return p;
+      },
+      (e: unknown) => {
+        f.proxyStart = undefined;
+        throw e;
+      },
+    );
+    return f.proxyStart;
+  }
+
   async function killTree(r: Run): Promise<void> {
     const p = r.proc;
-    if (!p || p.exitCode !== null || p.signalCode !== null) return;
+    // No pid: the spawn failed, nothing runs (and kill() would signal pid 0, our own process group).
+    if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
     const exited = new Promise<void>((resolve) => p.once('exit', () => resolve()));
     const send = (sig: NodeJS.Signals) => {
       try {
@@ -191,9 +226,20 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
     return { repo, config };
   }
 
-  async function start(repoId: string, configId: string): Promise<Run> {
-    const existing = runs.get(key(repoId, configId));
-    if (existing && (existing.status === 'running' || existing.status === 'starting')) return existing;
+  function start(repoId: string, configId: string): Promise<Run> {
+    const k = key(repoId, configId);
+    const existing = runs.get(k);
+    if (existing && (existing.status === 'running' || existing.status === 'starting'))
+      return Promise.resolve(existing);
+    let p = starts.get(k);
+    if (!p) {
+      p = launch(repoId, configId).finally(() => starts.delete(k));
+      starts.set(k, p);
+    }
+    return p;
+  }
+
+  async function launch(repoId: string, configId: string): Promise<Run> {
     const { repo, config } = await findConfig(repoId, configId);
     const cwd = config.cwd ? await resolveInside(repo.path, config.cwd) : repo.path;
     const r: Run = {
@@ -217,7 +263,13 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
     r.proc = proc;
     proc.stdout?.on('data', (d: Buffer) => append(r, d.toString()));
     proc.stderr?.on('data', (d: Buffer) => append(r, d.toString()));
-    proc.on('error', (e) => append(r, `failed to start: ${e.message}\n`));
+    proc.on('error', (e) => {
+      append(r, `failed to start: ${e.message}\n`);
+      // A spawn failure never emits 'exit': settle the run here, or it stays "starting" and blocks every restart.
+      if (proc.pid !== undefined || r.proc !== proc) return;
+      r.status = 'crashed';
+      publish(r);
+    });
     proc.on('exit', (code, signal) => {
       if (r.proc !== proc) return;
       r.exitCode = code ?? undefined;
@@ -229,7 +281,11 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
       publish(r);
     });
     publish(r);
-    void waitReady(r, proc);
+    // A proxy that cannot bind leaves a server nobody can open: stop it rather than leave it "starting".
+    void waitReady(r, proc).catch((e: unknown) => {
+      append(r, `\nPreview proxy failed: ${e instanceof Error ? e.message : String(e)}. Stopping it.\n`);
+      return stop(r);
+    });
     return r;
   }
 
@@ -279,10 +335,20 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
   }
 
   ctx.onStop.push(async () => {
+    // A start in flight would otherwise spawn after this list was read.
+    await Promise.allSettled([...starts.values()]);
     await Promise.all([...runs.values()].map((r) => stop(r)));
     await Promise.all([...runs.values()].map((r) => r.proxy?.close()));
-    // Detected servers belong to whoever started them: only our proxies go.
-    await Promise.all([...found.values()].map((f) => f.proxy?.close()));
+    // Detected servers belong to whoever started them: only our proxies go. Forgetting them first
+    // makes a proxy still binding close itself.
+    const detected = [...found.values()];
+    found.clear();
+    await Promise.all(
+      detected.map(async (f) => {
+        await f.proxyStart?.catch(() => undefined);
+        await f.proxy?.close();
+      }),
+    );
   });
 
   router.register('devserver.configs', async ({ repoId }) =>

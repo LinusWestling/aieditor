@@ -3,11 +3,14 @@ import { realpathSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { type DevServerState, PROTOCOL_VERSION, type PreviewItem, REPO_CONFIG_DIR } from '@aieditor/shared';
+import { type DevServerState, type PreviewItem, REPO_CONFIG_DIR } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
-import { tempDir, tempRepo } from './helpers.ts';
+import { testConfig } from './support/context.ts';
+import { eventually } from './support/eventually.ts';
+import { emptyRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
+import { connect, rpcOnce } from './support/ws.ts';
 
 const TOKEN = 'preview-test-token';
 const SERVER_JS = `
@@ -22,31 +25,7 @@ http.createServer((req, res) => {
 }).listen(Number(process.env.PORT), '127.0.0.1');
 `;
 
-async function rpc(url: string, method: string, params: unknown) {
-  const ws = new WebSocket(`${url.replace('http', 'ws')}/ws`);
-  await new Promise<void>((r, j) => {
-    ws.once('open', () => r());
-    ws.once('error', j);
-  });
-  const frames: Array<Record<string, unknown>> = [];
-  const waiters: Array<(f: Record<string, unknown>) => void> = [];
-  ws.on('message', (raw) => {
-    const f = JSON.parse(raw.toString());
-    const w = waiters.shift();
-    if (w) w(f);
-    else frames.push(f);
-  });
-  const next = () =>
-    new Promise<Record<string, unknown>>((r) => (frames.length ? r(frames.shift()!) : waiters.push(r)));
-  ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION, token: TOKEN }));
-  await next();
-  ws.send(JSON.stringify({ type: 'req', id: 1, method, params }));
-  let f = await next();
-  while (f.type !== 'res') f = await next();
-  ws.close();
-  // biome-ignore lint/suspicious/noExplicitAny: test helper, results are asserted per call
-  return f as { ok: boolean; result?: any; error?: { code: string } };
-}
+const rpc = (url: string, method: string, params: unknown) => rpcOnce(url, TOKEN, method, params);
 
 /** fetch that never follows redirects, so cookies and Location can be inspected. */
 const raw = (url: string, init: { headers?: Record<string, string> } = {}) =>
@@ -60,27 +39,20 @@ const raw = (url: string, init: { headers?: Record<string, string> } = {}) =>
       .on('error', reject);
   });
 
-const until = async <T>(fn: () => Promise<T | undefined | false>, ms = 15000): Promise<T> => {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > end) throw new Error('timeout');
-    await new Promise((r) => setTimeout(r, 100));
-  }
-};
+/** Dev servers take a while to start and stop. */
+const POLL = { timeoutMs: 15_000, intervalMs: 100 };
 
 describe('preview files + dev server isolation', () => {
   let d: RunningDaemon;
   let dataDir: string;
-  let repo: Awaited<ReturnType<typeof tempRepo>>;
+  let repo: Awaited<ReturnType<typeof emptyRepo>>;
   let repoId: string;
   let outside: string;
 
   beforeAll(async () => {
     dataDir = await tempDir();
     outside = await tempDir();
-    repo = await tempRepo();
+    repo = await emptyRepo();
     await repo.write('doc.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
     await repo.write('page.html', '<script>alert(1)</script>');
     await repo.write('data.csv', 'a,b\n1,2\n');
@@ -89,17 +61,7 @@ describe('preview files + dev server isolation', () => {
     await repo.write('crash.cjs', "console.log('booting'); console.error('boom'); process.exit(3);");
     await writeFile(path.join(outside, 'secret.csv'), 'top,secret\n');
     await symlink(path.join(outside, 'secret.csv'), path.join(repo.dir, 'link.csv'));
-    d = await startDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      desktopToken: TOKEN,
-      dataDir,
-      uiDir: null,
-      dev: false,
-      allowedOrigins: [],
-      version: '0.0.0-test',
-      quiet: true,
-    });
+    d = await startDaemon(testConfig(dataDir, { desktopToken: TOKEN }));
     repoId = (await d.ctx.repos.open(repo.dir)).id;
   });
   afterAll(async () => {
@@ -199,11 +161,11 @@ describe('preview files + dev server isolation', () => {
   it('keeps the preview origin separate from the app origin and unusable against /ws', async () => {
     const started = await rpc(d.url, 'devserver.start', { repoId, configId: 'web' });
     expect(started.ok).toBe(true);
-    const state = await until(async () => {
+    const state = await eventually(async () => {
       const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
       const web = s.find((x) => x.configId === 'web');
       return web?.status === 'running' ? web : undefined;
-    });
+    }, POLL);
     const preview = new URL(state.previewUrl as string);
     expect(preview.origin).not.toBe(new URL(d.url).origin);
     expect(preview.port).not.toBe(String(d.port));
@@ -228,23 +190,11 @@ describe('preview files + dev server isolation', () => {
 
     // The preview cookie cannot authenticate the app: /ws needs the hello token, and the preview
     // origin is not an allowed WebSocket Origin.
-    await expect(
-      new Promise((resolve, reject) => {
-        const ws = new WebSocket(`${d.url.replace('http', 'ws')}/ws`, {
-          headers: { origin: preview.origin, cookie },
-        });
-        ws.once('open', () => resolve('open'));
-        ws.once('error', reject);
-        ws.once('unexpected-response', (_q, res) => reject(new Error(`HTTP ${res.statusCode}`)));
-      }),
-    ).rejects.toThrow('403');
-    const noToken = await new Promise<number>((resolve, reject) => {
-      const ws = new WebSocket(`${d.url.replace('http', 'ws')}/ws`, { headers: { cookie } });
-      ws.once('open', () => ws.send(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION })));
-      ws.once('close', (code) => resolve(code));
-      ws.once('error', reject);
-    });
-    expect(noToken).toBe(4401);
+    await expect(connect(d.url, false, { headers: { origin: preview.origin, cookie } })).rejects.toThrow(
+      '403',
+    );
+    const noToken = await connect(d.url, {}, { headers: { cookie } });
+    expect((await noToken.closed).code).toBe(4401);
     // And the cookie does not open signed file URLs on the app origin either.
     expect((await raw(`${d.url}/api/files/data.csv`, { headers: { cookie } })).status).toBe(403);
 
@@ -263,10 +213,10 @@ describe('preview files + dev server isolation', () => {
         stdio: 'ignore',
       });
       try {
-        const found = await until(async () => {
+        const found = await eventually(async () => {
           const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
           return s.find((x) => x.configId === `detected:${port}`);
-        });
+        }, POLL);
         expect(found).toMatchObject({ status: 'running', pid: kid.pid, detected: { port } });
         expect(found.localUrl).toBe(`http://localhost:${port}`);
         // Same isolation as a configured server: its own origin, a ticket, then a cookie.
@@ -285,10 +235,10 @@ describe('preview files + dev server isolation', () => {
         const exited = new Promise((r) => kid.once('exit', r));
         expect((await rpc(d.url, 'devserver.stop', { repoId, configId: `detected:${port}` })).ok).toBe(true);
         await exited;
-        await until(async () => {
+        await eventually(async () => {
           const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
           return !s.some((x) => x.configId === `detected:${port}`);
-        });
+        }, POLL);
       } finally {
         kid.kill();
       }
@@ -298,45 +248,38 @@ describe('preview files + dev server isolation', () => {
 
   it('reports a crashing config with its exit code and logs', async () => {
     await rpc(d.url, 'devserver.start', { repoId, configId: 'crash' });
-    const st = await until(async () => {
+    const st = await eventually(async () => {
       const s = (await rpc(d.url, 'devserver.state', { repoId })).result as DevServerState[];
       const c = s.find((x) => x.configId === 'crash');
       return c?.status === 'crashed' ? c : undefined;
-    });
+    }, POLL);
     expect(st.exitCode).toBe(3);
     const logs = (await rpc(d.url, 'devserver.logs', { repoId, configId: 'crash' })).result as string;
     expect(logs).toContain('boom');
   });
 
   it('stops dev servers when the daemon shuts down', async () => {
-    const own = await startDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      desktopToken: TOKEN,
-      dataDir: await tempDir(),
-      uiDir: null,
-      dev: false,
-      allowedOrigins: [],
-      version: '0.0.0-test',
-      quiet: true,
-    });
+    const own = await startDaemon(testConfig(await tempDir(), { desktopToken: TOKEN }));
     const id = (await own.ctx.repos.open(repo.dir)).id;
     await mkdir(path.join(repo.dir, REPO_CONFIG_DIR), { recursive: true });
     const res = await rpc(own.url, 'devserver.start', { repoId: id, configId: 'web' });
     const pid = res.result.pid as number;
     expect(pid).toBeGreaterThan(0);
-    await until(async () => {
+    await eventually(async () => {
       const s = (await rpc(own.url, 'devserver.state', { repoId: id })).result as DevServerState[];
       return s.find((x) => x.configId === 'web')?.status === 'running';
-    });
+    }, POLL);
     await own.stop();
-    await until(async () => {
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    }, 5000);
+    await eventually(
+      async () => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      { ...POLL, timeoutMs: 5000 },
+    );
   });
 });

@@ -9,11 +9,11 @@ import {
   linkTypeFor,
   removeExcludeLine,
 } from '../src/modules/skills/link.ts';
-import { tempRepo } from './helpers.ts';
 import { type Harness, makeHarness, skillText, writeSkill } from './skills-harness.ts';
+import { emptyRepo } from './support/git.ts';
 
 let h: Harness;
-let repo: Awaited<ReturnType<typeof tempRepo>>;
+let repo: Awaited<ReturnType<typeof emptyRepo>>;
 let repoId: string;
 let repoPath: string;
 let userRoot: string;
@@ -21,7 +21,7 @@ let repoRoot: string;
 
 beforeEach(async () => {
   h = await makeHarness();
-  repo = await tempRepo();
+  repo = await emptyRepo();
   repoPath = await realpath(repo.dir);
   userRoot = path.join(h.home, '.agents', 'skills');
   repoRoot = path.join(repoPath, '.agents', 'skills');

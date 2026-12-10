@@ -8,17 +8,10 @@ import {
   type MethodResult,
   type RpcError,
 } from '@aieditor/shared';
-import type { DaemonConfig } from '../src/core/config.ts';
 import type { DaemonContext } from '../src/core/context.ts';
-import { EventBus } from '../src/core/events.ts';
-import { createLogger } from '../src/core/log.ts';
-import { RemoteLink } from '../src/core/remoteLink.ts';
-import { Router } from '../src/core/router.ts';
+import type { Router } from '../src/core/router.ts';
 import { registerModules } from '../src/modules/index.ts';
-import { RepoRegistry } from '../src/modules/repos/registry.ts';
-import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
-import { SettingsStore } from '../src/modules/settings/store.ts';
-import { ServerAuth } from '../src/server/auth.ts';
+import { testContext } from './support/context.ts';
 
 export interface Harness {
   ctx: DaemonContext;
@@ -52,27 +45,7 @@ export async function makeHarness(): Promise<Harness> {
   process.env.CLAUDE_CONFIG_DIR = claudeDir;
   delete process.env[envVar('DISCOVER_ROOTS')];
 
-  const bus = new EventBus();
-  const events: Harness['events'] = [];
-  bus.onAny((topic, data) => events.push({ topic, data }));
-  const settings = new SettingsStore(dataDir);
-  const repos = new RepoRegistry(dataDir);
-  await Promise.all([settings.load(), repos.load()]);
-  const log = createLogger('test', true);
-  const ctx: DaemonContext = {
-    config: { dataDir, quiet: true } as DaemonConfig,
-    bus,
-    log,
-    repos,
-    settings,
-    sessions: new FakeSessionRegistry(),
-    httpRoutes: [],
-    onStop: [],
-    onStart: [],
-    auth: new ServerAuth(),
-    remote: new RemoteLink(),
-  };
-  const router = new Router(log);
+  const { ctx, router, events } = await testContext({ dataDir });
   registerModules(router, ctx);
   const call: Harness['call'] = async (method, params, role = 'desktop') =>
     (await router.dispatch(method, params ?? {}, { role, clientId: 't' })) as never;

@@ -5,17 +5,18 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { useAgentStatus } from '../../domains/agents/data.ts';
+import { useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
-import { useRemoteStatus } from '../remote/useRemote.ts';
-import { useAgents } from '../settings/useAgents.ts';
 
 type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
 
-import { ConnectButtons, useConnect } from '../agents/AgentConnect.tsx';
+import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
 import { RemoteOnboardingPair, RemoteOnboardingRemote } from '../settings/remoteSlot.tsx';
 
 const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
@@ -71,16 +72,13 @@ function Frame({
 /* ---------------- ob-repo ---------------- */
 function RepoStep({ onNext }: { onNext: () => void }) {
   const { api, setRepo } = useApp();
-  const [found, setFound] = useState<DiscoveredRepo[]>([]);
+  const discovered = useRpc('repo.discover', {});
+  const found: DiscoveredRepo[] = discovered.data ?? [];
   const [picked, setPicked] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
   const [needsInit, setNeedsInit] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    api.call('repo.discover', {}).then(setFound, () => setFound([]));
-  }, [api]);
 
   const path = picked ?? (typed.trim() || null);
   const choose = async () => {
@@ -166,11 +164,7 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           />
         </label>
       )}
-      {found.length > 0 && (
-        <div className="cap" style={{ marginTop: 'var(--s2)' }}>
-          Found nearby
-        </div>
-      )}
+      {found.length > 0 && <div className="cap mt-2">Found nearby</div>}
       {found.map((r) => (
         <button
           type="button"
@@ -237,7 +231,7 @@ function loginText(a: AgentBackendInfo): string {
 }
 
 function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  const { agents, pending, recheck } = useAgents();
+  const { agents, pending, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const providers = Object.keys(PROVIDERS) as ProviderId[];
   const ready = (p: ProviderId) =>
@@ -270,7 +264,7 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
         const list = agents?.filter((a) => a.provider === p) ?? [];
         const found = list.filter((a) => a.installed);
         return (
-          <div className="card pad stack" style={{ gap: 'var(--s2)' }} key={p} data-testid={`ob-agent-${p}`}>
+          <div className="card pad stack gap-2" key={p} data-testid={`ob-agent-${p}`}>
             <div className="row">
               <Avatar provider={p} size="l" />
               <div className="grow">

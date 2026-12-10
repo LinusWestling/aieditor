@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BACKEND_PROVIDER, type BackendId, envVar } from '@aieditor/shared';
+import { BACKEND_PROVIDER, type BackendId, envVar, HARNESSES } from '@aieditor/shared';
+import { isPackaged } from '../../core/config.ts';
 import type { LaunchSpec } from './backend.ts';
 
 /**
@@ -14,16 +15,10 @@ import type { LaunchSpec } from './backend.ts';
  *   --backend <id>`, and `… claude-tui` for claude-native. Refused in a packaged build.
  */
 
-/** Real launch per backend: command on PATH plus its fixed args. */
-export const REAL_LAUNCH: Record<BackendId, { command: string; args: string[] }> = {
-  'claude-native': { command: 'claude', args: [] },
-  // Hide the claude.ai subscription login: subscription users go native (D22).
-  'claude-acp': { command: 'claude-agent-acp', args: ['--hide-claude-auth'] },
-  'codex-acp': { command: 'codex-acp', args: [] },
-  'antigravity-acp': { command: 'agy', args: ['acp'] },
-  'gemini-cli-acp': { command: 'gemini', args: ['--acp'] },
-  'kimi-acp': { command: 'kimi', args: ['acp'] },
-};
+/** Real launch per backend: command on PATH plus its fixed args (from the harness registry). */
+export const REAL_LAUNCH: Record<BackendId, { command: string; args: string[] }> = Object.fromEntries(
+  Object.entries(HARNESSES).map(([id, h]) => [id, h.launch]),
+) as Record<BackendId, { command: string; args: string[] }>;
 
 export interface ResolvedLaunch extends LaunchSpec {
   /** False when the real CLI was not found (agents.list shows "not installed"). Mocks are always installed. */
@@ -51,11 +46,6 @@ export function mockAgentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean
   return env[envVar('MOCK_AGENTS')] === '1';
 }
 
-export function isPackaged(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env[envVar('PACKAGED')] === '1') return true;
-  return /[\\/]app\.asar[\\/]/.test(here);
-}
-
 export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): ResolvedLaunch {
   const env = opts.env ?? process.env;
   if (mockAgentsEnabled(env)) return mockLaunch(backend, env, opts);
@@ -74,7 +64,7 @@ export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): Re
     );
   }
   const real = REAL_LAUNCH[backend];
-  const found = findOnPath(real.command, env);
+  const found = findOnPath(real.command, env) ?? findInBinDirs(backend, env);
   return withShim(
     {
       command: found ?? real.command,
@@ -85,6 +75,15 @@ export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): Re
     },
     env,
   );
+}
+
+/** The binary in a folder its installer uses that may not be on PATH (Antigravity: ~/.local/bin). */
+function findInBinDirs(backend: BackendId, env: NodeJS.ProcessEnv): string | null {
+  const home = env.HOME ?? env.USERPROFILE;
+  const dirs = HARNESSES[backend].binDirs ?? [];
+  if (!home || dirs.length === 0) return null;
+  const pathEnv = dirs.map((d) => path.join(home, d)).join(path.delimiter);
+  return findOnPath(REAL_LAUNCH[backend].command, { ...env, PATH: pathEnv, Path: pathEnv });
 }
 
 /**

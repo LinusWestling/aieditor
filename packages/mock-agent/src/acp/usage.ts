@@ -5,33 +5,8 @@
  * app-server's rate-limit notification. Kimi and Antigravity report nothing (UI: n/a).
  */
 import type { Persona } from '../personas.ts';
-
-export interface UsageState {
-  contextUsed: number;
-  costUsd: number;
-  sessionPct: number;
-  weeklyPct: number;
-  /** Epoch ms */
-  sessionResetsAt: number;
-  weeklyResetsAt: number;
-}
-
-export const CONTEXT_SIZE: Record<string, number> = {
-  'context-spend': 200_000,
-  'rate-windows': 272_000,
-  tokens: 1_048_576,
-};
-
-export function initialUsage(now = Date.now()): UsageState {
-  return {
-    contextUsed: 12_000,
-    costUsd: 0,
-    sessionPct: 41,
-    weeklyPct: 31,
-    sessionResetsAt: now + 3 * 3600_000,
-    weeklyResetsAt: now + 4 * 24 * 3600_000,
-  };
-}
+import { CONTEXT_SIZE, type UsageState } from '../scenario/usage.ts';
+import type { SessionRecord } from './session.ts';
 
 /** The session/update payload for this persona, or null when it reports nothing. */
 export function usageUpdate(p: Persona, u: UsageState): Record<string, unknown> | null {
@@ -72,4 +47,8 @@ export function usageUpdate(p: Persona, u: UsageState): Record<string, unknown> 
         },
       };
   }
+}
+
+export function usageFor(p: Persona, rec: SessionRecord): Record<string, unknown> | null {
+  return usageUpdate(p, rec.usage);
 }

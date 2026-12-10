@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
     maxRunningChildren: HUB_LIMITS.maxRunningChildren,
     maxRunningTotal: HUB_LIMITS.maxRunningTotal,
     autoArchive: true,
+    kimiAgentApproval: false,
   },
   worktreeRoot: 'sibling',
   remote: { provider: null },

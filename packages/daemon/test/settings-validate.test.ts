@@ -38,7 +38,13 @@ describe('settings.set validation', () => {
         'codex-acp': { enabled: true, command: '/usr/local/bin/codex-acp --x', defaultMode: 'plan' },
       },
       usageWarnPct: 75,
-      hub: { maxDepth: 1, maxRunningChildren: 2, maxRunningTotal: 5, autoArchive: false },
+      hub: {
+        maxDepth: 1,
+        maxRunningChildren: 2,
+        maxRunningTotal: 5,
+        autoArchive: false,
+        kimiAgentApproval: false,
+      },
       worktreeRoot: '/Users/me/worktrees',
       remote: { provider: 'tailscale', hostname: 'studio.tailnet.ts.net' },
     };
@@ -144,6 +150,7 @@ describe('settings patch semantics', () => {
       maxRunningChildren: HUB_LIMITS.maxRunningChildren,
       maxRunningTotal: HUB_LIMITS.maxRunningTotal,
       autoArchive: true,
+      kimiAgentApproval: false,
     });
     await set({ remote: { provider: 'cloudflare' } });
     await set({ remote: { hostname: 'h.example.com' } });
@@ -233,5 +240,26 @@ describe('settings.json recovery', () => {
     expect((await load({ maxDepth: 2, maxRunningChildren: 4, maxRunningTotal: 8 })).maxRunningChildren).toBe(
       4,
     );
+  });
+});
+
+describe('Let agents approve Kimi (D39)', () => {
+  it('starts off, and once switched on stays on across restarts until switched off', async () => {
+    const { mkdtemp } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { SettingsStore } = await import('../src/modules/settings/store.ts');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'kimi-optin-'));
+    const first = new SettingsStore(dir);
+    await first.load();
+    expect(first.get().hub.kimiAgentApproval).toBe(false);
+    await first.patch({ hub: { kimiAgentApproval: true } });
+    const restarted = new SettingsStore(dir);
+    await restarted.load();
+    expect(restarted.get().hub.kimiAgentApproval).toBe(true);
+    await restarted.patch({ hub: { kimiAgentApproval: false } });
+    const again = new SettingsStore(dir);
+    await again.load();
+    expect(again.get().hub.kimiAgentApproval).toBe(false);
   });
 });

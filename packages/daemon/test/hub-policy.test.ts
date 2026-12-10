@@ -33,6 +33,30 @@ describe('hub spawn policy (ARCHITECTURE §4.4)', () => {
     expect(d).toMatchObject({ allowed: true, autoApprovable: false, reason: NO_AUTO_REASON });
   });
 
+  it('Yolo delegates without asking, within the same limits; Kimi still asks', () => {
+    const yolo = { depth: 0, autoDelegate: false, mode: 'yolo' as const };
+    expect(checkSpawn({ parent: yolo, provider: 'codex', runningChildren: 0, limits })).toMatchObject({
+      allowed: true,
+      autoApprovable: true,
+    });
+    expect(checkSpawn({ parent: yolo, provider: 'kimi', runningChildren: 0, limits })).toMatchObject({
+      autoApprovable: false,
+      reason: KIMI_REASON,
+    });
+    expect(checkSpawn({ parent: yolo, provider: 'codex', runningChildren: 4, limits }).autoApprovable).toBe(
+      false,
+    );
+    expect(autoQueueable({ parent: yolo, provider: 'codex', runningChildren: 4, limits })).toBe(true);
+    expect(
+      checkSpawn({
+        parent: { ...yolo, mode: 'accept-edits' },
+        provider: 'codex',
+        runningChildren: 0,
+        limits,
+      }),
+    ).toMatchObject({ autoApprovable: false, reason: NO_AUTO_REASON });
+  });
+
   it('Kimi always asks, even with auto-delegate on and room to spare (D33)', () => {
     const d = checkSpawn({ parent: root, provider: 'kimi', runningChildren: 0, limits });
     expect(d).toMatchObject({ allowed: true, autoApprovable: false, reason: KIMI_REASON });

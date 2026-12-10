@@ -4,14 +4,13 @@
 // MOCK_LOG; the daemon must never produce one.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ApprovalMode, ChatItem, PermissionRequest, SessionState } from '@aieditor/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { ClaudeNativeBackend } from '../src/modules/agents/claude-native/backend.ts';
@@ -21,18 +20,19 @@ import { resolveLaunch } from '../src/modules/agents/launch.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
 import { TerminalService } from '../src/modules/terminal/service.ts';
+import { eventually } from './support/eventually.ts';
+import { tempDir } from './support/tmp.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const log = createLogger('test', true);
 
 let seed = '';
 beforeAll(async () => {
-  seed = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-seed-'));
+  seed = await tempDir('w3-mock-seed-');
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/qa-seed.mjs'), '--out', seed], {
     stdio: 'ignore',
   });
 }, 60_000);
-afterAll(() => rm(seed, { recursive: true, force: true }));
 
 interface Rig {
   reg: LiveSessionRegistry;
@@ -57,9 +57,9 @@ afterEach(async () => {
 });
 
 async function rig(): Promise<Rig> {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-repo-'));
+  const cwd = await tempDir('w3-mock-repo-');
   await cp(path.join(seed, 'tide-table'), cwd, { recursive: true });
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'w3-mock-data-'));
+  const dir = await tempDir('w3-mock-data-');
   const gateLog = path.join(dir, 'gate.log');
   const bus = new EventBus();
   const settings = new SettingsStore(dir);
@@ -136,16 +136,18 @@ const violations = (r: Rig) =>
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
-/** Wait for the session's `n`th finished turn (the session is idle before Claude takes a prompt). */
-async function turn(r: Rig, id: string, n: number, timeoutMs = 20_000) {
-  const end = Date.now() + timeoutMs;
-  while ((r.turns.get(id) ?? 0) < n) {
-    if (Date.now() > end)
-      throw new Error(
-        `turn ${n} never finished (state ${r.reg.get(id)?.state}): ${JSON.stringify(r.reg.items(id).filter((i) => i.kind === 'system'))}`,
-      );
-    await new Promise((res) => setTimeout(res, 25));
-  }
+/**
+ * Wait for the session's `n`th finished turn (the session is idle before Claude takes a prompt) while it is
+ * still idle, so a momentary idle mid-turn does not count. Bounded so two turns fit in one test's timeout.
+ */
+async function turn(r: Rig, id: string, n: number, timeoutMs = 25_000) {
+  await eventually(() => (r.turns.get(id) ?? 0) >= n && r.reg.get(id)?.state === 'idle', {
+    timeoutMs,
+    what: `turn ${n}`,
+  }).catch((e: Error) => {
+    const systems = r.reg.items(id).filter((i) => i.kind === 'system');
+    throw new Error(`${e.message} (state ${r.reg.get(id)?.state}): ${JSON.stringify(systems)}`);
+  });
 }
 const tools = (items: ChatItem[]) => items.flatMap((i) => (i.kind === 'tool' ? [i.toolCall] : []));
 
@@ -187,7 +189,7 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     await turn(r, id, 2);
     expect(r.reg.items(id).filter((i) => i.kind === 'user')).toHaveLength(2);
     expect(violations(r)).toEqual([]);
-  }, 40_000);
+  }, 60_000);
 
   it('status line → <dataDir>/usage/claude/<id>.json (W7 usage strip); the user’s own statusLine still runs, untouched', async () => {
     const r = await rig();
@@ -225,5 +227,5 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     const users = r.reg.items(id).filter((i) => i.kind === 'user');
     expect(users).toHaveLength(2);
     expect(violations(r)).toEqual([]);
-  }, 40_000);
+  }, 60_000);
 });

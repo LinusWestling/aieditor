@@ -1,10 +1,14 @@
 import { APP_NAME, type GitStatus, PROVIDERS, type ProviderId, type SessionSummary } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Icon } from '../../design/Icon.tsx';
+import { readPref, writePref } from '../../design/hooks/usePref.ts';
+import { ConfirmModal } from '../../design/Modal.tsx';
 import { useApp } from '../../state/app.tsx';
-import { SELECT_SESSION } from '../review/util.ts';
+import { SELECT_SESSION } from '../../state/reviewLink.ts';
 import './agent.css';
-import { liveInSubtree } from './archive.ts';
+import { useMedia } from '../../design/hooks/useMedia.ts';
+import { useAgentList } from '../../domains/agents/data.ts';
+import { liveInSubtree } from '../../domains/sessions/archive.ts';
+import { usePermissions } from '../../domains/sessions/data.ts';
 import { Chat } from './Chat.tsx';
 import { DraftChat } from './DraftChat.tsx';
 import { HandoffHost } from './hub/index.ts';
@@ -12,17 +16,14 @@ import { NativeSessionView } from './native/NativeSessionView.tsx';
 import { NativeSwitch } from './native/NativeSwitch.tsx';
 import { ResumeDialog } from './Resume.tsx';
 import { SessionRail, SessionTree } from './SessionTree.tsx';
-import { useAgents, useEscape, useMedia, usePermissions, useSessionList } from './useSessions.ts';
+import { useSessionList } from './useSessions.ts';
 
 const lastKey = (repoId: string) => `${APP_NAME}.session.${repoId}`;
 
 /** The session to open in a repository: the one last open there, else its newest top-level session. */
 function pickFor(repoId: string, all: SessionSummary[]): string | null {
   const mine = all.filter((s) => s.repoId === repoId);
-  let last: string | null = null;
-  try {
-    last = localStorage.getItem(lastKey(repoId));
-  } catch {}
+  const last = readPref(lastKey(repoId), '');
   return (
     mine.find((s) => s.id === last)?.id ??
     [...mine].filter((s) => !s.parentId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id ??
@@ -47,7 +48,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const allRef = useRef(all);
   allRef.current = all;
   const perms = usePermissions();
-  const { agents, byBackend, reload } = useAgents();
+  const { agents, byBackend, reload } = useAgentList();
   const narrow = useMedia('(max-width: 1100px)');
   const [picked, setSelectedState] = useState<string | null>(null);
   // A selection that belongs to another repository (the user switched repository) is replaced at once, in
@@ -96,11 +97,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
       setDraftActive(false);
       if (!draftText) setDraftOpen(false);
       const repoId = target?.repoId ?? repo?.id;
-      if (repoId && id) {
-        try {
-          localStorage.setItem(lastKey(repoId), id);
-        } catch {}
-      }
+      if (repoId && id) writePref(lastKey(repoId), id);
     },
     [api, repo, setRepo, toast, draftText],
   );
@@ -132,7 +129,6 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const [closing, setClosing] = useState<SessionSummary | null>(null);
   const close = (id: string) => setClosing(all.find((x) => x.id === id) ?? null);
   const cancelClose = useCallback(() => setClosing(null), []);
-  useEscape(cancelClose);
   const confirmClose = async () => {
     const s = closing;
     setClosing(null);
@@ -148,7 +144,6 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   // Archive: stops the CLI but keeps the chat. A running session asks first.
   const [archiving, setArchiving] = useState<{ sessions: SessionSummary[]; title: string } | null>(null);
   const cancelArchive = useCallback(() => setArchiving(null), []);
-  useEscape(cancelArchive);
   const doArchive = async (targets: SessionSummary[]) => {
     try {
       for (const t of targets) await api.call('session.archive', { sessionId: t.id, archived: true });
@@ -222,7 +217,6 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
               onClose={close}
               headerExtra={x.headerExtra}
               aboveComposer={x.aboveComposer}
-              onSent={x.onSent}
             />
           )}
           terminal={(x) => (
@@ -269,62 +263,32 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
       )}
       <HandoffHost sessions={repoSessions} onStarted={(n) => select(n.id)} />
       {archiving && (
-        <div className="veil" data-testid="archive-modal">
-          <div className="modal" style={{ width: 460 }} role="dialog" aria-modal="true">
-            <div className="hd">
-              <div className="glyph" style={{ width: 36, height: 36, borderRadius: 11 }}>
-                <Icon name="archive" />
-              </div>
-              <span className="ttl">Archive {archiving.title}?</span>
-            </div>
-            <div className="bd">
-              <div className="t2 sm">
-                It is still working. Archiving stops the agent now and moves the session, with its sub-agents,
-                to Archived. The chat is kept and you can unarchive it later.
-              </div>
-            </div>
-            <div className="ft">
-              <button type="button" className="btn" onClick={cancelArchive}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn danger"
-                onClick={confirmArchive}
-                data-testid="confirm-archive"
-              >
-                Stop and archive
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmModal
+          title={`Archive ${archiving.title}?`}
+          glyph="archive"
+          body="It is still working. Archiving stops the agent now and moves the session, with its sub-agents, to Archived. The chat is kept and you can unarchive it later."
+          confirmLabel="Stop and archive"
+          danger
+          onConfirm={confirmArchive}
+          onCancel={cancelArchive}
+          testId="archive-modal"
+          confirmTestId="confirm-archive"
+        />
       )}
       {closing && (
-        <div className="veil" data-testid="close-modal">
-          <div className="modal" style={{ width: 460 }} role="dialog" aria-modal="true">
-            <div className="hd">
-              <div className="glyph" style={{ width: 36, height: 36, borderRadius: 11 }}>
-                <Icon name="x" />
-              </div>
-              <span className="ttl">Close “{closing.title}”?</span>
-            </div>
-            <div className="bd">
-              <div className="t2 sm">
-                {PROVIDERS[closing.provider].label} stops and the session leaves this list
-                {all.some((x) => x.parentId === closing.id) ? ', with its sub-agents' : ''}. Edits it made
-                stay in your files; review or revert them in Code review.
-              </div>
-            </div>
-            <div className="ft">
-              <button type="button" className="btn" onClick={cancelClose}>
-                Cancel
-              </button>
-              <button type="button" className="btn danger" onClick={confirmClose} data-testid="confirm-close">
-                Close session
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmModal
+          title={`Close “${closing.title}”?`}
+          glyph="x"
+          body={`${PROVIDERS[closing.provider].label} stops and the session leaves this list${
+            all.some((x) => x.parentId === closing.id) ? ', with its sub-agents' : ''
+          }. Edits it made stay in your files; review or revert them in Code review.`}
+          confirmLabel="Close session"
+          danger
+          onConfirm={confirmClose}
+          onCancel={cancelClose}
+          testId="close-modal"
+          confirmTestId="confirm-close"
+        />
       )}
       {resume && repo && (
         <ResumeDialog

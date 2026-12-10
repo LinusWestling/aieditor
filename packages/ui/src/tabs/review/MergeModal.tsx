@@ -1,10 +1,14 @@
-import type { GitBranch, GitMergePreview } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useAction } from '../../api/action.ts';
+import { useRpc } from '../../api/hooks.ts';
+import { Checkbox } from '../../design/controls.tsx';
+import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { usePopover } from '../../shell/usePopover.ts';
+import { Modal } from '../../design/Modal.tsx';
+import { Popover } from '../../design/Popover.tsx';
+import { useBranches } from '../../domains/git/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { pushToast } from './gitToast.tsx';
-import { Chk, Modal } from './Modal.tsx';
 import type { useGit } from './useGit.ts';
 
 /** Pick a branch, see what a merge would do (and which files would conflict) before starting (cr-merge). */
@@ -18,46 +22,20 @@ export function MergeModal({
   onClose: () => void;
 }) {
   const { api, repo } = useApp();
-  const [branches, setBranches] = useState<GitBranch[]>([]);
-  const [from, setFrom] = useState<string | null>(null);
-  const [preview, setPreview] = useState<GitMergePreview | undefined>();
-  const [err, setErr] = useState<string | undefined>();
+  const all = useBranches().data;
+  const branches = useMemo(() => (all ?? []).filter((x) => x.name !== current), [all, current]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const from = picked ?? branches.find((x) => !x.remote)?.name ?? branches[0]?.name ?? null;
+  const previewRpc = useRpc('git.merge.preview', from && repo ? { repoId: repo.id, ref: from } : null);
+  const preview = previewRpc.data;
+  const err = previewRpc.error?.message;
   const [removeWt, setRemoveWt] = useState(true);
-  const [busy, setBusy] = useState(false);
   const pick = usePopover();
 
-  useEffect(() => {
-    if (!repo) return;
-    api.call('git.branches', { repoId: repo.id }).then(
-      (b) => {
-        const others = b.filter((x) => x.name !== current);
-        setBranches(others);
-        setFrom((f) => f ?? others.find((x) => !x.remote)?.name ?? others[0]?.name ?? null);
-      },
-      () => {},
-    );
-  }, [api, repo, current]);
-
-  useEffect(() => {
-    setPreview(undefined);
-    setErr(undefined);
-    if (!from || !repo) return;
-    let live = true;
-    api.call('git.merge.preview', { repoId: repo.id, ref: from }).then(
-      (p) => live && setPreview(p),
-      (e: Error) => live && setErr(e.message),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, repo, from]);
-
   const chosen = branches.find((b) => b.name === from);
-  const canMerge = !!from && !!preview && !preview.upToDate && !busy;
 
-  const merge = async () => {
+  const [merge, busy] = useAction(async () => {
     if (!from || !repo) return;
-    setBusy(true);
     const r = await run('git.merge', { ref: from });
     if (r?.ok && removeWt && chosen?.worktreePath) {
       try {
@@ -70,9 +48,9 @@ export function MergeModal({
         });
       }
     }
-    setBusy(false);
     onClose();
-  };
+  });
+  const canMerge = !!from && !!preview && !preview.upToDate && !busy;
 
   return (
     <Modal
@@ -88,7 +66,7 @@ export function MergeModal({
             type="button"
             className={`btn pri${canMerge ? '' : ' dis'}`}
             disabled={!canMerge}
-            onClick={merge}
+            onClick={() => void merge()}
             data-testid="merge-confirm"
           >
             Merge
@@ -98,12 +76,11 @@ export function MergeModal({
     >
       <div className="field">
         <label htmlFor="merge-from">From</label>
-        <div ref={pick.ref} style={{ position: 'relative' }}>
+        <div ref={pick.ref} className="rel">
           <button
             type="button"
             id="merge-from"
-            className="pill"
-            style={{ height: 28 }}
+            className="pill review-pill"
             onClick={pick.toggle}
             data-testid="merge-from"
           >
@@ -112,14 +89,14 @@ export function MergeModal({
             <Icon name="cd" size="s" />
           </button>
           {pick.open && (
-            <div className="pop" style={{ left: 0, top: 34, width: 320, maxHeight: 260, overflow: 'auto' }}>
+            <Popover width={320} maxHeight={260}>
               {branches.map((b) => (
                 <button
                   type="button"
                   key={b.name}
                   className={`it${b.name === from ? ' on' : ''}`}
                   onClick={() => {
-                    setFrom(b.name);
+                    setPicked(b.name);
                     pick.setOpen(false);
                   }}
                 >
@@ -129,13 +106,13 @@ export function MergeModal({
                   <span className="t3 xs">{b.remote ? 'remote' : b.worktreePath ? 'worktree' : ''}</span>
                 </button>
               ))}
-            </div>
+            </Popover>
           )}
         </div>
       </div>
       {err && <div className="bad-t sm">{err}</div>}
       {preview && (
-        <div className="card pad stack" style={{ gap: 4 }} data-testid="merge-preview">
+        <div className="card pad stack gap-1" data-testid="merge-preview">
           {preview.upToDate ? (
             <div className="sm">
               {current} already contains {preview.ref}: nothing to merge.
@@ -166,7 +143,7 @@ export function MergeModal({
       )}
       {chosen?.worktreePath && (
         <div className="row sm">
-          <Chk on={removeWt} onChange={setRemoveWt} label="Remove the worktree after a clean merge" />
+          <Checkbox on={removeWt} onChange={setRemoveWt} label="Remove the worktree after a clean merge" />
           Remove the worktree after a clean merge
         </div>
       )}

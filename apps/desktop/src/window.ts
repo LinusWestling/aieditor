@@ -1,0 +1,151 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { APP_NAME } from '@aieditor/shared';
+import { BrowserWindow, Menu, shell } from 'electron';
+import { isSameOrigin } from './navigation.ts';
+
+/**
+ * The app window: creation, navigation policy, context menu, and whether the renderer can answer a
+ * question right now (loaded, responsive, subscribed to menu events). This module owns `win`.
+ */
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+let win: BrowserWindow | null = null;
+let uiReady = false;
+let uiUnresponsive = false;
+let menuSubscribers = 0;
+
+const loadErrorPage = `data:text/html;charset=utf-8,${encodeURIComponent(
+  `<!doctype html><title>${APP_NAME}</title><body style="font:16px system-ui;background:#06070a;color:#eee;display:grid;place-content:center;height:100vh;margin:0"><h1>Could not load ${APP_NAME}</h1><p>The background service did not return the app UI. Restart ${APP_NAME} to try again.</p></body>`,
+)}`;
+
+export interface WindowOptions {
+  /** The UI URL to load (the token rides in its fragment). */
+  url: string;
+  /** The daemon origin: the only place the window may navigate to. */
+  origin: string;
+  /** The close button was pressed. Call `preventDefault` to keep the window. */
+  onClose(e: Electron.Event): void;
+}
+
+export const hasWindow = (): boolean => !!win && !win.isDestroyed();
+
+/** The window, when it exists (dialogs attach to it). */
+export const currentWindow = (): BrowserWindow | null => (hasWindow() ? win : null);
+
+/** The renderer is loaded, responsive and listening for menu events: it can show the quit modal. */
+export const uiCanAnswer = (): boolean => uiReady && !uiUnresponsive && menuSubscribers > 0;
+
+/** `desktop:menu-subscribe`: the renderer added (+1) or removed (-1) an `onMenu` listener. */
+export function menuSubscribe(delta: number): void {
+  menuSubscribers = Math.max(0, menuSubscribers + (delta > 0 ? 1 : -1));
+}
+
+export function send(channel: string, payload: unknown): void {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+export function showWindow(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+export async function createWindow(opts: WindowOptions): Promise<void> {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 600,
+    title: APP_NAME,
+    show: false,
+    backgroundColor: '#06070a',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 19 },
+    webPreferences: {
+      preload: path.join(here, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    },
+  });
+  win = window;
+  window.once('ready-to-show', () => window.show());
+  uiReady = false;
+  uiUnresponsive = false;
+  menuSubscribers = 0;
+  window.webContents.on('did-start-loading', () => {
+    uiReady = false;
+    menuSubscribers = 0; // the renderer resubscribes after a reload
+  });
+  window.webContents.on('did-finish-load', () => {
+    uiReady = true;
+  });
+  window.webContents.on('render-process-gone', () => {
+    uiReady = false;
+  });
+  window.on('unresponsive', () => {
+    uiUnresponsive = true;
+  });
+  window.on('responsive', () => {
+    uiUnresponsive = false;
+  });
+  window.on('close', opts.onClose);
+  installNavigationPolicy(window.webContents, opts.origin);
+  installContextMenu(window.webContents);
+  window.on('closed', () => {
+    if (win === window) win = null;
+  });
+  try {
+    await window.loadURL(opts.url);
+  } catch (error) {
+    console.error('Could not load the app UI:', error);
+    if (window.isDestroyed()) return;
+    try {
+      await window.loadURL(loadErrorPage);
+    } catch (fallbackError) {
+      console.error('Could not load the error page:', fallbackError);
+    }
+    if (!window.isDestroyed()) window.show();
+  }
+}
+
+/** Never navigate the app window away from the daemon origin; open links in the browser. */
+function installNavigationPolicy(wc: Electron.WebContents, origin: string): void {
+  wc.on('will-navigate', (e, url) => {
+    if (!isSameOrigin(url, origin)) {
+      e.preventDefault();
+      if (/^https?:/.test(url)) shell.openExternal(url);
+    }
+  });
+  wc.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+/** Electron has no default context menu: images (copy / save) and text fields (cut, copy, paste). */
+function installContextMenu(wc: Electron.WebContents): void {
+  wc.on('context-menu', (_e, params) => {
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (params.mediaType === 'image' && params.srcURL) {
+      items.push(
+        { label: 'Copy Image', click: () => wc.copyImageAt(params.x, params.y) },
+        { label: 'Save Image As…', click: () => wc.downloadURL(params.srcURL) },
+      );
+    } else if (params.isEditable) {
+      items.push(
+        { role: 'cut', enabled: params.editFlags.canCut },
+        { role: 'copy', enabled: params.editFlags.canCopy },
+        { role: 'paste', enabled: params.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll' },
+      );
+    } else if (params.selectionText) {
+      items.push({ role: 'copy' }, { type: 'separator' }, { role: 'selectAll' });
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup();
+  });
+}

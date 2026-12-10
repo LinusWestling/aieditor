@@ -2,8 +2,7 @@
 // Covers the §W2 done list: prompt, streaming, tool calls, real edits, permission allow/deny in all
 // four modes, a sub-agent, cancel, resume, crash, expired login, rate limit (+ quota).
 import { execFileSync } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { cp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -15,7 +14,7 @@ import type {
   SessionState,
 } from '@aieditor/shared';
 import { BACKEND_PROVIDER } from '@aieditor/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { AcpBackend } from '../src/modules/agents/acp/backend.ts';
@@ -23,6 +22,8 @@ import { ACP_PROFILES } from '../src/modules/agents/acp/profiles.ts';
 import { MOCK_AGENT_ENTRY, resolveLaunch } from '../src/modules/agents/launch.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
+import { eventually } from './support/eventually.ts';
+import { tempDir } from './support/tmp.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const log = createLogger('test', true);
@@ -30,12 +31,11 @@ type AcpBackendId = keyof typeof ACP_PROFILES;
 
 let seed = '';
 beforeAll(async () => {
-  seed = await mkdtemp(path.join(os.tmpdir(), 'w2-mock-seed-'));
+  seed = await tempDir('w2-mock-seed-');
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/qa-seed.mjs'), '--out', seed], {
     stdio: 'ignore',
   });
 }, 60_000);
-afterAll(() => rm(seed, { recursive: true, force: true }));
 
 interface Rig {
   reg: LiveSessionRegistry;
@@ -55,10 +55,10 @@ afterEach(async () => {
 async function rig(
   opts: { speed?: string; env?: Record<string, string>; dataDir?: string; stateDir?: string } = {},
 ) {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'w2-mock-repo-'));
+  const cwd = await tempDir('w2-mock-repo-');
   await cp(path.join(seed, 'tide-table'), cwd, { recursive: true });
-  const dataDir = opts.dataDir ?? (await mkdtemp(path.join(os.tmpdir(), 'w2-mock-data-')));
-  const stateDir = opts.stateDir ?? (await mkdtemp(path.join(os.tmpdir(), 'w2-mock-state-')));
+  const dataDir = opts.dataDir ?? (await tempDir('w2-mock-data-'));
+  const stateDir = opts.stateDir ?? (await tempDir('w2-mock-state-'));
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
@@ -276,6 +276,28 @@ describe('W2 × W0 mock personas', () => {
     await settle(300);
     await until(r.reg, id, ['idle']);
     await expect(r.reg.unsent(id, last().id, 'discard')).rejects.toThrow(/already sent/);
+  }, 40_000);
+
+  it('Stop on a CLI that ignores the cancel: shut down after the grace period, the next message restarts it', async () => {
+    const r = await rig({ speed: '1', env: { MOCK_IGNORE_CANCEL: '1' } });
+    const id = await start(r, 'codex-acp', '#scenario:long-output', 'accept-edits');
+    // `running` is shown before the CLI is attached; wait until it is actually streaming the command.
+    await eventually(() => tools(r.reg.items(id)).some((c) => c.status === 'running' && c.output), {
+      timeoutMs: 15_000,
+      what: 'streaming command output',
+    });
+    await r.reg.cancel(id);
+    expect(r.reg.get(id)?.statusLine).toBe('stopping');
+    await r.reg.cancel(id);
+    await until(r.reg, id, ['idle']);
+    expect(systems(r.reg.items(id), 'stopped')).toHaveLength(1);
+    expect(systems(r.reg.items(id), 'stop-forced')).toHaveLength(1);
+    const before = agentText(r.reg.items(id));
+    await r.reg.prompt(id, '#scenario:chat hello again', 'desktop');
+    await eventually(() => r.reg.get(id)?.state === 'idle' && agentText(r.reg.items(id)) !== before, {
+      timeoutMs: 15_000,
+      what: 'a reply from the restarted CLI',
+    });
   }, 40_000);
 
   it('claude + codex: nested sub-agent gets its own child session and transcript', async () => {

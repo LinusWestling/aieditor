@@ -1,5 +1,5 @@
+import { Modal } from '../../design/Modal.tsx';
 import { hint } from '../../state/desktop.ts';
-import { Modal } from './Modal.tsx';
 
 const ROWS: Array<[string, string]> = [
   ['J / K  or  ↓ / ↑', 'Next / previous file'],
@@ -23,12 +23,10 @@ const ROWS: Array<[string, string]> = [
 export function ShortcutsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Keyboard shortcuts" glyph="cmd" width={480} onClose={onClose} closeButton>
-      <div className="stack" style={{ gap: 'var(--s2)' }} data-testid="shortcuts">
+      <div className="stack" data-testid="shortcuts">
         {ROWS.map(([k, d]) => (
-          <div key={k} className="row" style={{ gap: 'var(--s3)' }}>
-            <span className="kbd" style={{ minWidth: 120, justifyContent: 'center', whiteSpace: 'nowrap' }}>
-              {k}
-            </span>
+          <div key={k} className="row gap-3">
+            <span className="kbd review-key">{k}</span>
             <span className="sm t2">{d}</span>
           </div>
         ))}
