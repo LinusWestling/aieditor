@@ -5,17 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { APP_NAME } from '@aieditor/shared';
 import type { Persona } from '../personas.ts';
-import { initialUsage, type UsageState } from './usage.ts';
-
-export interface McpServerSpec {
-  name: string;
-  command?: string;
-  args?: string[];
-  env?: { name: string; value: string }[];
-  type?: 'http' | 'sse' | 'stdio';
-  url?: string;
-  headers?: { name: string; value: string }[];
-}
+import type { McpServerSpec } from '../scenario/mcpClient.ts';
+import { initialUsage, type UsageState } from '../scenario/usage.ts';
 
 export interface SessionRecord {
   id: string;
