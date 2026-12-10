@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { APP_ENV_PREFIX, APP_NAME, HUB_MCP_NAME } from '@aieditor/shared';
-import { claudeStatusLineSetting } from '../../usage/claude-statusline.ts';
+import { claudeStatusLineSetting } from '../../usage/index.ts';
 import type { HubLaunch } from '../backend.ts';
 
 /**
