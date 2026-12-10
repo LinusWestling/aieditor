@@ -1,42 +1,14 @@
-import type { ChatItem, SessionSummary, SpawnRequest } from '@aieditor/shared';
-import { useEffect, useMemo, useState } from 'react';
-import { useEvent, useRpc } from '../../../api/hooks.ts';
+import type { ChatItem, SessionSummary } from '@aieditor/shared';
+import { useMemo } from 'react';
+import { useSessions } from '../../../domains/sessions/data.ts';
 
-/** Open spawn approval requests (ag-spawn), live: added on `hub.spawnRequested`, removed on `hub.spawnResolved`. */
-export function useSpawnRequests(parentSessionId?: string): SpawnRequest[] {
-  const rpc = useRpc('hub.spawn.list', {});
-  const [reqs, setReqs] = useState<SpawnRequest[]>([]);
-  useEffect(() => {
-    if (rpc.data) setReqs(rpc.data);
-  }, [rpc.data]);
-  useEvent('hub.spawnRequested', (r) =>
-    setReqs((cur) =>
-      cur.some((x) => x.id === r.id) ? cur.map((x) => (x.id === r.id ? r : x)) : [...cur, r],
-    ),
-  );
-  useEvent('hub.spawnResolved', (r) => setReqs((cur) => cur.filter((x) => x.id !== r.requestId)));
-  return useMemo(
-    () => (parentSessionId ? reqs.filter((r) => r.parentSessionId === parentSessionId) : reqs),
-    [reqs, parentSessionId],
-  );
-}
+/** Open spawn approval requests (ag-spawn), live. Moved to the sessions domain; re-exported here. */
+export { useSpawnRequests } from '../../../domains/sessions/data.ts';
 
-/** Sessions of a repo, kept live from session events. */
+/** Sessions of a repo, kept live from session events (none without a repo). */
 export function useRepoSessions(repoId: string | undefined): SessionSummary[] {
-  const rpc = useRpc('session.list', repoId ? { repoId } : null);
-  const [list, setList] = useState<SessionSummary[]>([]);
-  useEffect(() => {
-    if (rpc.data) setList(rpc.data);
-  }, [rpc.data]);
-  const upsert = (s: SessionSummary) =>
-    s.repoId === repoId &&
-    setList((cur) =>
-      cur.some((x) => x.id === s.id) ? cur.map((x) => (x.id === s.id ? s : x)) : [...cur, s],
-    );
-  useEvent('session.created', upsert);
-  useEvent('session.updated', upsert);
-  useEvent('session.removed', ({ sessionId }) => setList((cur) => cur.filter((x) => x.id !== sessionId)));
-  return list;
+  const { list } = useSessions();
+  return useMemo(() => (repoId ? list.filter((s) => s.repoId === repoId) : []), [list, repoId]);
 }
 
 const LIVE = new Set(['starting', 'running', 'waiting', 'idle']);
