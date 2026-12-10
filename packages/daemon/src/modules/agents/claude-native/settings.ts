@@ -138,6 +138,35 @@ export async function writeSessionFiles(
   return { dir, settings: s, mcp: m, remove: () => rm(dir, { recursive: true, force: true }) };
 }
 
+/** One native session's settings (hooks, W7 status line) and hub MCP config, in `<stateDir>/<sessionId>`. */
+export function prepareSessionFiles(o: {
+  hookUrl: string;
+  relayScript: string;
+  stateDir: string;
+  sessionId: string;
+  cwd: string;
+  /** The daemon's data dir; without it no status line. */
+  dataDir?: string;
+  hub?: HubLaunch | null;
+}): Promise<SessionFiles> {
+  const relay = relayRuntime(o.relayScript);
+  const settings = buildSettings({
+    hookUrl: o.hookUrl,
+    relay,
+    hub: !!o.hub,
+    // W7: Claude's status-line JSON (5h/7d windows, context) → the usage strip. The shim
+    // chains the user's own statusLine read-only, so their terminal footer stays theirs (D34).
+    ...(o.dataDir
+      ? { statusLine: statusLineFor(relay, { sessionId: o.sessionId, dataDir: o.dataDir, cwd: o.cwd }) }
+      : {}),
+  });
+  return writeSessionFiles(
+    path.join(o.stateDir, o.sessionId),
+    settings,
+    o.hub ? buildMcpConfig(o.hub) : null,
+  );
+}
+
 /**
  * The relay run by command hooks. `post`: forwards the hook payload on stdin to the daemon and
  * prints nothing (SessionStart stdout would become model context). `rewake`: long-polls the
