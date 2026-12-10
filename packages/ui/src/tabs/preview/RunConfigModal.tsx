@@ -3,12 +3,7 @@ import { useState } from 'react';
 import { IconButton, Toggle } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Modal } from '../../design/Modal.tsx';
-
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'dev';
+import { addRow, patchRow, removeRow, toConfigs, toRows } from './runConfigRows.ts';
 
 /** pv-dev-config: edit `.<APP_NAME>/run.json`. Env vars and cwd are preserved as-is. */
 export function RunConfigModal({
@@ -22,20 +17,12 @@ export function RunConfigModal({
   onClose: () => void;
   canSave: boolean;
 }) {
-  const [rows, setRows] = useState<DevServerConfig[]>(initial.length ? initial : []);
-  const set = (i: number, patch: Partial<DevServerConfig>) =>
-    setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  const valid = rows.every((r) => r.name.trim() && r.command.trim() && r.port >= 1 && r.port <= 65535);
-  const save = () => {
-    const used = new Set<string>();
-    const out = rows.map((r) => {
-      let id = r.id || slug(r.name);
-      while (used.has(id)) id = `${id}-2`;
-      used.add(id);
-      return { ...r, id, name: r.name.trim(), command: r.command.trim() };
-    });
-    onSave(out);
-  };
+  const [rows, setRows] = useState(() => toRows(initial));
+  const set = (key: number, patch: Partial<DevServerConfig>) => setRows((r) => patchRow(r, key, patch));
+  const valid = rows.every(
+    ({ cfg: r }) => r.name.trim() && r.command.trim() && r.port >= 1 && r.port <= 65535,
+  );
+  const save = () => onSave(toConfigs(rows));
   return (
     <Modal
       title={
@@ -68,14 +55,13 @@ export function RunConfigModal({
         <span>Phone</span>
         <span />
       </div>
-      {rows.map((r, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: rows are edited positionally
-        <div key={i} className="pv-runcfg">
+      {rows.map(({ key, cfg: r }) => (
+        <div key={key} className="pv-runcfg">
           <label className="in">
             <input
               className="bare grow"
               value={r.name}
-              onChange={(e) => set(i, { name: e.target.value })}
+              onChange={(e) => set(key, { name: e.target.value })}
               aria-label="Name"
             />
           </label>
@@ -83,7 +69,7 @@ export function RunConfigModal({
             <input
               className="bare grow"
               value={r.command}
-              onChange={(e) => set(i, { command: e.target.value })}
+              onChange={(e) => set(key, { command: e.target.value })}
               aria-label="Command"
             />
           </label>
@@ -92,17 +78,17 @@ export function RunConfigModal({
               className="bare grow"
               value={r.port || ''}
               inputMode="numeric"
-              onChange={(e) => set(i, { port: Number(e.target.value.replace(/\D/g, '')) })}
+              onChange={(e) => set(key, { port: Number(e.target.value.replace(/\D/g, '')) })}
               aria-label="Port"
             />
           </label>
-          <Toggle on={!!r.phone} onChange={(phone) => set(i, { phone })} label="Phone" />
+          <Toggle on={!!r.phone} onChange={(phone) => set(key, { phone })} label="Phone" />
           <IconButton
             icon="trash"
             label="Remove"
             size="s"
             ghost
-            onClick={() => setRows((x) => x.filter((_, j) => j !== i))}
+            onClick={() => setRows((x) => removeRow(x, key))}
           />
         </div>
       ))}
@@ -110,7 +96,7 @@ export function RunConfigModal({
         <button
           type="button"
           className="btn sm ghost"
-          onClick={() => setRows((r) => [...r, { id: '', name: '', command: '', port: 3000 }])}
+          onClick={() => setRows((r) => addRow(r, { id: '', name: '', command: '', port: 3000 }))}
         >
           <Icon name="plus" size="s" />
           Add configuration

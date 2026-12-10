@@ -68,10 +68,15 @@ export function DevServerPane() {
   useEffect(() => {
     setLogFrom(0);
     if (!cfg || !repo) return setLogs('');
+    // A previous config's tail landing after the switch must not become this config's log text.
+    let live = true;
     api.call('devserver.logs', { repoId, configId: cfg.id, tail: 500 }).then(
-      (t) => setLogs(t),
-      () => setLogs(''),
+      (t) => live && setLogs(t),
+      () => live && setLogs(''),
     );
+    return () => {
+      live = false;
+    };
   }, [api, repoId, cfg?.id]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow the tail when logs grow
   useEffect(() => {

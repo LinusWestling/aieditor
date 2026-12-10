@@ -18,6 +18,10 @@ button.it {
   border: 0;
   margin: 0;
 }
+/* The reset above (element + class) outranks `.acc`: keep the accent on accent links ("↑ parent", sub-agents). */
+button.ag-link.acc {
+  color: var(--ac-text);
+}
 button.ses,
 button.mi,
 button.it {

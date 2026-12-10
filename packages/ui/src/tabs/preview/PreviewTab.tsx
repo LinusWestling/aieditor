@@ -16,6 +16,7 @@ import {
 } from '../../state/previewLink.ts';
 import { FileTree, indent, onTreeKeys } from '../review/FileTree.tsx';
 import './preview.css';
+import { baseName } from '../../domains/git/logic.ts';
 import { DevServerPane } from './DevServerPane.tsx';
 import { FileViewer } from './FileViewer.tsx';
 import { OutputsFeed } from './OutputsFeed.tsx';
@@ -188,7 +189,7 @@ export function PreviewTab() {
                   data-tree-parent={t.parent ?? undefined}
                 >
                   <Icon name={KIND_ICON[i.kind] ?? 'file'} size="s" />
-                  <span className="nm">{i.path.split('/').pop()}</span>
+                  <span className="nm">{baseName(i.path)}</span>
                   <span className="t3 xs">{KIND_TAG(i.path)}</span>
                 </div>
               )}
