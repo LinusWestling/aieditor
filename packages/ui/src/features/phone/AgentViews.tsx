@@ -15,6 +15,11 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import {
+  PermissionButtons,
+  usePermissionAnswer,
+} from '../../domains/sessions/components/PermissionButtons.tsx';
+import { treeOrder } from '../../domains/sessions/logic.ts';
 import { useApp } from '../../state/app.tsx';
 import { groupArchived } from '../../tabs/agent/archive.ts';
 import { draftProvider } from '../../tabs/agent/DraftChat.tsx';
@@ -33,23 +38,8 @@ import type { PhoneNav } from './PhoneMain.tsx';
 /* ---------------- ph-sessions ---------------- */
 
 /** Depth-first rows of a session forest; a session whose parent is not in the list is a root. */
-function treeRows(list: SessionSummary[]): Array<[SessionSummary, number]> {
-  const m = new Map<string | undefined, SessionSummary[]>();
-  const ids = new Set(list.map((s) => s.id));
-  for (const s of list) {
-    const k = s.parentId && ids.has(s.parentId) ? s.parentId : undefined;
-    m.set(k, [...(m.get(k) ?? []), s]);
-  }
-  const rows: Array<[SessionSummary, number]> = [];
-  const walk = (parent: string | undefined, depth: number) => {
-    for (const s of m.get(parent) ?? []) {
-      rows.push([s, depth]);
-      walk(s.id, depth + 1);
-    }
-  };
-  walk(undefined, 0);
-  return rows;
-}
+const treeRows = (list: SessionSummary[]): Array<[SessionSummary, number]> =>
+  treeOrder(list).map(({ s, depth }) => [s, depth]);
 
 export function SessionList({
   sessions,
@@ -414,19 +404,7 @@ function Item({
 }
 
 function AskCard({ p }: { p: PermissionRequest }) {
-  const { api, toast } = useApp();
-  const [busy, setBusy] = useState(false);
-  const answer = async (optionId: string) => {
-    setBusy(true);
-    try {
-      await api.call('permission.respond', { requestId: p.id, optionId });
-    } catch (e) {
-      toast((e as Error).message, 'error');
-      setBusy(false);
-    }
-  };
-  const order = ['allow_once', 'allow_always', 'reject_once', 'reject_always'];
-  const opts = [...p.options].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  const { answer, busy } = usePermissionAnswer(p);
   return (
     <div className="tc ask" data-testid="ph-ask">
       <div className="h">
@@ -449,23 +427,7 @@ function AskCard({ p }: { p: PermissionRequest }) {
       {p.detail.paths?.length ? <div className="cmd nop">{p.detail.paths.join('\n')}</div> : null}
       <div className="bd stack" style={{ borderTop: 0, gap: 'var(--s2)' }}>
         {p.detail.cwd && <div className="t3 xs">in {p.detail.cwd.split('/').slice(-2).join('/')}</div>}
-        {opts.map((o, i) => (
-          <button
-            type="button"
-            key={o.id}
-            disabled={busy}
-            className={`btn lg block${o.kind.startsWith('reject') ? ' ghost' : i === 0 ? ' pri' : ''}`}
-            onClick={() => answer(o.id)}
-          >
-            {o.kind === 'allow_once'
-              ? 'Allow once'
-              : o.kind === 'allow_always' && p.detail.command
-                ? `Allow “${p.detail.command.split(/\s+/).slice(0, 2).join(' ')}” this session`
-                : o.kind === 'reject_once'
-                  ? 'Deny'
-                  : o.label}
-          </button>
-        ))}
+        <PermissionButtons req={p} answer={answer} busy={busy} layout="stack" />
       </div>
     </div>
   );

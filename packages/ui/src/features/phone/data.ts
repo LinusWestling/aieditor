@@ -14,6 +14,11 @@ import {
   useSpawnRequests,
   useTranscript,
 } from '../../domains/sessions/data.ts';
+import {
+  MODES as DOMAIN_MODES,
+  stateDot as domainStateDot,
+  MODE_ORDER,
+} from '../../domains/sessions/logic.ts';
 import { useSettings as useDomainSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
 
@@ -56,27 +61,16 @@ export function useUsage(): ProviderUsage[] {
   return list;
 }
 
-export const MODES: Record<ApprovalMode, [icon: string, label: string, help: string, chip: string]> = {
-  ask: ['shield', 'Ask all', 'Asks before every edit, command and fetch', 'Ask'],
-  'accept-edits': [
-    'edit',
-    'Accept edits',
-    'Edits apply (revertible). Commands, network and anything outside the repo ask',
-    'Edits',
-  ],
-  plan: ['read', 'Plan', 'Reads and proposes a plan. Changes nothing', 'Plan'],
-  yolo: ['bolt', 'Yolo', 'No prompts at all: edits, commands, network', 'Yolo'],
-};
+/** The domain's MODES as the phone's tuples: [icon, label, help, chip]. */
+export const MODES = Object.fromEntries(
+  MODE_ORDER.map((m) => [
+    m,
+    [DOMAIN_MODES[m].icon, DOMAIN_MODES[m].label, DOMAIN_MODES[m].desc, DOMAIN_MODES[m].short],
+  ]),
+) as Record<ApprovalMode, [icon: string, label: string, help: string, chip: string]>;
 
+/** The domain's stateDot; the phone shows a stopped session as idle (the desktop shows it as done). */
 export const stateDot = (s: SessionState, waiting: boolean): string =>
-  waiting || s === 'waiting'
-    ? 'wait'
-    : s === 'running' || s === 'starting'
-      ? 'run'
-      : s === 'done'
-        ? 'done'
-        : s === 'error'
-          ? 'err'
-          : 'idle';
+  s === 'stopped' && !waiting ? 'idle' : domainStateDot(s, waiting);
 
 export const shortPath = (p: string): string => p.split('/').slice(-2).join('/');

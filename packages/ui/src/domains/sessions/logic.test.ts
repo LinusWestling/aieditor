@@ -1,0 +1,250 @@
+import type {
+  ChatItem,
+  FileChange,
+  PermissionRequest,
+  SessionSummary,
+  ToolCall,
+  ToolStatus,
+} from '@aieditor/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  changedFilesTotals,
+  failedPrompt,
+  limitCountdown,
+  MODE_ORDER,
+  MODES,
+  permissionActions,
+  sessionChangedFiles,
+  stateDot,
+  toolCalls,
+  toolMeta,
+  treeOrder,
+  worktreeLabel,
+  yoloSpans,
+} from './logic.ts';
+
+const ses = (id: string, createdAt: string, parentId?: string) =>
+  ({ id, createdAt, ...(parentId ? { parentId } : {}) }) as SessionSummary;
+
+const change = (path: string, a: number, d: number, extra: Partial<FileChange> = {}): FileChange => ({
+  path,
+  additions: a,
+  deletions: d,
+  revertible: true,
+  ...extra,
+});
+
+const tool = (id: string, status: ToolStatus, changes: FileChange[] = [], kind = 'edit'): ToolCall =>
+  ({
+    id,
+    sessionId: 's',
+    kind,
+    title: id,
+    status,
+    changes,
+    startedAt: '2026-01-01T00:00:00Z',
+  }) as ToolCall;
+
+const item = (t: ToolCall): ChatItem => ({ kind: 'tool', id: t.id, toolCall: t }) as ChatItem;
+const sys = (id: string, extra: Record<string, unknown>): ChatItem =>
+  ({ kind: 'system', id, level: 'info', text: id, ...extra }) as ChatItem;
+const user = (id: string, extra: Record<string, unknown> = {}): ChatItem =>
+  ({ kind: 'user', id, text: `prompt ${id}`, ...extra }) as ChatItem;
+
+describe('stateDot', () => {
+  it('maps states and lets a pending permission win', () => {
+    expect(stateDot('running')).toBe('run');
+    expect(stateDot('starting')).toBe('run');
+    expect(stateDot('stopped')).toBe('done');
+    expect(stateDot('error')).toBe('err');
+    expect(stateDot('idle', true)).toBe('wait');
+  });
+});
+
+describe('treeOrder', () => {
+  it('orders roots by creation, children right after their parent; orphans are roots', () => {
+    const list = [
+      ses('c', '3', 'a'),
+      ses('b', '2'),
+      ses('a', '1'),
+      ses('d', '4', 'c'),
+      ses('o', '0', 'gone'),
+    ];
+    expect(treeOrder(list).map(({ s, depth }) => `${s.id}${depth}`)).toEqual(['o0', 'a0', 'c1', 'd2', 'b0']);
+  });
+});
+
+describe('MODES', () => {
+  it('has one entry per mode in display order', () => {
+    expect(MODE_ORDER).toEqual(Object.keys(MODES));
+    expect(MODES.plan.short).toBe('Plan');
+  });
+});
+
+describe('worktreeLabel', () => {
+  it('names a worktree by everything after the .wt folder, on either separator', () => {
+    expect(worktreeLabel('/r/app.wt/feat')).toBe('wt/feat');
+    expect(worktreeLabel('C:\\r\\app.wt\\feat\\x')).toBe('wt/feat/x');
+    expect(worktreeLabel('/r/app.wt/feat', '/r/app')).toBe('wt/feat');
+  });
+  it('calls the repository itself, or an unknown path without a repo, the main checkout', () => {
+    expect(worktreeLabel('/r/app', '/r/app/')).toBe('main checkout');
+    expect(worktreeLabel('C:\\r\\app', 'C:/r/app')).toBe('main checkout');
+    expect(worktreeLabel('/r/app')).toBe('main checkout');
+  });
+  it('names another checkout of a known repo by its last segment', () => {
+    expect(worktreeLabel('/elsewhere/feat', '/r/app')).toBe('wt/feat');
+  });
+});
+
+describe('sessionChangedFiles', () => {
+  it('counts only completed edits', () => {
+    const files = sessionChangedFiles([
+      tool('1', 'completed', [change('a.ts', 3, 1)]),
+      tool('2', 'awaiting-permission', [change('b.ts', 5, 0)]),
+      tool('3', 'pending', [change('c.ts', 5, 0)]),
+      tool('4', 'failed', [change('d.ts', 5, 0)]),
+      tool('5', 'running', [change('e.ts', 5, 0)]),
+      tool('6', 'completed', [change('a.ts', 2, 2)]),
+    ]);
+    expect(files).toEqual([{ path: 'a.ts', additions: 5, deletions: 3, added: false, reverted: false }]);
+  });
+  it('keeps a fully reverted file with zero lines, and marks new files', () => {
+    const files = sessionChangedFiles([
+      tool('1', 'completed', [change('a.ts', 3, 1, { reverted: true, revertible: false, patch: 'x' })]),
+      tool('2', 'completed', [change('n.ts', 4, 0, { patch: '--- /dev/null\n+++ b/n.ts\n' })]),
+      tool('3', 'completed', [change('m.ts', 1, 0, { reverted: true }), change('m.ts', 2, 0)]),
+    ]);
+    expect(files).toEqual([
+      { path: 'a.ts', additions: 0, deletions: 0, added: false, reverted: true },
+      { path: 'n.ts', additions: 4, deletions: 0, added: true, reverted: false },
+      { path: 'm.ts', additions: 2, deletions: 0, added: false, reverted: false },
+    ]);
+  });
+  it('does not take a non-revertible change with a patch for a reverted one', () => {
+    const files = sessionChangedFiles([
+      tool('1', 'completed', [change('/out/a.ts', 2, 0, { revertible: false, patch: 'p' })]),
+    ]);
+    expect(files[0]?.reverted).toBe(false);
+    expect(files[0]?.additions).toBe(2);
+  });
+  it('skips zero-line changes and totals the live files for the pill', () => {
+    const files = sessionChangedFiles([
+      tool('1', 'completed', [change('z.ts', 0, 0), change('a.ts', 3, 1)]),
+      tool('2', 'completed', [change('r.ts', 9, 9, { reverted: true })]),
+    ]);
+    expect(changedFilesTotals(files)).toEqual({ n: 1, a: 3, d: 1, paths: ['a.ts'] });
+  });
+  it('reads tool calls out of a transcript', () => {
+    const t = tool('1', 'completed', [change('a.ts', 1, 0)]);
+    expect(toolCalls([user('u'), item(t)])).toEqual([t]);
+  });
+});
+
+describe('yoloSpans', () => {
+  it('marks risky tools between yolo-on and yolo-off', () => {
+    const items = [
+      item(tool('before', 'completed', [], 'execute')),
+      sys('on', { code: 'yolo-on' }),
+      item(tool('run', 'completed', [], 'execute')),
+      item(tool('read', 'completed', [], 'read')),
+      sys('off', { code: 'yolo-off' }),
+      item(tool('after', 'completed', [], 'fetch')),
+    ];
+    expect([...yoloSpans(items)]).toEqual(['run']);
+  });
+});
+
+describe('failedPrompt', () => {
+  it('offers the undelivered prompt again', () => {
+    const items = [user('u1'), sys('e', { code: 'prompt-not-sent', level: 'error', text: 'gate closed' })];
+    expect(failedPrompt(items)).toEqual({ id: 'e', text: 'gate closed', prompt: 'prompt u1' });
+  });
+  it('does not offer a not-sent or image prompt again', () => {
+    const err = sys('e', { code: 'prompt-not-sent', level: 'error', text: 'x' });
+    expect(failedPrompt([user('u', { delivery: 'not-sent' }), err])).toEqual({ id: 'e', text: 'x' });
+    expect(failedPrompt([user('u', { images: [{}] }), err])).toEqual({ id: 'e', text: 'x' });
+  });
+  it('shows the latest error since the last prompt, and nothing before it', () => {
+    const err = (id: string) => sys(id, { level: 'error' });
+    expect(failedPrompt([user('u'), err('e1'), sys('i', {}), err('e2')])).toEqual({ id: 'e2', text: 'e2' });
+    expect(failedPrompt([err('old'), user('u')])).toBeNull();
+  });
+});
+
+describe('toolMeta', () => {
+  it('gives label, icon, summed lines and a short status', () => {
+    const t = tool('1', 'awaiting-permission', [change('a', 2, 1), change('b', 3, 0)], 'execute');
+    expect(toolMeta(t)).toEqual({
+      kind: 'execute',
+      label: 'shell',
+      icon: 'term',
+      add: 5,
+      del: 1,
+      statusText: 'needs you',
+    });
+    expect(toolMeta(tool('2', 'failed', [], 'weird'))).toMatchObject({ kind: 'other', label: 'tool' });
+    expect(toolMeta(tool('3', 'completed')).statusText).toBe('');
+  });
+});
+
+describe('limitCountdown', () => {
+  it('counts down to the reset, without an hours field under an hour', () => {
+    const now = Date.parse('2026-01-01T10:00:00Z');
+    expect(limitCountdown('2026-01-01T10:42:10Z', now)).toBe('42:10');
+    expect(limitCountdown('2026-01-01T11:42:10Z', now)).toBe('01:42:10');
+    expect(limitCountdown('2026-01-01T09:00:00Z', now)).toBe('00:00');
+    expect(limitCountdown(undefined, now)).toBeNull();
+  });
+});
+
+describe('permissionActions', () => {
+  const opt = (kind: string, label = kind) => ({ id: kind, kind, label });
+  const req = (options: ReturnType<typeof opt>[], detail: PermissionRequest['detail'] = {}) =>
+    ({ id: 'r', kind: 'shell', title: 't', options, detail }) as unknown as PermissionRequest;
+  const view = (r: PermissionRequest) =>
+    permissionActions(r).actions.map((a) => `${a.side}:${a.label}${a.primary ? '*' : ''}${a.key ?? ''}`);
+
+  it('orders allow once, allow this session, other options, then deny, with the command in the label', () => {
+    const r = req(
+      [opt('reject_always', 'Never'), opt('reject_once'), opt('allow_always'), opt('allow_once')],
+      { command: 'npm run build --watch' },
+    );
+    expect(view(r)).toEqual([
+      'allow:Allow once*⌘⏎',
+      'allow:Allow “npm run” this session',
+      'allow:Never',
+      'deny:Deny⌘⌫',
+    ]);
+    expect(permissionActions(r)).toMatchObject({
+      plan: false,
+      allowKey: 'allow_once',
+      denyKey: 'reject_once',
+    });
+  });
+
+  it('falls back to reject_always for Deny and to the option label without a command', () => {
+    const r = req([opt('allow_always', 'Always allow'), opt('reject_always')]);
+    expect(view(r)).toEqual(['allow:Always allow', 'deny:Deny⌘⌫']);
+    expect(permissionActions(r).actions.at(-1)?.denyOnce).toBe(true);
+  });
+
+  it('keeps the CLI wording for plan approval, yes options first and no options quiet', () => {
+    const r = req(
+      [
+        opt('allow_always', 'Yes, and auto-accept edits'),
+        opt('allow_once', 'Yes, and manually approve edits'),
+        opt('reject_once', 'No, keep planning'),
+      ],
+      { tool: 'switch_mode' },
+    );
+    const { plan, actions } = permissionActions(r);
+    expect(plan).toBe(true);
+    expect(view(r)).toEqual([
+      'allow:Yes, and auto-accept edits*⌘⏎',
+      'allow:Yes, and manually approve edits',
+      'deny:No, keep planning',
+    ]);
+    expect(actions.at(-1)?.quiet).toBe(true);
+  });
+});

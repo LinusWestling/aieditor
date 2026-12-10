@@ -29,6 +29,31 @@ export function fmtReset(iso: string | undefined, now = new Date()): string {
   return d.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 }
 
+/** Session window first, then weekly, then whatever else the CLI reports; nothing is invented. */
+export function orderWindows(windows: UsageWindow[]): UsageWindow[] {
+  const rank = (w: UsageWindow) => (w.id === 'session' ? 0 : w.id === 'weekly' ? 1 : 2);
+  return [...windows].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Reset time with its weekday: "14:30" when it resets today, else "Fri 14:30"; empty when not reported or
+ * unparsable. (fmtReset is the strip's shorter form: a weekday alone, or a date.)
+ */
+export function fmtResetAt(iso: string | undefined, now: Date = new Date()): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return time;
+  return `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+}
+
+/** `fmtResetAt` with the reset mark: "↻ 14:30", "↻ Fri 14:30", or empty. */
+export function resetLabel(iso: string | undefined, now: Date = new Date()): string {
+  const at = fmtResetAt(iso, now);
+  return at ? `↻ ${at}` : '';
+}
+
 /** Countdown "1:42:10" (or "42:10" under an hour). Negative → "0:00". */
 export function fmtCountdown(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
