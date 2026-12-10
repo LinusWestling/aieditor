@@ -1,92 +1,47 @@
 import type {
   ApprovalMode,
   ChatItem,
-  PermissionRequest,
   ProviderUsage,
   SessionState,
   SessionSummary,
   Settings,
-  SpawnRequest,
 } from '@aieditor/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
+import {
+  useSessions as useAllSessions,
+  usePermissions,
+  useSpawnRequests,
+  useTranscript,
+} from '../../domains/sessions/data.ts';
+import { useSettings as useDomainSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
 
-/** Live data for the phone views: RPC once, then events. */
+/** Live data for the phone views: thin wrappers over the domain stores (domains/<domain>/data.ts). */
 
+/** Sessions of the open repository (all of them without one), oldest first. */
 export function useSessions(): { list: SessionSummary[]; reload: () => void } {
   const { repo } = useApp();
-  const rpc = useRpc('session.list', repo ? { repoId: repo.id } : {});
-  const [list, setList] = useState<SessionSummary[]>([]);
-  useEffect(() => {
-    if (rpc.data) setList(rpc.data);
-  }, [rpc.data]);
-  const upsert = (s: SessionSummary) => {
-    if (repo && s.repoId !== repo.id) return;
-    setList((cur) =>
-      [s, ...cur.filter((x) => x.id !== s.id)].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    );
-  };
-  useEvent('session.created', upsert);
-  useEvent('session.updated', upsert);
-  useEvent('session.removed', (r) => setList((cur) => cur.filter((x) => x.id !== r.sessionId)));
-  return { list, reload: rpc.reload };
+  const { list: all, reload } = useAllSessions();
+  const repoId = repo?.id;
+  const list = useMemo(() => (repoId ? all.filter((s) => s.repoId === repoId) : all), [all, repoId]);
+  return { list, reload: () => void reload().catch(() => {}) };
 }
 
-export function usePermissions(): PermissionRequest[] {
-  const rpc = useRpc('permission.list', {});
-  const [list, setList] = useState<PermissionRequest[]>([]);
-  useEffect(() => {
-    if (rpc.data) setList(rpc.data);
-  }, [rpc.data]);
-  useEvent('permission.requested', (p) => setList((cur) => [...cur.filter((x) => x.id !== p.id), p]));
-  useEvent('permission.resolved', (r) => setList((cur) => cur.filter((x) => x.id !== r.requestId)));
-  return list;
-}
+export { usePermissions };
 
-export function useSpawns(): SpawnRequest[] {
-  const rpc = useRpc('hub.spawn.list', {});
-  const [list, setList] = useState<SpawnRequest[]>([]);
-  useEffect(() => {
-    if (rpc.data) setList(rpc.data);
-  }, [rpc.data]);
-  useEvent('hub.spawnRequested', (p) => setList((cur) => [...cur.filter((x) => x.id !== p.id), p]));
-  useEvent('hub.spawnResolved', (r) => setList((cur) => cur.filter((x) => x.id !== r.requestId)));
-  return list;
-}
+export const useSpawns = () => useSpawnRequests();
 
 export function useSession(id: string): { summary: SessionSummary | null; items: ChatItem[]; error?: Error } {
-  const rpc = useRpc('session.get', { sessionId: id });
-  const [summary, setSummary] = useState<SessionSummary | null>(null);
-  const [items, setItems] = useState<ChatItem[]>([]);
-  useEffect(() => {
-    if (!rpc.data) return;
-    setSummary(rpc.data.summary);
-    setItems(rpc.data.items);
-  }, [rpc.data]);
-  useEvent('session.updated', (s) => s.id === id && setSummary(s));
-  useEvent('session.item', (e) => {
-    if (e.sessionId !== id) return;
-    setItems((cur) => {
-      const i = cur.findIndex((x) => x.id === e.item.id);
-      if (i < 0) return [...cur, e.item];
-      const next = cur.slice();
-      next[i] = e.item;
-      return next;
-    });
-  });
-  return { summary, items, error: rpc.error };
+  const { items, error } = useTranscript(id);
+  const { list } = useAllSessions();
+  const summary = useMemo(() => list.find((s) => s.id === id) ?? null, [list, id]);
+  return { summary, items, error: error ?? undefined };
 }
 
 /** The computer's settings (new-session defaults), kept live. */
 export function useSettings(): Settings | undefined {
-  const rpc = useRpc('settings.get', {});
-  const [settings, setSettings] = useState<Settings | undefined>();
-  useEffect(() => {
-    if (rpc.data) setSettings(rpc.data);
-  }, [rpc.data]);
-  useEvent('settings.changed', setSettings);
-  return settings;
+  return useDomainSettings().settings;
 }
 
 export function useUsage(): ProviderUsage[] {
