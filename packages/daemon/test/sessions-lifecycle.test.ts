@@ -1,0 +1,363 @@
+import { getEventListeners } from 'node:events';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { ChatItem, ModelOption } from '@aieditor/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger, type Logger } from '../src/core/log.ts';
+import type {
+  AgentBackend,
+  BackendSession,
+  BackendSink,
+  ErrorClass,
+  PromptImage,
+} from '../src/modules/agents/backend.ts';
+import { BackendCatalog } from '../src/modules/sessions/backendCatalog.ts';
+import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
+import { SettingsStore } from '../src/modules/settings/store.ts';
+import { eventually } from './support/eventually.ts';
+import { tempDir } from './support/tmp.ts';
+
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+const IMG = { mimeType: 'image/png' as const, data: PNG };
+
+type Reply = (text: string) => Promise<void>;
+
+/** One started CLI: records prompts and closes; each prompt answers with `reply` (default: done). */
+class FakeLive implements BackendSession {
+  closes = 0;
+  prompts: { text: string; from: string; images?: PromptImage[] }[] = [];
+  reply: Reply | undefined;
+  readonly sink: BackendSink;
+  constructor(sink: BackendSink) {
+    this.sink = sink;
+  }
+  prompt(text: string, from: 'desktop' | 'device', hooks?: { images?: PromptImage[] }): Promise<void> {
+    this.prompts.push({ text, from, ...(hooks?.images ? { images: hooks.images } : {}) });
+    return this.reply?.(text) ?? Promise.resolve();
+  }
+  async cancel() {}
+  async setMode() {}
+  async respond() {}
+  async deliverHubMessage() {}
+  async close() {
+    this.closes++;
+  }
+}
+
+/** A codex-acp stand-in whose next start waits until the test releases it (`hold`). */
+function fakeBackend() {
+  const lives: FakeLive[] = [];
+  let gate: { release: () => void; fail: (e: Error) => void } | undefined;
+  const backend: AgentBackend = {
+    id: 'codex-acp',
+    probe: async () => ({
+      backend: 'codex-acp',
+      provider: 'codex',
+      installed: true,
+      login: { status: 'signed-in', method: null },
+      modes: [],
+      capabilities: { nestedSubagents: false, resume: false, list: false, fork: false, hub: false },
+    }),
+    start: async (_opts, sink) => {
+      const live = new FakeLive(sink);
+      if (gate) {
+        const g = gate;
+        gate = undefined;
+        await new Promise<void>((resolve, reject) => {
+          g.release = resolve;
+          g.fail = reject;
+        });
+      }
+      lives.push(live);
+      return live;
+    },
+  };
+  return {
+    backend,
+    lives,
+    /** The next start waits; returns the hand that releases it. */
+    hold() {
+      const g = { release: () => {}, fail: (_e: Error) => {} };
+      gate = g;
+      return { release: () => g.release(), fail: (e: Error) => g.fail(e) };
+    },
+  };
+}
+
+const quiet = createLogger('test', true);
+
+async function rig(log: Logger = quiet) {
+  const dataDir = await tempDir();
+  const settings = new SettingsStore(dataDir);
+  await settings.load();
+  const reg = new LiveSessionRegistry({ dataDir, bus: new EventBus(), log, settings, env: () => ({}) });
+  await reg.load();
+  const fb = fakeBackend();
+  reg.registerBackend(fb.backend);
+  const create = (prompt?: string) =>
+    reg.create({
+      repoId: 'r',
+      cwd: dataDir,
+      provider: 'codex',
+      backend: 'codex-acp',
+      ...(prompt ? { prompt } : {}),
+    });
+  return { reg, fb, dataDir, create };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 10));
+const failure = (message: string, f: ErrorClass) => Object.assign(new Error(message), { failure: f });
+const users = (items: ChatItem[]) => items.filter((i) => i.kind === 'user');
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('session lifecycle: starts racing shutdown, archive and close', () => {
+  it('stopAll waits for a start under way, closes its CLI once and refuses new sessions', async () => {
+    const { reg, fb, create } = await rig();
+    const start = fb.hold();
+    const s = await create('hello');
+    await tick();
+    const stopping = reg.stopAll();
+    start.release();
+    await stopping;
+    expect(fb.lives).toHaveLength(1);
+    expect(fb.lives[0]?.closes).toBe(1);
+    expect(fb.lives[0]?.prompts).toEqual([]);
+    expect(reg.get(s.id)?.state).toBe('stopped');
+    await expect(create('again')).rejects.toMatchObject({ code: 'conflict' });
+    // A prompt after quit stays pending instead of starting a CLI.
+    await reg.prompt(s.id, 'later', 'desktop');
+    expect(fb.lives).toHaveLength(1);
+  });
+
+  it('archive during a start closes the late CLI once and keeps the session archived', async () => {
+    const { reg, fb, create } = await rig();
+    const start = fb.hold();
+    const s = await create('hello');
+    await tick();
+    const archiving = reg.archive(s.id, true);
+    start.release();
+    const summary = await archiving;
+    expect(fb.lives[0]?.closes).toBe(1);
+    expect(fb.lives[0]?.prompts).toEqual([]);
+    expect(summary).toMatchObject({ archived: true, state: 'done' });
+    // Late output of the stopped CLI does not reach the archived session.
+    const before = reg.items(s.id).length;
+    fb.lives[0]?.sink.item('append', {
+      kind: 'agent',
+      id: 'late',
+      at: new Date().toISOString(),
+      text: 'late',
+    });
+    fb.lives[0]?.sink.state('running');
+    expect(reg.items(s.id)).toHaveLength(before);
+    expect(reg.get(s.id)).toMatchObject({ archived: true, state: 'done' });
+  });
+
+  it('late items of an archived session’s CLI are dropped', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    await reg.archive(s.id, true);
+    const before = reg.items(s.id).length;
+    fb.lives[0]?.sink.item('append', { kind: 'agent', id: 'late', at: new Date().toISOString(), text: 'x' });
+    expect(reg.items(s.id)).toHaveLength(before);
+  });
+
+  it('close during a start closes the late CLI once', async () => {
+    const { reg, fb, create } = await rig();
+    const start = fb.hold();
+    const s = await create('hello');
+    await tick();
+    await reg.close(s.id);
+    start.release();
+    await eventually(() => fb.lives[0]?.closes === 1);
+    expect(fb.lives[0]?.prompts).toEqual([]);
+    expect(reg.get(s.id)).toBeUndefined();
+  });
+
+  it('close clears the pending stop deadline', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    fb.lives[0]?.sink.state('running');
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    await reg.cancel(s.id);
+    const deadline = set.mock.results.find((_r, i) => set.mock.calls[i]?.[1] === 5_000)?.value;
+    expect(deadline).toBeDefined();
+    await reg.close(s.id);
+    expect(clear).toHaveBeenCalledWith(deadline);
+  });
+
+  it('waitFor removes its abort listener once it settles', async () => {
+    const { reg, create } = await rig();
+    const s = await create();
+    const ac = new AbortController();
+    await reg.waitFor(s.id, ['idle'], { signal: ac.signal, timeoutMs: 2000 });
+    expect(getEventListeners(ac.signal, 'abort')).toHaveLength(0);
+  });
+});
+
+describe('prompt delivery keeps every prompt with its images', () => {
+  it('sends every prompt accepted during the start, in order, each with its own images', async () => {
+    const { reg, fb, create } = await rig();
+    const start = fb.hold();
+    const s = await create('first');
+    await tick();
+    await reg.prompt(s.id, 'second', 'device', [IMG]);
+    await reg.prompt(s.id, 'third', 'desktop');
+    expect(users(reg.items(s.id)).map((u) => u.kind === 'user' && u.text)).toEqual([
+      'first',
+      'second',
+      'third',
+    ]);
+    start.release();
+    await eventually(() => fb.lives[0]?.prompts.length === 3);
+    const sent = fb.lives[0]?.prompts ?? [];
+    expect(sent.map((p) => [p.text, p.from, p.images?.length ?? 0])).toEqual([
+      ['first', 'desktop', 0],
+      ['second', 'device', 1],
+      ['third', 'desktop', 0],
+    ]);
+    expect(sent[1]?.images?.[0]?.data).toBe(PNG);
+  });
+
+  it('loads a legacy single pending prompt', async () => {
+    const dataDir = await tempDir();
+    const id = '00000000-0000-4000-8000-000000000001';
+    const t = new Date().toISOString();
+    await mkdir(path.join(dataDir, 'sessions'), { recursive: true });
+    await writeFile(
+      path.join(dataDir, 'sessions', `${id}.json`),
+      JSON.stringify({
+        summary: {
+          id,
+          repoId: 'r',
+          worktreePath: dataDir,
+          provider: 'codex',
+          backend: 'codex-acp',
+          title: 't',
+          state: 'error',
+          mode: 'accept-edits',
+          origin: 'user',
+          depth: 0,
+          statusLine: 'signed out',
+          autoDelegate: false,
+          createdAt: t,
+          updatedAt: t,
+        },
+        items: [],
+        pendingPrompt: 'kept from before',
+      }),
+    );
+    const settings = new SettingsStore(dataDir);
+    await settings.load();
+    const reg = new LiveSessionRegistry({ dataDir, bus: new EventBus(), log: quiet, settings });
+    await reg.load();
+    const fb = fakeBackend();
+    reg.registerBackend(fb.backend);
+    await reg.retry(id);
+    expect(fb.lives[0]?.prompts.map((p) => p.text)).toEqual(['kept from before']);
+  });
+
+  it('sending an unsent message sends its images again', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    const live = fb.lives[0] as FakeLive;
+    live.sink.state('running');
+    live.reply = () => Promise.reject(Object.assign(new Error('stopped'), { cancelled: true }));
+    await reg.prompt(s.id, 'look', 'desktop', [IMG]);
+    const item = await eventually(() =>
+      reg.items(s.id).find((i) => i.kind === 'user' && i.delivery === 'not-sent'),
+    );
+    live.reply = undefined;
+    live.sink.state('idle');
+    await reg.unsent(s.id, item.id, 'send');
+    expect(live.prompts.at(-1)?.text).toBe('look');
+    expect(live.prompts.at(-1)?.images?.[0]?.data).toBe(PNG);
+  });
+
+  it('keeps the images of a prompt that failed signed out, for the resend after sign-in', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    (fb.lives[0] as FakeLive).reply = () => Promise.reject(failure('signed out', { code: 'auth-expired' }));
+    await reg.prompt(s.id, 'look', 'desktop', [IMG]);
+    await reg.waitFor(s.id, ['error'], { timeoutMs: 2000 });
+    await reg.retry(s.id);
+    await eventually(() => fb.lives[1]?.prompts.length === 1);
+    expect(fb.lives[1]?.prompts[0]?.images?.[0]?.data).toBe(PNG);
+  });
+
+  it('keeps the images of a prompt that hit the usage limit, for Retry', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    const live = fb.lives[0] as FakeLive;
+    live.reply = () => Promise.reject(failure('limit reached', { code: 'limit' }));
+    await reg.prompt(s.id, 'look', 'desktop', [IMG]);
+    await reg.waitFor(s.id, ['error'], { timeoutMs: 2000 });
+    live.reply = undefined;
+    await reg.retry(s.id);
+    expect(live.prompts).toHaveLength(2);
+    expect(live.prompts[1]?.images?.[0]?.data).toBe(PNG);
+  });
+
+  it('retries a rate-limited prompt with its images', async () => {
+    const { reg, fb, create } = await rig();
+    const s = await create();
+    await reg.waitFor(s.id, ['idle'], { timeoutMs: 2000 });
+    const live = fb.lives[0] as FakeLive;
+    live.reply = () => {
+      live.reply = undefined;
+      return Promise.reject(failure('slow down', { code: 'rate-limited', retryAfterSec: 0 }));
+    };
+    await reg.prompt(s.id, 'look', 'desktop', [IMG]);
+    await eventually(() => live.prompts.length === 2);
+    expect(live.prompts[1]?.images?.[0]?.data).toBe(PNG);
+  });
+});
+
+describe('model cache', () => {
+  it('a corrupt agent-models.json is a cache miss, not a failed load', async () => {
+    const dataDir = await tempDir();
+    await writeFile(path.join(dataDir, 'agent-models.json'), '{ not json');
+    const settings = new SettingsStore(dataDir);
+    await settings.load();
+    const reg = new LiveSessionRegistry({ dataDir, bus: new EventBus(), log: quiet, settings });
+    await expect(reg.load()).resolves.toBeUndefined();
+  });
+
+  it('writes the model lists in order, ending with the latest', async () => {
+    const dataDir = await tempDir();
+    const cat = new BackendCatalog(dataDir, quiet);
+    const list = (n: number): ModelOption[] => [{ id: `m${n}`, label: `Model ${n}` }];
+    for (let n = 0; n < 20; n++) cat.learn('codex-acp', list(n));
+    const file = path.join(dataDir, 'agent-models.json');
+    await eventually(async () => {
+      const raw = await readFile(file, 'utf8').catch(() => '');
+      return raw.includes('"m19"');
+    });
+    // Nothing older lands after the latest.
+    await tick();
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ 'codex-acp': list(19) });
+  });
+
+  it('logs a model-cache write that fails', async () => {
+    const dataDir = await tempDir();
+    // A directory where the file should be: the rename fails.
+    await mkdir(path.join(dataDir, 'agent-models.json', 'x'), { recursive: true });
+    const warn = vi.fn();
+    const log: Logger = { ...quiet, warn };
+    const cat = new BackendCatalog(dataDir, log);
+    cat.learn('codex-acp', [{ id: 'm', label: 'M' }]);
+    await eventually(() => warn.mock.calls.length > 0);
+    expect(warn.mock.calls[0]?.[0]).toMatch(/model cache/);
+  });
+});
