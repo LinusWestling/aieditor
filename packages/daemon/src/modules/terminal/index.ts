@@ -1,41 +1,20 @@
 import type { DaemonContext } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
-import { ClaudeNativeBackend } from '../agents/claude-native/backend.ts';
-import { HookRouter } from '../agents/claude-native/hooks.ts';
-import { launcherFor } from '../agents/launch.ts';
 import { TerminalService } from './service.ts';
 
-/**
- * PTY terminal drawer (D15, desktop only) and Claude native mode (D22). Owner: W3.
- * node-pty lives here and is shared with agents/claude-native, so this module also registers the
- * `claude-native` backend with the session registry and mounts its hook route.
- */
-export function registerTerminal(router: Router, ctx: DaemonContext): void {
-  const log = ctx.log.child('terminal');
-  const terminals = new TerminalService(ctx.bus, log);
-  const hooks = new HookRouter(ctx.log.child('hooks'));
-  let baseUrl: string | null = null;
-  ctx.onStart.push(({ url }) => {
-    baseUrl = url;
-  });
-  ctx.httpRoutes.push(hooks.route);
-  const launcher = launcherFor(ctx.settings);
+/* Public API for other domains: Claude native mode (agents/claude-native) runs its CLI in a PTY. */
+export { type Pty, type PtySpawnOptions, ptyEnv, spawnPty } from './pty.ts';
+export type { AdoptOptions, TerminalService } from './service.ts';
+/** What another domain may do with the drawer: hand it a PTY to show, and take it back. */
+export type TerminalHost = Pick<TerminalService, 'adopt' | 'release'>;
 
-  const native = new ClaudeNativeBackend({
-    terminals,
-    hooks,
-    log: ctx.log.child('claude-native'),
-    dataDir: ctx.config.dataDir,
-    baseUrl: () => baseUrl,
-    resolveLaunch: () => launcher('claude-native'),
-    repoOf: (id) => ctx.sessions.get(id)?.repoId,
-    onAttention: (a) => ctx.bus.emit('native.attention', a),
-  });
-  ctx.sessions.registerBackend(native);
-  ctx.onStop.push(async () => {
-    await native.stopAll();
-    terminals.stopAll();
-  });
+/**
+ * PTY terminal drawer (D15, desktop only). Owner: W3. Returns the service so the composition root
+ * can hand it to the agents module (claude-native shows its PTYs here).
+ */
+export function registerTerminal(router: Router, ctx: DaemonContext): TerminalService {
+  const terminals = new TerminalService(ctx.bus, ctx.log.child('terminal'));
+  ctx.onStop.push(() => terminals.stopAll());
 
   router.register('terminal.list', ({ repoId }) => terminals.list(repoId));
   router.register('terminal.open', async ({ repoId, cwd, cols, rows }) => {
@@ -54,6 +33,6 @@ export function registerTerminal(router: Router, ctx: DaemonContext): void {
     terminals.close(terminalId);
     return null;
   });
-  router.register('native.attention', ({ sessionId }) => native.attention(sessionId));
   router.register('terminal.snapshot', ({ terminalId }) => terminals.snapshot(terminalId));
+  return terminals;
 }

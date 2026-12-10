@@ -4,10 +4,9 @@ import { envVar, type SessionSummary } from '@aieditor/shared';
 import type { DaemonContext, HttpRoute } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
 import type { HubLaunch } from '../agents/backend.ts';
-import { worktreeServiceFor } from '../worktrees/index.ts';
 import { createHubRoute, HUB_HTTP_PATH } from './http.ts';
 import { effectiveLimits } from './policy.ts';
-import { HubService } from './service.ts';
+import { HubService, type HubWorktrees } from './service.ts';
 import { HubTokens } from './tokens.ts';
 
 /** Absolute path of the shim entry (`shim.ts` in dev, `shim.js` when built). */
@@ -28,17 +27,17 @@ export interface HubRuntime {
 /** Env var that carries a session's hub token to the shim (never argv: `ps` shows argv). */
 export const HUB_TOKEN_ENV = envVar('HUB_TOKEN');
 
-const runtimes = new WeakMap<DaemonContext, HubRuntime>();
-export const hubRuntimeFor = (ctx: DaemonContext) => runtimes.get(ctx);
-
 /**
  * Hub MCP server given to every session (D23–D25): list/read sessions in the same repo, spawn
  * (approval enforced HERE, D24/D33), send_message, wait, report_to_parent. Agent-to-agent text is
  * untrusted. Owner: W4.
  */
-export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
+export function registerHub(
+  router: Router,
+  ctx: DaemonContext,
+  { worktrees }: { worktrees: HubWorktrees },
+): HubRuntime {
   const log = ctx.log.child('hub');
-  const worktrees = worktreeServiceFor(ctx);
   const tokens = new HubTokens();
   const service = new HubService({
     sessions: ctx.sessions,
@@ -97,7 +96,7 @@ export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
   );
   router.register('hub.handoff', ({ sessionId, ...opts }) => service.handoff(sessionId, opts));
 
-  const rt: HubRuntime = {
+  return {
     service,
     tokens,
     route,
@@ -106,6 +105,4 @@ export function registerHub(router: Router, ctx: DaemonContext): HubRuntime {
     },
     launchFor,
   };
-  runtimes.set(ctx, rt);
-  return rt;
 }

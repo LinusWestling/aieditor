@@ -6,7 +6,7 @@ import { fail } from '../../core/errors.ts';
 import { resolveInside } from '../../core/paths.ts';
 import type { Router } from '../../core/router.ts';
 import { Signer } from '../../core/signing.ts';
-import { runGit } from '../git/runner.ts';
+import { listCheckouts } from '../worktrees/index.ts';
 import { type DetectedServer, detectServers } from './detect.ts';
 import { type PreviewProxy, startPreviewProxy, TICKET_PARAM, TICKET_TTL_MS } from './proxy.ts';
 import { readRunConfigs, writeRunConfigs } from './runconfig.ts';
@@ -99,11 +99,8 @@ export function registerDevServer(router: Router, ctx: DaemonContext): void {
 
   /** The repo and its linked worktrees: agents in a worktree run their servers there. */
   async function roots(repoPath: string): Promise<string[]> {
-    const r = await runGit(repoPath, ['worktree', 'list', '--porcelain']).catch(() => null);
-    const wt = (r?.exitCode === 0 ? r.stdout.split('\n') : [])
-      .filter((l) => l.startsWith('worktree '))
-      .map((l) => l.slice(9));
-    return [...new Set([repoPath, ...wt])];
+    const wt = await listCheckouts(repoPath).catch(() => []);
+    return [...new Set([repoPath, ...wt.map((c) => c.path)])];
   }
 
   function scan(repoId: string, repoPath: string): Promise<Found[]> {

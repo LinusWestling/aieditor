@@ -234,10 +234,9 @@ export class HubService {
     return this.#spawns.respond(requestId, answer, by);
   }
 
+  /** The registry publishes `session.updated` for the change (single publisher). */
   setAutoDelegate(sessionId: string, enabled: boolean): SessionSummary {
-    const s = this.#d.sessions.setAutoDelegate(sessionId, enabled);
-    this.#d.bus.emit('session.updated', s);
-    return s;
+    return this.#d.sessions.setAutoDelegate(sessionId, enabled);
   }
 
   /**

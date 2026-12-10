@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BACKEND_PROVIDER, type BackendId, envVar, HARNESSES } from '@aieditor/shared';
+import { isPackaged } from '../../core/config.ts';
 import type { LaunchSpec } from './backend.ts';
 
 /**
@@ -43,11 +44,6 @@ export const MOCK_AGENT_ENTRY = path.resolve(here, '../../../../mock-agent/src/c
 
 export function mockAgentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[envVar('MOCK_AGENTS')] === '1';
-}
-
-export function isPackaged(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env[envVar('PACKAGED')] === '1') return true;
-  return /[\\/]app\.asar[\\/]/.test(here);
 }
 
 export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): ResolvedLaunch {

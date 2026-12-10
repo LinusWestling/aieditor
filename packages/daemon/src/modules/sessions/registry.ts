@@ -83,10 +83,6 @@ export interface SessionRegistry {
   deliverHubMessage(msg: HubDelivery): Promise<void>;
   /** W4 sets this once: how each session reaches the hub MCP server. Until then sessions get no hub. */
   setHubLauncher(fn: (session: SessionSummary) => HubLaunch | null): void;
-  /** W4 sets this once: create a worktree for `worktree: 'new'`. Until then 'new' answers `unsupported`. */
-  setWorktreeCreator(fn: (repoId: string, branchHint: string) => Promise<string>): void;
-  /** Create a worktree through W4's creator (session.create `worktree: 'new'`). */
-  createWorktree(repoId: string, branchHint: string): Promise<string>;
   /** W7 sets this once: raw usage reports from backends (§6). */
   setUsageListener(fn: (session: SessionSummary, raw: unknown) => void): void;
 

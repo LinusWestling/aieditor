@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MEMORY_TYPES, type MemoryEntry, type MemoryList, type MemoryType } from '@aieditor/shared';
-import { claudeConfigDir } from '../skills/paths.ts';
+import { claudeConfigDir } from '../../core/paths.ts';
 
 /**
  * Claude Code's memory store for one repository: `<claude dir>/projects/<repo path, every

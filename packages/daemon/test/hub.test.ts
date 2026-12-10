@@ -26,7 +26,7 @@ import { type HubRuntime, registerHub } from '../src/modules/hub/index.ts';
 import { RepoRegistry } from '../src/modules/repos/registry.ts';
 import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
-import { registerWorktrees } from '../src/modules/worktrees/index.ts';
+import { createWorktreeService, registerWorktrees } from '../src/modules/worktrees/index.ts';
 import { tempDir, tempRepo } from './helpers.ts';
 
 type Repo = Awaited<ReturnType<typeof tempRepo>>;
@@ -84,8 +84,9 @@ async function rig(): Promise<Rig> {
   const events: Rig['events'] = [];
   bus.onAny((topic, data) => events.push({ topic, data }));
   const router = new Router(log);
-  registerWorktrees(router, ctx);
-  const rt = registerHub(router, ctx);
+  const worktrees = createWorktreeService(ctx);
+  registerWorktrees(router, ctx, worktrees);
+  const rt = registerHub(router, ctx, { worktrees });
   cleanups.push(() => rt.service.dispose());
 
   const server: Server = createServer(async (req, res) => {
@@ -811,7 +812,6 @@ describe('hub.handoff (D35)', () => {
 describe('hub in the real daemon', () => {
   it('mounts the endpoint and launches the shim with the listening port', async () => {
     const { startDaemon } = await import('../src/daemon.ts');
-    const { hubRuntimeFor } = await import('../src/modules/hub/index.ts');
     const d = await startDaemon({
       ...configFromEnv([], {}),
       port: 0,
@@ -820,14 +820,27 @@ describe('hub in the real daemon', () => {
       quiet: true,
     });
     cleanups.push(() => d.stop());
-    const rt = hubRuntimeFor(d.ctx)!;
-    const launch = rt.launchFor({ id: 'probe', origin: 'user' } as SessionSummary)!;
+    // A session's backend receives the hub launch at start: capture it instead of starting a CLI.
+    let hub!: (h: HubLaunch | null) => void;
+    const launched = new Promise<HubLaunch | null>((r) => {
+      hub = r;
+    });
+    d.ctx.sessions.registerBackend({
+      ...stubBackend('codex-acp'),
+      start: async (o) => {
+        hub(o.hub);
+        throw new Error('not started in this test');
+      },
+    });
+    const s = await d.ctx.sessions.create({ repoId: 'probe', cwd: await tempDir(), provider: 'codex' });
+    const launch = (await launched)!;
     expect(launch.args).toContain(`http://127.0.0.1:${d.port}${HUB_HTTP_PATH}`);
+    expect(launch.args).toContain(s.id);
     const mcp = connect(launch);
-    // The probe session isn't in the registry, so tools refuse it, but MCP itself answers.
     const init = await mcp.req('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
     expect(init.result).toMatchObject({ serverInfo: { name: expect.stringMatching(/-hub$/) } });
-    expect((await mcp.tool('list_sessions', {})).isError).toBe(true);
+    // The token is bound to the created session, so its tools answer through the real port.
+    expect((await mcp.tool('list_sessions', {})).isError).toBe(false);
   });
 });
 

@@ -10,8 +10,7 @@ import {
   type NativeAttention,
 } from '@aieditor/shared';
 import type { Logger } from '../../../core/log.ts';
-import { ptyEnv, type spawnPty } from '../../terminal/pty.ts';
-import type { TerminalService } from '../../terminal/service.ts';
+import { ptyEnv, type spawnPty, type TerminalHost } from '../../terminal/index.ts';
 import type {
   AgentBackend,
   BackendSession,
@@ -38,7 +37,7 @@ export const CLAUDE_NATIVE_MODES: ModeMapping[] = [
 ];
 
 export interface ClaudeNativeOptions {
-  terminals: TerminalService;
+  terminals: TerminalHost;
   hooks: HookRouter;
   log: Logger;
   dataDir: string;

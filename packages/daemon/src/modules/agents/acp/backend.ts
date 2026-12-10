@@ -21,6 +21,7 @@ import type {
   EffortInfo,
   LaunchSpec,
 } from '../backend.ts';
+import { agentEnv } from '../env.ts';
 import { classifyStartError } from './errors.ts';
 import { EFFORT_RANK, readEfforts, readModels } from './options.ts';
 import { AgentProcess, withTimeout } from './process.ts';
@@ -168,7 +169,7 @@ export class AcpBackend implements AgentBackend {
     }
     base.command = [launch.command, ...launch.args].join(' ');
     const proc = this.#spawn(launch, os.tmpdir(), {
-      ...(this.#deps.env?.() ?? processEnv()),
+      ...(this.#deps.env?.() ?? agentEnv()),
       ...(launch.env ?? {}),
     });
     // A definite auth/status_update the agent sends on its own (Codex, after it has read its login).
@@ -207,7 +208,7 @@ export class AcpBackend implements AgentBackend {
         const out = check
           ? await runCheck(
               [launch.command, ...check.args],
-              { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) },
+              { ...(this.#deps.env?.() ?? agentEnv()), ...(launch.env ?? {}) },
               8000,
             )
           : null;
@@ -256,7 +257,7 @@ export class AcpBackend implements AgentBackend {
   async models(): Promise<ModelOption[] | null> {
     const launch = await this.launch();
     const dir = await mkdtemp(path.join(os.tmpdir(), `${APP_NAME}-models-`));
-    const proc = this.#spawn(launch, dir, { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) });
+    const proc = this.#spawn(launch, dir, { ...(this.#deps.env?.() ?? agentEnv()), ...(launch.env ?? {}) });
     try {
       const init = await withTimeout(
         proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
@@ -289,7 +290,7 @@ export class AcpBackend implements AgentBackend {
 
   async listExternal(cwd: string): Promise<ExternalSession[]> {
     const launch = await this.launch();
-    const proc = this.#spawn(launch, cwd, { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) });
+    const proc = this.#spawn(launch, cwd, { ...(this.#deps.env?.() ?? agentEnv()), ...(launch.env ?? {}) });
     try {
       const init = await withTimeout(
         proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
@@ -350,13 +351,4 @@ export class AcpBackend implements AgentBackend {
     }
     return session;
   }
-}
-
-function processEnv(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    // Same rule as session children: a parent Claude session's vars never reach a CLI.
-    if (v !== undefined && !k.startsWith('CLAUDE')) out[k] = v;
-  }
-  return out;
 }
