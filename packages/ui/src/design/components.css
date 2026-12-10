@@ -249,6 +249,11 @@ html[data-theme=dark]{--us-bg:#0b0e12}html[data-theme=light]{--us-bg:#fff}
 .sb-m[data-tone=warn] .sb-ring{--c:var(--warn)}.sb-m[data-tone=warn] .sb-v{color:var(--warn)}
 .sb-m[data-tone=bad] .sb-ring{--c:var(--bad)}.sb-m[data-tone=bad] .sb-v{color:var(--bad)}
 .sb-ico{width:14px;height:14px;flex:none}
+/* ag-usage panel (features/usage/UsagePanel): opens upward from the strip, opaque over the chat. */
+.pop.us-panel{left:0;right:0;bottom:calc(100% + 8px);padding:var(--s4);gap:var(--s3);overflow-y:auto;background:var(--us-bg)}
+.us-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:var(--s3)}
+.us-active{box-shadow:var(--sel-ring);border-color:var(--ac-line)}
+.us-chip{height:18px}.us-mt{margin-top:2px}.us-act{margin-top:4px}
 .sb-cache.warm{color:var(--ac)!important}.sb-cache.cold{color:var(--cold)!important}
 /* While working the cache is hidden; its space is kept at the far left of the meters (next to the flexible left group), so nothing jumps and no gap shows right of ctx. */
 .sb-meters[data-slot=warm]{padding-left:calc(56px + var(--s3))}.sb-meters[data-slot=cold]{padding-left:calc(36px + var(--s3))}
@@ -358,6 +363,8 @@ html[data-theme=light]{--acct-card:#f5f6fb;--acct-card-bd:#e1e4ef;--acct-btn:#ff
 .kn-body{overflow-wrap:anywhere;color:var(--text);max-height:240px;overflow:auto}
 .kn-diff{margin:0;padding:var(--s2);border-radius:var(--r1);background:var(--sunk);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 .kn-seg button{font-size:11px;padding:0 6px;height:20px}
+.ph.kn-hd{height:auto;border-bottom:0}.ph.kn-hd .ttl{font:inherit;overflow:visible}
+.kn-end{justify-content:flex-end}
 .it.on{background:var(--sel);box-shadow:var(--sel-ring)}
 /* the selected row is lighter than the menu: secondary text on it needs the next step up to stay at 4.5:1 */
 .it.on .t3{color:var(--text-2)}
@@ -537,6 +544,8 @@ input.bare{cursor:text}
 .mt-2{margin-top:var(--s2)}
 .scroll{overflow:auto;height:100%}
 .pre-wrap{white-space:pre-wrap}
+.scroll-x{overflow-x:auto}
+.m0{margin:0}
 .ttl.plain,.tc>.h .ttl.plain{font-family:var(--font)}
 .glyph.l{width:36px;height:36px;border-radius:11px}
 .modal.s{width:460px}
@@ -555,4 +564,8 @@ fieldset.seg{margin:0;min-inline-size:0}
 .pop.inline.left{left:0}
 .pop.inline.right{right:0}
 .pop.limited{overflow:auto}
+/* sh-update: the update prompt hangs under the top bar, left of the profile button. */
+.pop.inline.upd-pop{top:48px;right:150px;padding:var(--s4);gap:var(--s3)}
+.upd-notes{padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.upd-chip{height:26px;cursor:pointer}
 .pop .it.danger{color:var(--bad)}

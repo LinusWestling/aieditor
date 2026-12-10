@@ -8,7 +8,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 - `tokens.css` — colours, radii, spacing (`--s1` 4 · `--s1h` 6 · `--s2` 8 · `--s3` 12 · … `--s8` 32), type, provider hues (`--p-cl/cx/gm/km`), `--ok`/`--cold`.
 - `components.css` — wireframe classes (`.btn .chip .pop .it .veil .modal .tog .chk .seg .dot .glyph .empty .ph` …) and the utilities below.
 - `app.css` — app-shell layout and the phone breakpoints.
-- Utilities: `.bare` (unstyled button), `.rel`, `.min0`, `.gap-1/-1h/-2/-3`, `.mt-2`, `.scroll`, `.pre-wrap`, `.ttl.plain` (sans title in a mono card), `.glyph.l` (36px tile), `.modal.s/m/l/xl` (460/520/580/640 px), `input.bare` (text cursor), `.veil.top`.
+- Utilities: `.bare` (unstyled button), `.rel`, `.min0`, `.gap-1/-1h/-2/-3`, `.mt-2`, `.scroll`, `.scroll-x`, `.pre-wrap`, `.m0`, `.ttl.plain` (sans title in a mono card), `.glyph.l` (36px tile), `.modal.s/m/l/xl` (460/520/580/640 px), `input.bare` (text cursor), `.veil.top`.
 - Inline `style` only for dynamic values (positions, `--v`, `--pc`).
 
 ## Components

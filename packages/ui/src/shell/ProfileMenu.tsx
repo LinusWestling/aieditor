@@ -7,7 +7,18 @@ import {
 } from '@aieditor/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useRpc } from '../api/hooks.ts';
+import { Segmented } from '../design/controls.tsx';
+import { Dot } from '../design/Dot.tsx';
 import { Avatar, Icon } from '../design/Icon.tsx';
+import { AgentDetail } from '../domains/agents/knowledge/AgentDetail.tsx';
+import {
+  type KnowledgeView,
+  useInstructions,
+  useMemory,
+  useSkills,
+} from '../domains/agents/knowledge/data.ts';
+import { MemoryView } from '../domains/agents/knowledge/MemoryView.tsx';
+import { SkillsView } from '../domains/agents/knowledge/SkillsView.tsx';
 import {
   ConnectButtons,
   type ConnectState,
@@ -17,13 +28,11 @@ import {
   useConnect,
 } from '../features/agents/AgentConnect.tsx';
 import { useAgents } from '../features/settings/useAgents.ts';
-import { fmtMoney, roundPct } from '../features/usage/format.ts';
-import { Meter } from '../features/usage/UsagePanel.tsx';
 import { useUsage } from '../features/usage/useUsage.ts';
 import { useApp } from '../state/app.tsx';
 import { desktop, hint } from '../state/desktop.ts';
-import { AgentDetail, type KnowledgeView, MemoryView, SkillsView } from './Knowledge.tsx';
 import { overlays } from './overlays.ts';
+import { ProviderCard } from './ProviderCard.tsx';
 import { useUpdate } from './useUpdate.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
@@ -66,16 +75,11 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const connect = useConnect(recheck);
   const devices = useRpc('devices.list', api.role === 'desktop' ? {} : null);
   const update = useUpdate();
-  const themes: Array<[ThemePref, string, string]> = [
-    ['system', 'monitor', 'System'],
-    ['dark', 'moon', 'Dark'],
-    ['light', 'sun', 'Light'],
-  ];
   const isDesktop = api.role === 'desktop';
   const [view, setView] = useState<KnowledgeView | null>(null);
-  const skills = useRpc('skills.list', isDesktop ? (repo ? { repoId: repo.id } : {}) : null);
-  const mem = useRpc('memory.list', isDesktop && repo ? { repoId: repo.id } : null);
-  const instr = useRpc('skills.instructions', isDesktop && repo ? { repoId: repo.id } : null);
+  const { skills } = useSkills(repo?.id, isDesktop);
+  const memories = useMemory(repo?.id, isDesktop).list?.memories;
+  const { files: instr } = useInstructions(repo?.id, isDesktop);
   const go = (fn: () => void) => () => {
     onClose();
     fn();
@@ -101,7 +105,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
         className={`chip${pill.tone ? ` ${pill.tone}` : ''}`}
         title={info ? `${info.backend} · ${statusText(info)}` : undefined}
       >
-        <span className={`dot ${state === 'ok' ? 'ok' : state === 'missing' ? 'idle' : 'warn'}`} />
+        <Dot tone={state === 'ok' ? 'ok' : state === 'missing' ? 'idle' : 'warn'} />
         {pill.text}
         {state === 'ok' && plan ? ` · ${plan}` : ''}
       </span>
@@ -122,7 +126,6 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
                 info={a.info}
                 usage={a.u}
                 pill={a.chip}
-                skills={skills.data}
                 onBack={back}
                 onSkills={() => setView({ kind: 'skills' })}
               />
@@ -140,8 +143,8 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const rows = ORDER.map((p) => ({ p, ...agentOf(p) }));
   const ready = rows.filter((r) => r.state !== 'missing');
   const missing = rows.filter((r) => r.state === 'missing');
-  const skillWarn = (skills.data ?? []).filter((s) => s.claude === 'missing').length;
-  const instrWarn = (instr.data ?? []).filter((f) => f.state === 'own-text' || f.state === 'missing').length;
+  const skillWarn = (skills ?? []).filter((s) => s.claude === 'missing').length;
+  const instrWarn = (instr ?? []).filter((f) => f.state === 'own-text' || f.state === 'missing').length;
   return (
     <div className="pop acct" data-testid="profile-menu">
       <div className="acct-sec acct-hd">
@@ -151,7 +154,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
             <Icon name="user" />
           </span>
         </span>
-        <div style={{ minWidth: 0 }}>
+        <div className="min0">
           <b className="ell" style={{ display: 'block' }}>
             {api.app?.hostname ?? 'This computer'}
           </b>
@@ -182,78 +185,22 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           )}
         </div>
         <div className="acct-cards">
-          {ready.map(({ p, u, info, state, chip }) => {
-            const multi = PROVIDERS[p].backends.length > 1;
-            const w = state === 'ok' ? (u?.windows.filter((x) => x.usedPct !== null).slice(0, 2) ?? []) : [];
-            const spend =
-              state === 'ok' && !w.length && u?.spend?.month !== undefined && u.spend.budget
-                ? u.spend
-                : undefined;
-            return (
-              <div key={p} className="acct-card" data-testid={`prov-${p}`}>
-                <div className="acct-card-hd">
-                  <Avatar provider={p} size="l" />
-                  <div className="stack" style={{ gap: 4, minWidth: 0 }}>
-                    <b className="sm ell">{PROVIDERS[p].label}</b>
-                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      {chip}
-                      {state === 'ok' && multi && info && (
-                        <span className="t3 xs">
-                          via{' '}
-                          {info.backend === 'claude-native'
-                            ? 'native login'
-                            : info.backend.replace('-acp', '')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 6 }}>
-                    {info && state !== 'ok' && (
-                      <ConnectButtons info={info} connect={connect} compact onSignIn={onClose} />
-                    )}
-                    {isDesktop && (
-                      <button
-                        type="button"
-                        className="btn icon sm"
-                        title="Tools, MCP servers and skills"
-                        aria-label={`${PROVIDERS[p].label}: tools, MCP servers and skills`}
-                        onClick={() => setView({ kind: 'agent', provider: p })}
-                        data-testid={`prov-open-${p}`}
-                      >
-                        <Icon name="cr" size="s" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {(w.length > 0 || (spend && spend.month !== undefined && spend.budget)) && (
-                  <div className="acct-card-bd">
-                    {w.map((x) => (
-                      <Meter key={x.id} label={x.label} pct={x.usedPct} resets={x.resetsAt} provider={p} />
-                    ))}
-                    {spend && spend.month !== undefined && spend.budget ? (
-                      <div className="mline">
-                        <span>month</span>
-                        <span
-                          className="meter p"
-                          style={{
-                            ['--v' as string]: `${Math.min(100, (spend.month / spend.budget) * 100)}%`,
-                            ['--pc' as string]: `var(--p-${{ claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' }[p]})`,
-                          }}
-                        />
-                        <b>{roundPct((spend.month / spend.budget) * 100)}%</b>
-                        <span className="rs">
-                          {spend.today !== undefined ? fmtMoney(spend.today, spend.currency) : ''}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {ready.map(({ p, u, info, state, chip }) => (
+            <ProviderCard
+              key={p}
+              provider={p}
+              u={u}
+              info={info}
+              ok={state === 'ok'}
+              chip={chip}
+              connect={connect}
+              onSignIn={onClose}
+              onOpen={isDesktop ? () => setView({ kind: 'agent', provider: p }) : undefined}
+            />
+          ))}
         </div>
         {missing.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
+          <div className="stack gap-1h">
             <span className="acct-sub">Not installed</span>
             <div className="acct-list">
               {missing.map(({ p, info }) => (
@@ -283,7 +230,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
               <Icon name="skill" size="s" />
               <span className="sm">Skills</span>
               <span className="t3 xs grow ell">
-                {skills.data ? `${skills.data.length} skill${skills.data.length === 1 ? '' : 's'}` : ''}
+                {skills ? `${skills.length} skill${skills.length === 1 ? '' : 's'}` : ''}
               </span>
               {skillWarn > 0 && <span className="xs warn-t">{skillWarn} not linked</span>}
               <Icon name="cr" size="s" />
@@ -298,8 +245,8 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
               <span className="sm">Memory</span>
               <span className="t3 xs grow ell">
                 {repo
-                  ? mem.data
-                    ? `${mem.data.memories.length} memor${mem.data.memories.length === 1 ? 'y' : 'ies'} · ${repo.name}`
+                  ? memories
+                    ? `${memories.length} memor${memories.length === 1 ? 'y' : 'ies'} · ${repo.name}`
                     : repo.name
                   : 'no repository open'}
               </span>
@@ -333,7 +280,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
                 {d.name} · {d.kind === 'installed-app' ? 'installed app' : 'browser'}
               </span>
               <span className="sp" />
-              {d.connected && <span className="dot ok" />}
+              {d.connected && <Dot tone="ok" />}
               <span className="t3 xs">
                 {d.connected ? 'now' : d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : ''}
               </span>
@@ -346,20 +293,16 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
       <div className="acct-sec">
         <div className="row">
           <span className="sm grow">Theme</span>
-          <span className="seg">
-            {themes.map(([k, icon, label]) => (
-              <button
-                type="button"
-                key={k}
-                aria-pressed={theme === k}
-                className={theme === k ? 'on' : ''}
-                onClick={() => setTheme(k)}
-              >
-                <Icon name={icon} size="s" />
-                {label}
-              </button>
-            ))}
-          </span>
+          <Segmented<ThemePref>
+            ariaLabel="Theme"
+            value={theme}
+            onChange={setTheme}
+            options={[
+              { value: 'system', icon: 'monitor', label: 'System' },
+              { value: 'dark', icon: 'moon', label: 'Dark' },
+              { value: 'light', icon: 'sun', label: 'Light' },
+            ]}
+          />
         </div>
       </div>
       {isDesktop && (
