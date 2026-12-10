@@ -1,18 +1,34 @@
 import type { ReactNode } from 'react';
-import { Icon } from './Icon.tsx';
 import { IconButton } from './controls.tsx';
+import { Icon } from './Icon.tsx';
 
-export function PanelHeader({title, back='Back', onBack, actions}: {title:ReactNode; back?:string; onBack?:()=>void; actions?: ReactNode}) {
-  return <div className="ph">{onBack && <IconButton icon="cl" label={back} size="s" ghost onClick={onBack}/>}<span className="ttl grow">{title}</span>{actions}</div>;
+/** Panel title row (`.ph`): optional back button, the title, then `actions` on the right. */
+export function PanelHeader({
+  title,
+  onBack,
+  backLabel = 'Back',
+  backTestId,
+  actions,
+  className,
+}: {
+  title: ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
+  backTestId?: string;
+  actions?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className ? `ph ${className}` : 'ph'}>
+      {onBack && (
+        <IconButton icon="cl" label={backLabel} size="s" ghost onClick={onBack} data-testid={backTestId} />
+      )}
+      <span className="ttl grow">{title}</span>
+      {actions}
+    </div>
+  );
 }
 
-export function Empty({children, tone='t3', icon, title, action}: {children?:ReactNode;tone?:'t2'|'t3';icon?:string;title?:ReactNode;action?:ReactNode}) {
-  return <div className={`empty sm ${tone}`}>{icon && <Glyph icon={icon}/>} {title && <b>{title}</b>}{children}{action}</div>;
-}
-
-export function Glyph({icon,tone,size}: {icon:string;tone?:'bad'|'warn';size?:'l'}) {
-  return <div className={['glyph',tone,size].filter(Boolean).join(' ')}><Icon name={icon}/></div>;
-}
 /** One collapsible group: label, a short count, and the content only when open. */
 export function Disclosure({
   label,
@@ -43,3 +59,40 @@ export function Disclosure({
   );
 }
 
+/**
+ * Centered empty / loading / error state (`.empty`, fills its positioned parent). `children` is the
+ * small line of text; `title` an optional bigger line; `action` buttons below.
+ */
+export function Empty({
+  children,
+  tone = 't3',
+  icon,
+  title,
+  action,
+  testId,
+}: {
+  children?: ReactNode;
+  tone?: 't2' | 't3';
+  icon?: string;
+  title?: ReactNode;
+  action?: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <div className={`empty ${tone} sm`} data-testid={testId}>
+      {icon && <Glyph icon={icon} />}
+      {title && <div className="xl">{title}</div>}
+      {children}
+      {action && <div className="row mt-2">{action}</div>}
+    </div>
+  );
+}
+
+/** Icon on a tinted tile (`.glyph`): 52px, or 36px with `size="l"` (the dialog-header size). */
+export function Glyph({ icon, tone, size }: { icon: string; tone?: 'warn' | 'bad'; size?: 'l' }) {
+  return (
+    <div className={['glyph', tone, size].filter(Boolean).join(' ')}>
+      <Icon name={icon} />
+    </div>
+  );
+}
