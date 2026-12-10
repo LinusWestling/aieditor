@@ -20,9 +20,16 @@ export interface DetectedServer extends Listener {
   cwd: string;
 }
 
+/**
+ * A non-zero exit still yields its output (lsof exits 1 when nothing listens). A tool that cannot
+ * run at all (missing, EPERM in a sandbox) rejects, so the caller can say detection is degraded.
+ */
 const run = (cmd: string, args: string[]) =>
-  new Promise<string>((resolve) => {
-    execFile(cmd, args, { timeout: 4000, maxBuffer: 4 << 20 }, (_e, out) => resolve(String(out ?? '')));
+  new Promise<string>((resolve, reject) => {
+    execFile(cmd, args, { timeout: 4000, maxBuffer: 4 << 20 }, (e, out) => {
+      if (e && typeof e.code === 'string' && !out) reject(e);
+      else resolve(String(out ?? ''));
+    });
   });
 
 /** `*:5173`, `127.0.0.1:5173`, `[::1]:5173`, `[::]:5173` → where to connect. */
