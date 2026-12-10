@@ -271,6 +271,12 @@ export class HubSpawns {
     if (!parent) {
       const r: SpawnResult = { status: 'denied', request_id: p.req.id, reason: 'parent session is gone' };
       p.resolve(r);
+      this.#d.bus.emit('hub.spawnResolved', {
+        requestId: p.req.id,
+        approved: false,
+        by,
+        note: 'parent session is gone',
+      });
       return r;
     }
     const parentId = parent.id;
@@ -387,6 +393,12 @@ export class HubSpawns {
     const parent = this.#d.sessions.get(p.req.parentSessionId);
     if (!parent) {
       p.resolve({ status: 'denied', request_id: requestId, reason: 'parent session is gone' });
+      this.#d.bus.emit('hub.spawnResolved', {
+        requestId,
+        approved: false,
+        by,
+        note: 'parent session is gone',
+      });
       return fail('not_found', 'the parent session is gone');
     }
     const limits = this.#d.limits();
