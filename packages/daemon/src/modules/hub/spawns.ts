@@ -57,6 +57,11 @@ export interface SpawnAnswer {
   queue?: boolean;
 }
 
+/**
+ * Owner of spawn requests: pending cards, decided results, approved spawns still starting (they hold a
+ * slot), the FIFO queue and its recheck timer. Limits and approval rules come from the pure `policy.ts`;
+ * which children have finished comes from `HubReports` (read-only here).
+ */
 export class HubSpawns {
   readonly #d: HubDeps;
   readonly #pending = new Map<string, PendingSpawn>();
@@ -65,10 +70,12 @@ export class HubSpawns {
   readonly #starting = new Map<string, number>();
   #queueTimer: NodeJS.Timeout | null = null;
   readonly #finished: ReadonlySet<string>;
+
   constructor(deps: HubDeps, finished: ReadonlySet<string>) {
     this.#d = deps;
     this.#finished = finished;
   }
+
   dispose(): void {
     if (this.#queueTimer) clearInterval(this.#queueTimer);
     for (const p of this.#pending.values())
@@ -467,11 +474,16 @@ export class HubSpawns {
     return this.#awaitDecision(p, waitS, signal);
   }
 
+  /**
+   * A slot may have freed up: start what the queue allows, then (for a parent whose child just
+   * finished) refresh that parent's open cards with the live counts.
+   */
   slotsChanged(refreshCardsFor?: string) {
     this.#startAllQueued();
     if (refreshCardsFor !== undefined) this.#refreshCards(refreshCardsFor);
   }
 
+  /** Withdraw the spawn requests of a closed parent. */
   sessionGone(sessionId: string) {
     for (const p of [...this.#pending.values()]) {
       if (p.req.parentSessionId !== sessionId) continue;

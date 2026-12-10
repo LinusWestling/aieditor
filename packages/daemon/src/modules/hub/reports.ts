@@ -9,6 +9,12 @@ import { lastReply } from './transcript.ts';
 export const DONE_STATES: SessionState[] = ['done', 'error', 'stopped'];
 const ALL_STATES: SessionState[] = ['starting', 'running', 'waiting', 'idle', 'done', 'error', 'stopped'];
 
+/**
+ * Owner of hub children's turns and reports: which children finished, turn tracking (automatic last-reply
+ * report, auto-archive of hub children and CLI sub-agents), reports held for a parent's `wait`, and the
+ * wake-ups of those waits. A report is queued for a waiting parent in the same tick it is recorded, so a
+ * report reaches the parent exactly once: through `wait` or as a prompt.
+ */
 export class HubReports {
   readonly #d: HubDeps;
   /** Children that sent their final report or ended their task turn (no longer count as running). */
@@ -44,6 +50,7 @@ export class HubReports {
     return this.#finished;
   }
 
+  /** Bus `session.created` / `session.updated`. */
   sessionChanged(s: SessionSummary) {
     if (s.origin === 'hub' && s.parentId) this.#trackTurn(s);
     this.#trackSubagents(s);
