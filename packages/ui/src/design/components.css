@@ -90,7 +90,7 @@ html[data-theme=light] .in{background:#f6f7fc;border-color:#e3e6f1}
 @keyframes blink{50%{opacity:0}}
 .field{display:grid;grid-template-columns:96px 1fr;gap:var(--s3);align-items:start}
 .field>label{font-size:var(--t-sm);color:var(--text-2);padding-top:5px}
-.tog{width:30px;height:18px;border-radius:9px;background:var(--line-2);position:relative;flex:none;cursor:pointer}
+.tog{border:0;width:30px;height:18px;border-radius:9px;background:var(--line-2);position:relative;flex:none;cursor:pointer}
 .tog::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0005;transition:left .15s}
 .tog.on{background:var(--ac)}.tog.on::after{left:14px}
 html[data-theme=dark] .tog.on::after{background:var(--ac-ink)}
@@ -109,9 +109,8 @@ html[data-theme=dark] .tog.on::after{background:var(--ac-ink)}
 .dot.idle{background:transparent;border:1.5px dashed var(--text-3);width:9px;height:9px}
 .dot.err{background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
 .dot.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
-.dot.ok{background:#3ed598;box-shadow:0 0 0 3px #3ed59822}
-html[data-theme=light] .dot.ok{background:#1aa86b}
-.dot.cold{background:#7aa7ff;box-shadow:0 0 0 3px #7aa7ff22}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 13%,transparent)}
+.dot.cold{background:var(--cold);box-shadow:0 0 0 3px color-mix(in srgb,var(--cold) 13%,transparent)}
 @keyframes pulse{50%{opacity:.45}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 .av{width:20px;height:20px;min-width:20px;box-sizing:border-box;overflow:hidden;border-radius:6px;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 9.5px/1 var(--font);letter-spacing:.02em;color:var(--pc);background:color-mix(in srgb,var(--pc) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc) 38%,transparent)}
@@ -524,3 +523,34 @@ html[data-theme=dark] .devbar{background:#0d1015}
   border-color: color-mix(in srgb, var(--ac) 45%, transparent);
   background: color-mix(in srgb, var(--ac) 8%, transparent);
 }
+
+/* Kit utilities (design/README.md). Inline style is for dynamic values only. */
+.bare{all:unset;box-sizing:border-box;cursor:pointer}
+.bare:focus-visible{outline:2px solid var(--ac-line)}
+.rel{position:relative}
+.min0{min-width:0}
+.gap-1{gap:var(--s1)}
+.gap-1h{gap:var(--s1h)}
+.gap-2{gap:var(--s2)}
+.gap-3{gap:var(--s3)}
+.mt-2{margin-top:var(--s2)}
+.scroll{overflow:auto;height:100%}
+.pre-wrap{white-space:pre-wrap}
+.ttl.plain,.tc>.h .ttl.plain{font-family:var(--font)}
+.glyph.l{width:36px;height:36px;border-radius:11px}
+.modal.s{width:460px}
+.modal.m{width:520px}
+.modal.l{width:580px}
+.modal.xl{width:640px}
+/* Kit component variants: Toggle size s, Segmented as <fieldset>, Sheet backdrop, Popover, Menu. */
+.tog.s{width:24px;height:14px}
+.tog.s::after{width:10px;height:10px}
+.tog.s.on::after{left:12px}
+fieldset.seg{margin:0;min-inline-size:0}
+.seg.s>button{height:18px;padding-inline:var(--s1h)}
+.veil.sheet-backdrop{backdrop-filter:none}
+.pop.inline{top:calc(100% + var(--s1h))}
+.pop.inline.left{left:0}
+.pop.inline.right{right:0}
+.pop.limited{overflow:auto}
+.pop .it.danger{color:var(--bad)}
