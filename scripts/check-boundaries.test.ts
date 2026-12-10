@@ -1,0 +1,120 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { checkBoundaries, findViolations, importSpecifiers } from './check-boundaries.mjs';
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+});
+
+/** Temp repo with the given files (repo-relative path → source). */
+function fixture(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'boundaries-'));
+  roots.push(root);
+  for (const [rel, src] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), src);
+  }
+  return root;
+}
+
+const M = 'packages/daemon/src/modules';
+const U = 'packages/ui/src';
+const edges = (root: string) => findViolations(root).map((v) => `${v.from} -> ${v.to} (${v.rule})`);
+
+describe('check-boundaries', () => {
+  it('parses static, type-only, re-export, side-effect and dynamic imports', () => {
+    const src = [
+      "import { a } from './a.ts';",
+      'import type {\n  B,\n} from "./b";',
+      "export * from './c.js';",
+      "import './d.css';",
+      "const e = await import('./e');",
+    ].join('\n');
+    expect(importSpecifiers(src).sort()).toEqual(['./a.ts', './b', './c.js', './d.css', './e']);
+  });
+
+  it('flags a daemon module importing another module internal file', () => {
+    const root = fixture({
+      [`${M}/sessions/x.ts`]: "import { y } from '../agents/claude-native/subagent.ts';",
+      [`${M}/agents/claude-native/subagent.ts`]: 'export const y = 1;',
+    });
+    expect(edges(root)).toEqual([
+      `${M}/sessions/x.ts -> ${M}/agents/claude-native/subagent.ts (daemon-module-internal)`,
+    ]);
+  });
+
+  it('allows module entry points, contract files, own-module files and the composition root', () => {
+    const root = fixture({
+      [`${M}/sessions/x.ts`]: [
+        "import { a } from '../agents';", // directory → agents/index.ts
+        "import type { B } from '../agents/backend';", // extensionless contract
+        "import { c } from '../git/runner.js';",
+        "import { d } from './own/inner.ts';",
+      ].join('\n'),
+      [`${M}/agents/index.ts`]: '',
+      [`${M}/agents/backend.ts`]: '',
+      [`${M}/git/runner.ts`]: '',
+      [`${M}/sessions/own/inner.ts`]: '',
+      [`${M}/index.ts`]: "import { z } from './agents/claude-native/deep.ts';",
+      [`${M}/agents/claude-native/deep.ts`]: '',
+    });
+    expect(edges(root)).toEqual([]);
+  });
+
+  it('flags design importing the app or a foreign package', () => {
+    const root = fixture({
+      [`${U}/design/Kit.tsx`]: "import { useX } from '../domains/sessions/data';\nimport z from 'zod';",
+      [`${U}/domains/sessions/data.ts`]: '',
+    });
+    expect(edges(root)).toEqual([
+      `${U}/design/Kit.tsx -> ${U}/domains/sessions/data.ts (design-imports-app)`,
+      `${U}/design/Kit.tsx -> zod (design-imports-package)`,
+    ]);
+  });
+
+  it('flags domains importing a screen, including from test files', () => {
+    const root = fixture({
+      [`${U}/domains/agents/launch.test.ts`]: "import { f } from '../../tabs/agent/sidebar';",
+      [`${U}/tabs/agent/sidebar.ts`]: '',
+    });
+    expect(edges(root)).toEqual([
+      `${U}/domains/agents/launch.test.ts -> ${U}/tabs/agent/sidebar.ts (domain-imports-screen)`,
+    ]);
+  });
+
+  it('flags a screen importing another screen but lets the shell mount screens', () => {
+    const root = fixture({
+      [`${U}/tabs/a/A.tsx`]: "import { B } from '../b/B';\nimport { s } from '../../state/app';",
+      [`${U}/tabs/b/B.tsx`]: '',
+      [`${U}/state/app.tsx`]: '',
+      [`${U}/shell/Shell.tsx`]: "import { A } from '../tabs/a/A';\nimport { P } from '../features/phone/P';",
+      [`${U}/features/phone/P.tsx`]: "import { A } from '../../tabs/a/A';",
+    });
+    expect(edges(root)).toEqual([
+      `${U}/features/phone/P.tsx -> ${U}/tabs/a/A.tsx (screen-imports-screen)`,
+      `${U}/tabs/a/A.tsx -> ${U}/tabs/b/B.tsx (screen-imports-screen)`,
+    ]);
+  });
+
+  it('fails on new violations and on stale allowlist entries, passes when they match', () => {
+    const root = fixture({
+      [`${U}/tabs/a/A.tsx`]: "import { B } from '../b/B';",
+      [`${U}/tabs/b/B.tsx`]: '',
+    });
+    const entry = { from: `${U}/tabs/a/A.tsx`, to: `${U}/tabs/b/B.tsx`, rule: 'screen-imports-screen' };
+    const stale = { from: `${U}/tabs/b/B.tsx`, to: `${U}/tabs/a/A.tsx`, rule: 'screen-imports-screen' };
+
+    expect(checkBoundaries(root, [entry]).code).toBe(0);
+
+    const missing = checkBoundaries(root, []);
+    expect(missing.code).toBe(1);
+    expect(missing.lines[0]).toBe(`${entry.from} -> ${entry.to}  (screen-imports-screen)`);
+
+    const withStale = checkBoundaries(root, [entry, stale]);
+    expect(withStale.code).toBe(1);
+    expect(withStale.stale).toEqual([stale]);
+  });
+});
