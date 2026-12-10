@@ -8,17 +8,12 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { Peer, RPC, RpcError } from '../jsonrpc.ts';
 import type { ModeSemantic, Persona } from '../personas.ts';
+import type { McpServerSpec } from '../scenario/mcpClient.ts';
 import { pickScenario, type Step } from '../scenarios.ts';
-import { Cancelled, type RunnerHost, type Target, Turn, type Update, usageFor } from './runner.ts';
-import {
-  listRecords,
-  loadRecord,
-  type McpServerSpec,
-  newRecord,
-  type SessionRecord,
-  saveRecord,
-  stateDir,
-} from './session.ts';
+import { Turn } from './runner.ts';
+import { listRecords, loadRecord, newRecord, type SessionRecord, saveRecord, stateDir } from './session.ts';
+import { Cancelled, type RunnerHost, type Target, type Update } from './turnTypes.ts';
+import { usageFor } from './usage.ts';
 
 export interface AcpAgentOptions {
   persona: Persona;
