@@ -1,0 +1,185 @@
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { GitDiffFile, GitOpResult } from '@aieditor/shared';
+import { fail } from '../../core/errors.ts';
+import { resolveInside } from '../../core/paths.ts';
+import { act, opResult, type RepoRef } from './action.ts';
+import { buildPatch, type ParsedDiffFile, parseDiff, stripRaw } from './diff.ts';
+import { hasHead } from './refs.ts';
+import { type GitRunResult, git, runGit } from './runner.ts';
+
+const MAX_UNTRACKED_DIFF = 1_000_000;
+
+async function confineAll(root: string, paths: string[]): Promise<void> {
+  for (const p of paths) await resolveInside(root, p);
+}
+
+async function untrackedDiff(cwd: string, rel: string): Promise<ParsedDiffFile | undefined> {
+  const abs = path.join(cwd, rel);
+  let size = 0;
+  try {
+    const st = await stat(abs);
+    if (!st.isFile()) return undefined;
+    size = st.size;
+  } catch {
+    return undefined;
+  }
+  if (size > MAX_UNTRACKED_DIFF) {
+    return {
+      path: rel,
+      status: 'untracked',
+      binary: true,
+      additions: 0,
+      deletions: 0,
+      hunks: [],
+      header: [],
+      rawHunks: [],
+    };
+  }
+  const r = await runGit(cwd, ['diff', '--no-index', '--no-color', '--', '/dev/null', rel]);
+  const f = parseDiff(r.stdout)[0];
+  if (!f) return undefined;
+  f.path = rel;
+  f.status = 'untracked';
+  return f;
+}
+
+async function listUntracked(cwd: string, only?: string): Promise<string[]> {
+  const args = ['ls-files', '--others', '--exclude-standard', '-z'];
+  if (only) args.push('--', only);
+  const out = await git(cwd, args);
+  return out.split('\0').filter(Boolean);
+}
+
+export interface DiffQuery {
+  path?: string | undefined;
+  staged?: boolean | undefined;
+  base?: string | undefined;
+  contextLines?: number | undefined;
+  commit?: string | undefined;
+}
+
+const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '-M', '--src-prefix=a/', '--dst-prefix=b/'];
+
+export async function readDiff(repo: RepoRef, q: DiffQuery): Promise<ParsedDiffFile[]> {
+  const cwd = repo.path;
+  const ctx = [`-U${q.contextLines ?? 3}`];
+  const pathspec: string[] = [];
+  if (q.path) {
+    await resolveInside(cwd, q.path);
+    pathspec.push('--', q.path);
+  }
+  if (q.commit) {
+    const parents = (await git(cwd, ['rev-list', '--parents', '-n', '1', q.commit])).trim().split(' ');
+    const parent = parents[1];
+    // A root commit has no parent: diff-tree --root compares it with the empty tree.
+    const out = parent
+      ? await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, parent, q.commit, ...pathspec])
+      : await git(cwd, [
+          'diff-tree',
+          '-p',
+          '--root',
+          '--no-commit-id',
+          ...DIFF_FLAGS,
+          ...ctx,
+          q.commit,
+          ...pathspec,
+        ]);
+    return parseDiff(out);
+  }
+  if (q.base) {
+    const mb = await runGit(cwd, ['merge-base', q.base, 'HEAD']);
+    const from = mb.exitCode === 0 ? mb.stdout.trim() : q.base;
+    return parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, from, ...pathspec]));
+  }
+  if (q.staged) {
+    return parseDiff(await git(cwd, ['diff', '--cached', ...DIFF_FLAGS, ...ctx, ...pathspec]));
+  }
+  const files = parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, ...pathspec]));
+  for (const rel of await listUntracked(cwd, q.path)) {
+    const f = await untrackedDiff(cwd, rel);
+    if (f) files.push(f);
+  }
+  return files;
+}
+
+export async function diffFiles(repo: RepoRef, q: DiffQuery): Promise<GitDiffFile[]> {
+  return (await readDiff(repo, q)).map(stripRaw);
+}
+
+/* ---------------------------------------------- stage / unstage / discard */
+
+interface HunkSel {
+  path: string;
+  hunkIds: string[];
+}
+
+async function applyHunks(
+  repo: RepoRef,
+  sels: HunkSel[],
+  mode: 'stage' | 'unstage' | 'discard',
+): Promise<GitOpResult> {
+  const query: DiffQuery = mode === 'unstage' ? { staged: true } : {};
+  const flags =
+    mode === 'stage' ? ['--cached'] : mode === 'unstage' ? ['--cached', '--reverse'] : ['--reverse'];
+  const display = `git apply ${flags.join(' ')} (${sels.reduce((n, s) => n + s.hunkIds.length, 0)} hunk${
+    sels.reduce((n, s) => n + s.hunkIds.length, 0) === 1 ? '' : 's'
+  })`;
+  let last: GitRunResult | undefined;
+  for (const sel of sels) {
+    const [file] = await readDiff(repo, { ...query, path: sel.path });
+    if (!file || file.status === 'untracked') {
+      return fail(
+        'conflict',
+        `${sel.path}: no ${mode === 'unstage' ? 'staged' : 'unstaged'} changes to select from`,
+      );
+    }
+    const known = new Set(file.hunks.map((h) => h.id));
+    const missing = sel.hunkIds.filter((id) => !known.has(id));
+    if (missing.length) fail('conflict', `${sel.path}: the file changed since the diff was loaded, refresh`);
+    const patch = buildPatch(file, sel.hunkIds);
+    last = await runGit(repo.path, ['apply', ...flags, '--whitespace=nowarn', '-'], { input: patch });
+    if (last.exitCode !== 0) return opResult(repo, last, display);
+  }
+  return opResult(repo, last ?? { stdout: '', stderr: '', exitCode: 0, command: 'git apply' }, display);
+}
+
+export async function stage(repo: RepoRef, paths?: string[], hunks?: HunkSel[]): Promise<GitOpResult> {
+  if (hunks?.length) return applyHunks(repo, hunks, 'stage');
+  if (paths?.length) {
+    await confineAll(repo.path, paths);
+    return act(repo, ['add', '--', ...paths]);
+  }
+  return act(repo, ['add', '-A']);
+}
+
+export async function unstage(repo: RepoRef, paths?: string[], hunks?: HunkSel[]): Promise<GitOpResult> {
+  if (hunks?.length) return applyHunks(repo, hunks, 'unstage');
+  if (paths?.length) {
+    await confineAll(repo.path, paths);
+    return act(repo, ['reset', '-q', '--', ...paths]);
+  }
+  return act(repo, ['reset', '-q']);
+}
+
+export async function discard(repo: RepoRef, paths?: string[], hunks?: HunkSel[]): Promise<GitOpResult> {
+  if (hunks?.length) return applyHunks(repo, hunks, 'discard');
+  if (paths?.length) {
+    await confineAll(repo.path, paths);
+    const untracked = new Set(await listUntracked(repo.path));
+    const isUntracked = (p: string) => untracked.has(p) || [...untracked].some((u) => u.startsWith(`${p}/`));
+    const clean = paths.filter(isUntracked);
+    const restore = paths.filter((p) => !isUntracked(p));
+    let res: GitOpResult | undefined;
+    if (restore.length) {
+      res = await act(repo, ['restore', '--', ...restore]);
+      if (!res.ok) return res;
+    }
+    if (clean.length) res = await act(repo, ['clean', '-fd', '--', ...clean]);
+    return res ?? act(repo, ['status', '--short']);
+  }
+  // Discard everything: staged and unstaged changes and untracked files (not ignored files).
+  const reset = (await hasHead(repo.path)) ? await act(repo, ['reset', '--hard', 'HEAD']) : undefined;
+  if (reset && !reset.ok) return reset;
+  return act(repo, ['clean', '-fd']);
+}
