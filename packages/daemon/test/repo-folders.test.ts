@@ -1,25 +1,16 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { RepoChild, RepoInfo, SessionSummary } from '@aieditor/shared';
-import { afterAll, describe, expect, it } from 'vitest';
-import type { DaemonContext } from '../src/core/context.ts';
-import { EventBus } from '../src/core/events.ts';
-import { createLogger } from '../src/core/log.ts';
-import { type CallerInfo, Router } from '../src/core/router.ts';
+import { describe, expect, it } from 'vitest';
 import { registerFs } from '../src/modules/fs/index.ts';
 import { registerGit } from '../src/modules/git/index.ts';
 import { registerPreview } from '../src/modules/preview/index.ts';
 import { findRepoDirs } from '../src/modules/repos/children.ts';
 import { registerRepos } from '../src/modules/repos/index.ts';
-import { RepoRegistry } from '../src/modules/repos/registry.ts';
 import { registerSessions } from '../src/modules/sessions/index.ts';
-import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
-import { cleanupAll, newRepo } from './git-env.ts';
-import { tempDir } from './helpers.ts';
-
-afterAll(cleanupAll);
-
-const desktop: CallerInfo = { role: 'desktop', clientId: 't' };
+import { testContext } from './support/context.ts';
+import { newRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
 
 /** A parent folder (not a repo) holding two repositories (one changed), a deep one, and noise. */
 async function setup() {
@@ -40,20 +31,12 @@ async function setup() {
   await mkdir(path.join(root, 'node_modules', 'x'), { recursive: true });
   await writeFile(path.join(root, 'node_modules', 'x', 'skip.md'), 'no\n');
 
-  const dataDir = await tempDir();
-  const log = createLogger('test', true);
-  const bus = new EventBus();
-  const repos = new RepoRegistry(dataDir);
-  const sessions = new FakeSessionRegistry();
-  const ctx = { bus, log, repos, sessions, config: { dataDir }, httpRoutes: [] } as unknown as DaemonContext;
-  const router = new Router(log);
+  const { ctx, router, repos, sessions, call } = await testContext();
   registerRepos(router, ctx);
   registerGit(router, ctx);
   registerFs(router, ctx);
   registerPreview(router, ctx);
   registerSessions(router, ctx, { resolveLaunch: () => ({ command: 'true', args: [], mock: false }) });
-  const call = async (method: string, params: Record<string, unknown> = {}) =>
-    router.dispatch(method, params, desktop);
   return { root, call, repos, sessions };
 }
 

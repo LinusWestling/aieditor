@@ -3,7 +3,7 @@ import { envVar, type RemoteStatus } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { FAKE_TS_HOST } from '../src/modules/remote/fake.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 describe('remote service with the mock CLIs (MOCK_REMOTE=1)', () => {
   let d: RunningDaemon;

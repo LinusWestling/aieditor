@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parsePorcelainV2, readStatus } from '../src/modules/git/status.ts';
-import { tempRepo } from './helpers.ts';
+import { emptyRepo } from './support/git.ts';
 
 describe('parsePorcelainV2', () => {
   it('parses branch headers, renames, conflicts and untracked files', () => {
@@ -56,7 +56,7 @@ describe('readStatus against a real repo', () => {
   afterEach(async () => cleanup?.());
 
   it('reports staged, unstaged and untracked changes', async () => {
-    const repo = await tempRepo();
+    const repo = await emptyRepo();
     cleanup = repo.cleanup;
     await repo.write('a.txt', 'one\n');
     await repo.write('b.txt', 'two\n');
@@ -79,7 +79,7 @@ describe('readStatus against a real repo', () => {
   });
 
   it('flags an untracked nested repository (no commits in the outer repo)', async () => {
-    const outer = await tempRepo();
+    const outer = await emptyRepo();
     cleanup = outer.cleanup;
     await mkdir(join(outer.dir, 'app'));
     await mkdir(join(outer.dir, 'plain'));
