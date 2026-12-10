@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Segmented } from '../../../design/controls.tsx';
 import { Icon } from '../../../design/Icon.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import type { ViewerProps } from './types.ts';
@@ -10,14 +11,15 @@ export function SvgViewer({ item, url, setTools }: ViewerProps) {
   useEffect(() => {
     setTools(
       <>
-        <span className="seg">
-          <button type="button" className={mode === 'render' ? 'on' : ''} onClick={() => setMode('render')}>
-            Render
-          </button>
-          <button type="button" className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
-            Source
-          </button>
-        </span>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          ariaLabel="View"
+          options={[
+            { value: 'render', label: 'Render' },
+            { value: 'source', label: 'Source' },
+          ]}
+        />
         <span className="chip">
           <Icon name="shield" size="s" />
           scripts disabled
@@ -27,35 +29,16 @@ export function SvgViewer({ item, url, setTools }: ViewerProps) {
   }, [mode, setTools]);
   if (mode === 'source')
     return (
-      <div className="fill" style={{ overflow: 'auto' }}>
-        <pre
-          className="term"
-          style={{ whiteSpace: 'pre-wrap', color: 'var(--text)' }}
-          data-testid="pv-svg-source"
-        >
+      <div className="fill pv-scroll">
+        <pre className="term pv-src" data-testid="pv-svg-source">
           {src.data ?? src.error ?? 'Loading…'}
         </pre>
       </div>
     );
   return (
-    <div className="canvas" style={{ alignItems: 'center' }}>
-      <div
-        style={{
-          background: '#fff',
-          borderRadius: 10,
-          padding: 20,
-          boxShadow: '0 20px 50px -24px #000a',
-          maxWidth: '100%',
-          maxHeight: '100%',
-          overflow: 'auto',
-        }}
-      >
-        <img
-          src={url}
-          alt={item.path}
-          data-testid="pv-svg"
-          style={{ display: 'block', maxWidth: '100%', maxHeight: '70vh' }}
-        />
+    <div className="canvas pv-svg-canvas">
+      <div className="pv-svg-card">
+        <img src={url} alt={item.path} data-testid="pv-svg" />
       </div>
     </div>
   );

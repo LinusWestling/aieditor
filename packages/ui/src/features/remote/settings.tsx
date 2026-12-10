@@ -3,6 +3,7 @@ import { Icon } from '../../design/Icon.tsx';
 import { PairPanel } from './PairPanel.tsx';
 import { RemoteSettings as RemoteSettingsBody } from './RemoteSettings.tsx';
 import { RemoteSetup } from './RemoteSetup.tsx';
+import './remote.css';
 
 /**
  * Contract with W7's Settings page: st-remote + st-revoke body only (no side nav, no page title).
@@ -14,8 +15,8 @@ export function RemoteSettings() {
     return <RemoteSettingsBody onPair={() => setView('pair')} onSetup={() => setView('setup')} />;
   const back = () => setView('settings');
   return (
-    <div className="stack" style={{ gap: 'var(--s3)' }}>
-      <button type="button" className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={back}>
+    <div className="stack rsub">
+      <button type="button" className="btn sm ghost rback" onClick={back}>
         <Icon name="cl" size="s" />
         {view === 'pair' ? 'Pair your phone' : 'Remote access'}
       </button>

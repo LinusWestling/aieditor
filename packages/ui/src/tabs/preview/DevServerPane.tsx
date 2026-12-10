@@ -1,7 +1,11 @@
 import type { DevServerConfig, DevServerState } from '@aieditor/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useAction } from '../../api/action.ts';
 import { useEvent, useRpc } from '../../api/hooks.ts';
+import { IconButton, Segmented } from '../../design/controls.tsx';
+import { Dot } from '../../design/Dot.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { RunConfigModal } from './RunConfigModal.tsx';
 
@@ -74,19 +78,19 @@ export function DevServerPane() {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [logs]);
 
-  const act = useCallback(
-    async (kind: 'start' | 'stop' | 'restart') => {
-      if (!selId) return;
-      try {
-        if (kind !== 'start') await api.call('devserver.stop', { repoId, configId: selId });
-        if (kind !== 'stop') await api.call('devserver.start', { repoId, configId: selId });
-      } catch (e) {
-        toast((e as Error).message, 'error');
-      }
-      states.reload();
-    },
-    [api, selId, repoId, states.reload, toast],
-  );
+  const [runAct] = useAction(async (kind: 'start' | 'stop' | 'restart', configId: string) => {
+    if (kind !== 'start') await api.call('devserver.stop', { repoId, configId });
+    if (kind !== 'stop') await api.call('devserver.start', { repoId, configId });
+  });
+  const act = (kind: 'start' | 'stop' | 'restart') => {
+    if (selId) void runAct(kind, selId).then(() => states.reload());
+  };
+  const [saveConfigs] = useAction(async (next: DevServerConfig[]) => {
+    await api.call('devserver.saveConfigs', { repoId, configs: next });
+    configs.reload();
+    states.reload();
+    setEditing(false);
+  });
 
   const visibleLogs = logs.slice(logFrom).replace(ANSI, '');
   const running = status === 'running' && state?.previewUrl;
@@ -94,46 +98,28 @@ export function DevServerPane() {
     status === 'running' ? 'run' : status === 'starting' ? 'wait' : status === 'crashed' ? 'err' : 'done';
 
   return (
-    <section
-      className="panel grow"
-      style={{ position: 'relative' }}
-      data-testid="preview-dev"
-      data-status={status}
-    >
-      <div
-        className="ph"
-        style={{ flexWrap: 'wrap', height: 'auto', minHeight: 48, padding: 'var(--s2) var(--s4)' }}
-      >
+    <section className="panel grow rel" data-testid="preview-dev" data-status={status}>
+      <div className="ph pv-dev-ph">
         {list.length + found.length > 0 && (
-          <span className="seg">
-            {list.map((c) => (
-              <button
-                type="button"
-                key={c.id}
-                className={c.id === selId ? 'on' : ''}
-                onClick={() => setSel(c.id)}
-              >
-                {c.name} :{c.port}
-              </button>
-            ))}
-            {found.map((s) => (
-              <button
-                type="button"
-                key={s.configId}
-                className={s.configId === selId ? 'on' : ''}
-                title={`Started outside the app\n${s.detected?.command}\nin ${s.detected?.cwd}`}
-                onClick={() => setSel(s.configId)}
-                data-testid="dev-detected"
-              >
-                {serverLabel(s.detected?.command ?? '')} :{s.detected?.port}
-              </button>
-            ))}
-          </span>
+          <Segmented
+            value={selId ?? ''}
+            onChange={setSel}
+            ariaLabel="Dev server"
+            options={[
+              ...list.map((c) => ({ value: c.id, label: `${c.name} :${c.port}` })),
+              ...found.map((s) => ({
+                value: s.configId,
+                label: `${serverLabel(s.detected?.command ?? '')} :${s.detected?.port}`,
+                title: `Started outside the app\n${s.detected?.command}\nin ${s.detected?.cwd}`,
+                testid: 'dev-detected',
+              })),
+            ]}
+          />
         )}
         {det && (
           <>
-            <span className="dot run" />
-            <span className="t2 xs ell" style={{ maxWidth: 260 }} title={det.command}>
+            <Dot tone="run" />
+            <span className="t2 xs ell pv-dev-det" title={det.command}>
               running · started outside the app
             </span>
             <button
@@ -149,7 +135,7 @@ export function DevServerPane() {
         )}
         {cfg && (
           <>
-            <span className={`dot ${dot}`} />
+            <Dot tone={dot} />
             <span className="t2 xs" data-testid="dev-status">
               {status === 'running'
                 ? 'running'
@@ -179,24 +165,15 @@ export function DevServerPane() {
           </>
         )}
         <span className="sp" />
-        <span className="seg">
-          <button
-            type="button"
-            className={phone ? '' : 'on'}
-            title="Desktop width"
-            onClick={() => setPhone(false)}
-          >
-            <Icon name="monitor" size="s" />
-          </button>
-          <button
-            type="button"
-            className={phone ? 'on' : ''}
-            title="Phone width"
-            onClick={() => setPhone(true)}
-          >
-            <Icon name="phone" size="s" />
-          </button>
-        </span>
+        <Segmented
+          value={phone ? 'phone' : 'desktop'}
+          onChange={(v) => setPhone(v === 'phone')}
+          ariaLabel="Preview width"
+          options={[
+            { value: 'desktop', label: null, icon: 'monitor', title: 'Desktop width' },
+            { value: 'phone', label: null, icon: 'phone', title: 'Phone width' },
+          ]}
+        />
         {cfg && (
           <button
             type="button"
@@ -213,40 +190,35 @@ export function DevServerPane() {
             Open on phone
           </button>
         )}
-        <button
-          type="button"
-          className="btn icon sm ghost"
-          title="Run configurations"
+        <IconButton
+          icon="gear"
+          label="Run configurations"
+          size="s"
+          ghost
           onClick={() => setEditing(true)}
           data-testid="dev-config-open"
-        >
-          <Icon name="gear" size="s" />
-        </button>
+        />
       </div>
 
       {running && frameSrc ? (
-        <div
-          style={{ flex: 1, display: 'flex', padding: 'var(--s3)', minHeight: 0, justifyContent: 'center' }}
-        >
-          <div className="devframe" style={phone ? { maxWidth: 375, flex: '0 0 375px' } : undefined}>
+        <div className="pv-dev-stage">
+          <div className={`devframe${phone ? ' pv-phone' : ''}`}>
             <div className="devbar">
-              <button
-                type="button"
-                className="btn icon sm ghost"
-                title="Back to start"
+              <IconButton
+                icon="cl"
+                label="Back to start"
+                size="s"
+                ghost
                 onClick={() => setFrameKey((k) => k + 1)}
-              >
-                <Icon name="cl" size="s" />
-              </button>
-              <button
-                type="button"
-                className="btn icon sm ghost"
-                title="Reload"
+              />
+              <IconButton
+                icon="refresh"
+                label="Reload"
+                size="s"
+                ghost
                 onClick={() => setFrameKey((k) => k + 1)}
-              >
-                <Icon name="refresh" size="s" />
-              </button>
-              <div className="in grow" style={{ height: 24, minHeight: 24 }}>
+              />
+              <div className="in grow pv-dev-url">
                 <span className="mono xs t2 ell">
                   {state?.localUrl ?? new URL(state.previewUrl as string).origin}
                 </span>
@@ -259,16 +231,13 @@ export function DevServerPane() {
               sandbox="allow-scripts allow-forms allow-same-origin"
               referrerPolicy="no-referrer"
               data-testid="dev-frame"
-              style={{ flex: 1, border: 0, width: '100%', background: '#fff' }}
+              className="pv-dev-frame"
             />
           </div>
         </div>
       ) : (
         <div className="fill">
-          <div className="empty" data-testid="dev-empty">
-            <div className="glyph">
-              <Icon name="globe" />
-            </div>
+          <Empty tone="t2" icon="globe" testId="dev-empty">
             {det ? (
               <>
                 <b>Opening :{det.port}…</b>
@@ -305,32 +274,19 @@ export function DevServerPane() {
                 </button>
               </>
             )}
-          </div>
+          </Empty>
         </div>
       )}
 
-      <div
-        style={{
-          height: 168,
-          flex: 'none',
-          display: 'flex',
-          flexDirection: 'column',
-          borderTop: '1px solid var(--line)',
-        }}
-      >
-        <div className="row" style={{ height: 34, padding: '0 var(--s4)', flex: 'none' }}>
+      <div className="pv-dev-logs">
+        <div className="row">
           <span className="cap">Logs</span>
           <span className="sp" />
           <button type="button" className="btn sm ghost" onClick={() => setLogFrom(logs.length)}>
             Clear
           </button>
         </div>
-        <div
-          className="term"
-          ref={logRef}
-          style={{ paddingTop: 0, overflow: 'auto', whiteSpace: 'pre-wrap' }}
-          data-testid="dev-logs"
-        >
+        <div className="term" ref={logRef} data-testid="dev-logs">
           {det ? (
             <i>Its output goes to whoever started it (the agent's or terminal's log), not here.</i>
           ) : (
@@ -344,16 +300,7 @@ export function DevServerPane() {
           initial={list}
           canSave={true}
           onClose={() => setEditing(false)}
-          onSave={async (next) => {
-            try {
-              await api.call('devserver.saveConfigs', { repoId, configs: next });
-              configs.reload();
-              states.reload();
-              setEditing(false);
-            } catch (e) {
-              toast((e as Error).message, 'error');
-            }
-          }}
+          onSave={(next) => void saveConfigs(next)}
         />
       )}
     </section>

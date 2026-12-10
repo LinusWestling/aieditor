@@ -1,7 +1,9 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { useEffect, useMemo, useState } from 'react';
+import { Segmented } from '../../../design/controls.tsx';
 import { Icon } from '../../../design/Icon.tsx';
+import { Empty } from '../../../design/layout.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import type { ViewerProps } from './types.ts';
@@ -28,18 +30,15 @@ export function MarkdownViewer({ url, setTools }: ViewerProps) {
   useEffect(() => {
     setTools(
       <>
-        <span className="seg">
-          <button
-            type="button"
-            className={mode === 'rendered' ? 'on' : ''}
-            onClick={() => setMode('rendered')}
-          >
-            Rendered
-          </button>
-          <button type="button" className={mode === 'source' ? 'on' : ''} onClick={() => setMode('source')}>
-            Source
-          </button>
-        </span>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          ariaLabel="View"
+          options={[
+            { value: 'rendered', label: 'Rendered' },
+            { value: 'source', label: 'Source' },
+          ]}
+        />
         <button type="button" className="btn sm" onClick={() => setTab('review')}>
           <Icon name="edit" size="s" />
           Edit
@@ -47,21 +46,18 @@ export function MarkdownViewer({ url, setTools }: ViewerProps) {
       </>,
     );
   }, [mode, setTab, setTools]);
-  if (error) return <div className="empty t2">Could not load: {error}</div>;
+  if (error) return <Empty tone="t2">Could not load: {error}</Empty>;
   if (mode === 'source')
     return (
-      <div className="fill" style={{ overflow: 'auto' }}>
-        <pre className="term" style={{ whiteSpace: 'pre-wrap', color: 'var(--text)' }}>
-          {data}
-        </pre>
+      <div className="fill pv-scroll">
+        <pre className="term pv-src">{data}</pre>
       </div>
     );
   return (
-    <div className="fill" style={{ overflow: 'auto', padding: 'var(--s6)' }}>
+    <div className="fill pv-pad">
       <div
-        className="paper md"
+        className="paper md pv-doc"
         data-testid="pv-md"
-        style={{ width: 'min(720px, 100%)', margin: '0 auto', fontFamily: 'var(--font)' }}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitised by DOMPurify in renderMarkdown
         dangerouslySetInnerHTML={{ __html: html }}
       />
