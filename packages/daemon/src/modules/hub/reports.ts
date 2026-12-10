@@ -1,0 +1,271 @@
+import { EventEmitter } from 'node:events';
+import type { HubToolInput, SessionState, SessionSummary, WaitSessionResult } from '@aieditor/shared';
+import { hubEnvelope } from '../sessions/registry.ts';
+import { HubToolError } from './error.ts';
+import { childPermissions } from './queries.ts';
+import type { HubDeps } from './service.ts';
+import { lastReply } from './transcript.ts';
+
+export const DONE_STATES: SessionState[] = ['done', 'error', 'stopped'];
+const ALL_STATES: SessionState[] = ['starting', 'running', 'waiting', 'idle', 'done', 'error', 'stopped'];
+
+export class HubReports {
+  readonly #d: HubDeps;
+  /** Children that sent their final report or ended their task turn (no longer count as running). */
+  readonly #finished = new Set<string>();
+  /** Last state seen per hub child, to tell a new turn (idle → running) from the same one. */
+  readonly #lastState = new Map<string, SessionState>();
+  /** Last state seen per session, to spot the end of a parent's turn (sub-agent auto-archive). */
+  readonly #subPrev = new Map<string, SessionState>();
+  /** Hub children that worked (running / waiting) since they last went idle. */
+  readonly #worked = new Set<string>();
+  /** Children with a final report this turn: the turn's end archives them without a second report. */
+  readonly #reportedThisTurn = new Set<string>();
+  /** Reports waiting to be picked up by the parent's `wait`, per child. */
+  readonly #reports = new Map<string, string[]>();
+  /** Active `wait({session_id})` calls per `${caller}>${target}`. */
+  readonly #waiting = new Map<string, number>();
+  readonly #changed = new EventEmitter();
+  readonly #running: (parentId: string) => number;
+  readonly #slotsChanged: (refreshCardsFor?: string) => void;
+
+  constructor(
+    deps: HubDeps,
+    running: (parentId: string) => number,
+    slotsChanged: (refreshCardsFor?: string) => void,
+  ) {
+    this.#d = deps;
+    this.#running = running;
+    this.#slotsChanged = slotsChanged;
+    this.#changed.setMaxListeners(0);
+  }
+
+  get finished(): ReadonlySet<string> {
+    return this.#finished;
+  }
+
+  sessionChanged(s: SessionSummary) {
+    if (s.origin === 'hub' && s.parentId) this.#trackTurn(s);
+    this.#trackSubagents(s);
+    this.#changed.emit('session', s.id);
+    if (s.parentId && (DONE_STATES.includes(s.state) || s.archived)) this.#slotsChanged();
+  }
+
+  async report(caller: SessionSummary, input: HubToolInput<'report_to_parent'>) {
+    if (!caller.parentId || caller.origin !== 'hub') {
+      throw new HubToolError(
+        'this session was not started through the hub, so it has no parent to report to',
+      );
+    }
+    const parent = this.#d.sessions.get(caller.parentId);
+    if (!parent) throw new HubToolError('the parent session is gone');
+    const done = input.done ?? true;
+    if (done) this.#reportedThisTurn.add(caller.id);
+    await this.#sendReport(caller, parent, input.text, done);
+    return { delivered: true as const, parent_id: parent.id };
+  }
+
+  /**
+   * A report from a child to its parent. When the parent is in a `wait` on that child, the wait
+   * returns it (recorded only, no second prompt); otherwise the parent is prompted with it.
+   * The bookkeeping happens before the first await, so a wait woken by the same state change sees it.
+   */
+  async #sendReport(child: SessionSummary, parent: SessionSummary, text: string, done: boolean) {
+    const key = `${parent.id}>${child.id}`;
+    const parentIsWaiting = (this.#waiting.get(key) ?? 0) > 0;
+    if (parentIsWaiting) {
+      const q = this.#reports.get(child.id) ?? [];
+      q.push(hubEnvelope(child, text));
+      this.#reports.set(child.id, q);
+    }
+    if (done) this.#finished.add(child.id);
+    this.#changed.emit('session', child.id);
+    await this.#d.sessions.deliverHubMessage({
+      fromSessionId: child.id,
+      toSessionId: parent.id,
+      direction: 'report',
+      text,
+      deliver: !parentIsWaiting,
+    });
+    if (done) this.#slotsChanged(parent.id);
+  }
+
+  /**
+   * Follow a hub child's turns. When a turn ends (back to idle after working) the child has done
+   * its task: if it never called `report_to_parent`, its last reply becomes the report, so the
+   * parent hears back and the slot frees up. Then it is archived (settings `hub.autoArchive`).
+   * A new turn (a follow-up message) makes it count as running again.
+   */
+  #trackTurn(s: SessionSummary) {
+    const prev = this.#lastState.get(s.id);
+    this.#lastState.set(s.id, s.state);
+    if (s.archived) {
+      this.#worked.delete(s.id);
+      return;
+    }
+    if (s.state === 'running' || s.state === 'waiting') {
+      if (prev !== 'running' && prev !== 'waiting' && prev !== 'starting') {
+        // A new turn after the last one ended: it is at work again.
+        this.#finished.delete(s.id);
+        this.#reportedThisTurn.delete(s.id);
+      }
+      this.#worked.add(s.id);
+      return;
+    }
+    if (s.state !== 'idle' || !this.#worked.has(s.id)) return;
+    // Its own children still run: it will be prompted with their reports, so it is not done yet.
+    if (this.#running(s.id) > 0) return;
+    this.#worked.delete(s.id);
+    void this.#turnEnded(s).catch((e) =>
+      this.#d.log.warn('finishing a hub child failed', { id: s.id, error: String(e) }),
+    );
+  }
+
+  /**
+   * CLI sub-agents (origin 'subagent') have no process of their own and stay `done` in the tree
+   * forever. When their parent's turn ends (running -> idle) the finished ones are archived,
+   * behind the same `hub.autoArchive` setting as hub children. A sub-agent that finishes after
+   * its parent went idle is archived right away.
+   */
+  #trackSubagents(s: SessionSummary) {
+    const prev = this.#subPrev.get(s.id);
+    this.#subPrev.set(s.id, s.state);
+    if (s.archived) return;
+    let parentId: string | undefined;
+    if (s.origin === 'subagent') {
+      const parent = s.parentId ? this.#d.sessions.get(s.parentId) : undefined;
+      if (parent?.state === 'idle' && DONE_STATES.includes(s.state)) parentId = parent.id;
+    } else if (s.state === 'idle' && (prev === 'running' || prev === 'waiting')) {
+      parentId = s.id;
+    }
+    if (!parentId) return;
+    const id = parentId;
+    queueMicrotask(
+      () =>
+        void this.#archiveFinishedSubagents(id).catch((e) =>
+          this.#d.log.warn('archiving sub-agents failed', { parent: id, error: String(e) }),
+        ),
+    );
+  }
+
+  async #archiveFinishedSubagents(parentId: string) {
+    if (!(this.#d.autoArchive?.() ?? true)) return;
+    if (this.#d.sessions.get(parentId)?.state !== 'idle') return;
+    for (const c of this.#d.sessions.list({ parentId })) {
+      if (c.origin !== 'subagent' || c.archived || !DONE_STATES.includes(c.state)) continue;
+      await this.#d.sessions.archive(c.id, true);
+      this.#d.log.info('archived finished sub-agent', { parent: parentId, child: c.id });
+    }
+  }
+
+  async #turnEnded(s: SessionSummary) {
+    const parent = s.parentId ? this.#d.sessions.get(s.parentId) : undefined;
+    if (!parent) return;
+    const reported = this.#reportedThisTurn.has(s.id);
+    if (!reported) {
+      const reply = lastReply(this.#d.sessions.items(s.id));
+      const text = reply
+        ? `${reply}\n\n(The session ended its turn without report_to_parent: this is its last reply.)`
+        : '(The session ended its turn without a reply or report.)';
+      await this.#sendReport(s, parent, text, true);
+    }
+    this.#reportedThisTurn.delete(s.id);
+    // Only a child that said it is done (report_to_parent) is put away. One that just stopped talking
+    // is most often asking the user something or stuck: it stays in the tree, where the user sees it.
+    if (!reported || !(this.#d.autoArchive?.() ?? true)) return;
+    const now = this.#d.sessions.get(s.id);
+    // Something brought it back to work meanwhile: leave it.
+    if (now?.state !== 'idle' || !this.#finished.has(s.id)) return;
+    await this.#d.sessions.archive(s.id, true);
+    this.#d.log.info('archived finished hub child', { parent: parent.id, child: s.id });
+  }
+
+  async waitSession(
+    caller: SessionSummary,
+    target: SessionSummary,
+    waitS: number,
+    signal?: AbortSignal,
+  ): Promise<WaitSessionResult> {
+    const key = `${caller.id}>${target.id}`;
+    const isChild = target.parentId === caller.id;
+    this.#waiting.set(key, (this.#waiting.get(key) ?? 0) + 1);
+    const startedIdle = target.state === 'idle';
+    const deadline = Date.now() + waitS * 1000;
+    // A just-spawned child can still read as idle before its TASK turn starts: give it a moment.
+    const idleGraceUntil = startedIdle ? Date.now() + 3000 : 0;
+    let sawActive = !startedIdle;
+    try {
+      for (;;) {
+        const now = this.#d.sessions.get(target.id);
+        const reports = isChild ? (this.#reports.get(target.id) ?? []) : [];
+        const finished = this.#finished.has(target.id) || !now || DONE_STATES.includes(now.state);
+        if (now && now.state !== 'idle') sawActive = true;
+        const idleNow = now?.state === 'idle' && (sawActive || Date.now() >= idleGraceUntil);
+        const permissions = isChild ? childPermissions(this.#d, caller, target.id) : [];
+        if (reports.length > 0 || finished || idleNow || permissions.length > 0) {
+          this.#reports.delete(target.id);
+          return {
+            ...(permissions.length ? { permissions } : {}),
+            session_id: target.id,
+            state: now?.state ?? 'stopped',
+            reports,
+            finished,
+            timed_out: false,
+          };
+        }
+        const left = deadline - Date.now();
+        if (left <= 0 || signal?.aborted) {
+          return {
+            session_id: target.id,
+            state: now?.state ?? 'stopped',
+            reports: [],
+            finished: false,
+            timed_out: true,
+          };
+        }
+        await this.#nextChange(target.id, Math.min(left, startedIdle && !sawActive ? 500 : left), signal);
+      }
+    } finally {
+      const n = (this.#waiting.get(key) ?? 1) - 1;
+      if (n > 0) this.#waiting.set(key, n);
+      else this.#waiting.delete(key);
+    }
+  }
+
+  /** Resolve on the next change of `sessionId` (bus event, report or registry state change), or after `ms`. */
+  #nextChange(sessionId: string, ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const stop = new AbortController();
+      const done = () => {
+        clearTimeout(t);
+        this.#changed.off('session', on);
+        signal?.removeEventListener('abort', done);
+        stop.abort();
+        resolve();
+      };
+      const on = (id: string) => id === sessionId && done();
+      const t = setTimeout(done, Math.max(0, ms));
+      this.#changed.on('session', on);
+      signal?.addEventListener('abort', done, { once: true });
+      // Also wake on registry state changes the bus may not carry (e.g. the in-memory fake).
+      const cur = this.#d.sessions.get(sessionId)?.state;
+      this.#d.sessions
+        .waitFor(
+          sessionId,
+          ALL_STATES.filter((st) => st !== cur),
+          { timeoutMs: Math.max(1, ms), signal: stop.signal },
+        )
+        .then(done, () => undefined);
+    });
+  }
+
+  sessionGone(sessionId: string) {
+    this.#finished.delete(sessionId);
+    this.#subPrev.delete(sessionId);
+    this.#reports.delete(sessionId);
+    this.#lastState.delete(sessionId);
+    this.#worked.delete(sessionId);
+    this.#reportedThisTurn.delete(sessionId);
+    this.#changed.emit('session', sessionId);
+  }
+}
