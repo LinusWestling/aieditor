@@ -4,9 +4,9 @@ import path from 'node:path';
 import { type DiscoveredRepo, envVar } from '@aieditor/shared';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
+import { homeDir } from '../../core/paths.ts';
 import type { Router } from '../../core/router.ts';
 import { GitError, git, runGit } from '../git/runner.ts';
-import { homeDir } from '../skills/paths.ts';
 
 const CODE_FOLDERS = [
   'code',

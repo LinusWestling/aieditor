@@ -23,6 +23,12 @@ export interface DaemonConfig {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+/** Running from the packaged app (inside app.asar), or forced by `<PREFIX>_PACKAGED=1`. Dev/QA fakes refuse to run then. */
+export function isPackaged(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env[envVar('PACKAGED')] === '1') return true;
+  return /[\\/]app\.asar[\\/]/.test(here);
+}
+
 export function configFromEnv(argv: string[], env: NodeJS.ProcessEnv = process.env): DaemonConfig {
   const dev = argv.includes('--dev') || env[envVar('DEV')] === '1';
   const portArg = argv.find((a) => a.startsWith('--port='))?.slice('--port='.length);

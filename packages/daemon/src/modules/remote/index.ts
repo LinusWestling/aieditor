@@ -1,9 +1,9 @@
 import os from 'node:os';
 import { APP_NAME, envVar, HTTP } from '@aieditor/shared';
+import { isPackaged } from '../../core/config.ts';
 import type { DaemonContext } from '../../core/context.ts';
 import { fail } from '../../core/errors.ts';
 import type { Router } from '../../core/router.ts';
-import { isPackaged } from '../agents/launch.ts';
 import { CloudflareProvider } from './cloudflare.ts';
 import { Devices } from './devices.ts';
 import { cloudflareScript, FakeRunner, tailscaleScript } from './fake.ts';
