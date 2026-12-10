@@ -1,19 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { envVar } from '@aieditor/shared';
+import { envVar, type UpdateEvent } from '@aieditor/shared';
 import { app } from 'electron';
 
-/** Event sent to the UI (`desktopBridge.onUpdate`). */
-export interface UpdateEvent {
-  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error';
-  version?: string;
-  notes?: string[];
-  error?: string;
-  /** Where to get the latest build by hand when the feed cannot be read (private repo, offline). */
-  releasesUrl?: string;
-}
-
-export interface UpdateSupport {
+interface UpdateSupport {
   enabled: boolean;
   reason?: string;
   /** Runtime feed override (`<PREFIX>_UPDATE_URL`); otherwise the feed baked into app-update.yml at build time. */
@@ -25,7 +15,7 @@ export interface UpdateSupport {
  * = no network call at all. The Windows Store build never self-updates (the Store does, D19), and
  * Linux only for AppImage (the one format electron-updater supports there).
  */
-export function updateSupport(): UpdateSupport {
+function updateSupport(): UpdateSupport {
   if (!app.isPackaged) return { enabled: false, reason: 'development build' };
   if (process.windowsStore) return { enabled: false, reason: 'Microsoft Store build (the Store updates it)' };
   if (process.platform === 'linux' && !process.env.APPIMAGE)
@@ -70,13 +60,15 @@ function notesOf(raw: unknown): string[] {
     .filter(Boolean);
 }
 
-type Updater = import('electron-updater').AppUpdater;
+type AppUpdater = import('electron-updater').AppUpdater;
+
+export type Updater = ReturnType<typeof createUpdater>;
 
 /** Wires electron-updater to the UI. `emit` is called for every state change. */
 export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () => void) {
   const support = updateSupport();
   let last: UpdateEvent = { state: 'none' };
-  let updater: Updater | null = null;
+  let updater: AppUpdater | null = null;
   let timer: NodeJS.Timeout | null = null;
 
   const set = (e: UpdateEvent) => {
@@ -84,12 +76,12 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     emit(e);
   };
 
-  async function load(): Promise<Updater | null> {
+  async function load(): Promise<AppUpdater | null> {
     if (!support.enabled) return null;
     if (updater) return updater;
     const mod = (await import('electron-updater')) as unknown as {
-      autoUpdater?: Updater;
-      default?: { autoUpdater: Updater };
+      autoUpdater?: AppUpdater;
+      default?: { autoUpdater: AppUpdater };
     };
     const u = mod.autoUpdater ?? mod.default?.autoUpdater;
     if (!u) return null;
