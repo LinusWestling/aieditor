@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { ClientRole } from '@aieditor/shared';
 
@@ -45,13 +44,6 @@ export const noDevices: DeviceAuthority = {
   verify: async () => null,
   pair: async () => null,
 };
-
-/** Constant-time compare of two secrets (hash first so lengths match). */
-export function secretEquals(a: string, b: string): boolean {
-  const ha = createHash('sha256').update(a).digest();
-  const hb = createHash('sha256').update(b).digest();
-  return timingSafeEqual(ha, hb);
-}
 
 /**
  * Host header allow-list (DNS-rebinding defence) and Origin check (cross-site WebSocket

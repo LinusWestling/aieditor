@@ -17,6 +17,7 @@ import { fail, RpcFailure } from '../../core/errors.ts';
 import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { AgentBackend, BackendSink, HubLaunch, RelaunchOpts } from '../agents/backend.ts';
+import { agentEnv } from '../agents/env.ts';
 import type { SettingsStore } from '../settings/store.ts';
 import { Approvals } from './approvals.ts';
 import { BackendCatalog } from './backendCatalog.ts';
@@ -49,17 +50,6 @@ export interface LiveRegistryDeps {
   claudeDir?: string;
 }
 
-function baseEnv(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue;
-    // Never leak our own control vars or a parent Claude session's vars into agent CLIs.
-    if (k.startsWith('CLAUDE') || k === 'CLAUDECODE') continue;
-    out[k] = v;
-  }
-  return out;
-}
-
 /** Short title from the first prompt. */
 export function titleFrom(prompt: string | undefined): string {
   const t = (prompt ?? '')
@@ -84,7 +74,6 @@ export class LiveSessionRegistry implements SessionRegistry {
   #delivery: PromptDelivery;
   #approvals: Approvals;
   #hub: ((s: SessionSummary) => HubLaunch | null) | null = null;
-  #worktree: ((repoId: string, hint: string) => Promise<string>) | null = null;
   #usage: ((s: SessionSummary, raw: unknown) => void) | null = null;
   #waiters = new Set<() => void>();
 
@@ -436,7 +425,7 @@ export class LiveSessionRegistry implements SessionRegistry {
           ...(e.summary.effort ? { effort: e.summary.effort } : {}),
           ...(resumeExternalId ? { resumeExternalId, replayHistory } : {}),
           hub: this.#hub?.(e.summary) ?? null,
-          env: (this.#deps.env ?? baseEnv)(),
+          env: (this.#deps.env ?? agentEnv)(),
         },
         this.#sink(e),
       );
@@ -692,16 +681,6 @@ export class LiveSessionRegistry implements SessionRegistry {
 
   setHubLauncher(fn: (session: SessionSummary) => HubLaunch | null): void {
     this.#hub = fn;
-  }
-
-  setWorktreeCreator(fn: (repoId: string, branchHint: string) => Promise<string>): void {
-    this.#worktree = fn;
-  }
-
-  /** For session.create `worktree: 'new'`. */
-  async createWorktree(repoId: string, hint: string): Promise<string> {
-    if (!this.#worktree) return fail('unsupported', 'new worktrees arrive with the hub/worktrees workstream');
-    return this.#worktree(repoId, hint);
   }
 
   setUsageListener(fn: (session: SessionSummary, raw: unknown) => void): void {

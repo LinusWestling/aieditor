@@ -2,8 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { type ApprovalMode, CLAUDE_EFFORTS, type NativeAttention, type SessionState } from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
-import { type Pty, ptyEnv, spawnPty } from '../../terminal/pty.ts';
-import type { TerminalService } from '../../terminal/service.ts';
+import { type Pty, ptyEnv, spawnPty, type TerminalHost } from '../../terminal/index.ts';
 import type {
   BackendSession,
   BackendSink,
@@ -44,7 +43,7 @@ const MODE_FROM_FLAG = new Map(
 export { DEFAULT_TIMING, type NativeTiming } from './timing.ts';
 
 export interface NativeDeps {
-  terminals: TerminalService;
+  terminals: TerminalHost;
   hooks: HookRouter;
   log: Logger;
   /** `<dataDir>/claude-native`: per-session settings files and the hook relay. */

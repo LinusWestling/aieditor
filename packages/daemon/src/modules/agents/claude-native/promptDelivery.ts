@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { SessionState } from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
-import type { Pty } from '../../terminal/pty.ts';
+import type { Pty } from '../../terminal/index.ts';
 import type { BackendSink, PromptImage } from '../backend.ts';
 import {
   analyzeScreen,

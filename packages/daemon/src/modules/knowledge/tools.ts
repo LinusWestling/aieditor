@@ -8,7 +8,7 @@ import {
   HUB_MCP_NAME,
   type McpServerInfo,
 } from '@aieditor/shared';
-import { claudeConfigDir, homeDir } from '../skills/paths.ts';
+import { claudeConfigDir, homeDir } from '../../core/paths.ts';
 import { claudePlugins, pluginMcpServers } from '../skills/plugins.ts';
 
 /**

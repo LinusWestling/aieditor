@@ -51,7 +51,9 @@ async function setup() {
   registerGit(router, ctx);
   registerFs(router, ctx);
   registerPreview(router, ctx);
-  registerSessions(router, ctx, { resolveLaunch: () => ({ command: 'true', args: [], mock: false }) });
+  registerSessions(router, ctx, {
+    newWorktree: () => Promise.reject(new Error('no worktrees here')),
+  });
   const call = async (method: string, params: Record<string, unknown> = {}) =>
     router.dispatch(method, params, desktop);
   return { root, call, repos, sessions };
