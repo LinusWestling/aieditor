@@ -285,7 +285,7 @@ function mapKind(f: AcpToolCallFields): ToolKind {
   if (title.startsWith('mcp__') || title.includes('hub')) {
     // hub tool calls come through as `other` with the MCP tool name in the title
     if (
-      /(list_sessions|read_session|spawn_session|send_message|wait|report_to_parent|archive_session)/.test(
+      /(list_sessions|read_session|spawn_session|send_message|wait|report_to_parent|archive_session|stop_session)/.test(
         title,
       )
     )

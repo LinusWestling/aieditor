@@ -110,7 +110,12 @@ export const HUB_TOOLS = {
   },
   archive_session: {
     description:
-      'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself.',
+      'Archive a finished (idle or done) session you started or one of its descendants: stops its CLI, keeps the chat. Not yourself. A session still working must be stopped first (stop_session).',
+    input: z.object({ session_id: sessionRef }).strict(),
+  },
+  stop_session: {
+    description:
+      "Stop a session you started (or one of its descendants) that is still working, like the user's Stop button: its turn and its working descendants' turns are cancelled, and a CLI that does not stop within a few seconds is shut down. Use it on a stuck or no longer needed child, then archive_session it. Not yourself.",
     input: z.object({ session_id: sessionRef }).strict(),
   },
 } as const;
@@ -235,6 +240,13 @@ export interface ArchiveSessionResult {
   count: number;
 }
 
+export interface StopSessionResult {
+  stopped: true;
+  session_id: string;
+  /** Sessions (the target and its descendants) that were working and were asked to stop. */
+  count: number;
+}
+
 export interface HubToolResultMap {
   list_sessions: ListSessionsResult;
   list_agents: ListAgentsResult;
@@ -244,6 +256,7 @@ export interface HubToolResultMap {
   wait: WaitResult;
   report_to_parent: ReportResult;
   archive_session: ArchiveSessionResult;
+  stop_session: StopSessionResult;
   list_permissions: { permissions: ChildPermission[] };
   answer_permission: { ok: true };
 }

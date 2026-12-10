@@ -54,6 +54,8 @@ export interface HubDeps {
 
 /** States in which `archive_session` (and the auto-archive of sub-agents) may put a session away. */
 const ARCHIVABLE_STATES: SessionState[] = ['idle', ...DONE_STATES];
+/** States in which `stop_session` cancels a session's turn. */
+const STOPPABLE_STATES: SessionState[] = ['starting', 'running', 'waiting'];
 
 /**
  * The hub: everything agents can do to each other (D23), with the user in control (D24, D25, D33).
@@ -128,6 +130,8 @@ export class HubService {
         return this.#reports.report(caller, input as HubToolInput<'report_to_parent'>);
       case 'archive_session':
         return this.#archiveSession(caller, input as HubToolInput<'archive_session'>);
+      case 'stop_session':
+        return this.#stopSession(caller, input as HubToolInput<'stop_session'>);
       case 'list_permissions':
         return { permissions: childPermissions(this.#d, caller) };
       case 'answer_permission':
@@ -193,12 +197,32 @@ export class HubService {
     const busy = tree.find((s) => !s.archived && !ARCHIVABLE_STATES.includes(s.state));
     if (busy) {
       throw new HubToolError(
-        `refused: "${busy.title}" is still ${busy.state}; wait until it is idle or done before archiving`,
+        `refused: "${busy.title}" is still ${busy.state}; wait until it is idle or done, or stop it with stop_session, before archiving`,
       );
     }
     await this.#d.sessions.archive(t.id, true);
     this.#d.log.info('archived by hub tool', { caller: caller.id, target: t.id });
     return { archived: true as const, session_id: t.id, count: tree.filter((s) => !s.archived).length };
+  }
+
+  /**
+   * `stop_session`: the Stop button for an agent's own descendants (a stuck or unneeded child). Cancels the
+   * turn of the target and of every working descendant; the registry shuts down a CLI that ignores the
+   * cancel. Same subtree rules as archive_session.
+   */
+  async #stopSession(caller: SessionSummary, input: HubToolInput<'stop_session'>) {
+    const t = this.#sameRepo(caller, input.session_id);
+    if (t.id === caller.id) throw new HubToolError('you cannot stop yourself; end your turn instead');
+    if (!this.#isDescendant(caller.id, t)) {
+      throw new HubToolError('refused: you can only stop sessions that you started (your descendants)');
+    }
+    const working = [t, ...this.#descendants(t.id)].filter(
+      (s) => !s.archived && STOPPABLE_STATES.includes(s.state),
+    );
+    // Deepest first: a parent's turn may be waiting on its children.
+    for (const s of working.reverse()) await this.#d.sessions.cancel(s.id).catch(() => {});
+    this.#d.log.info('stopped by hub tool', { caller: caller.id, target: t.id, count: working.length });
+    return { stopped: true as const, session_id: t.id, count: working.length };
   }
 
   #isDescendant(ancestorId: string, s: SessionSummary): boolean {

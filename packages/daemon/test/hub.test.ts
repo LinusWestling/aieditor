@@ -131,7 +131,7 @@ const pendingFor = (r: Rig, parentId: string, ms?: number) =>
   );
 
 describe('hub MCP server through the stdio shim', () => {
-  it('speaks MCP: initialize and the ten tools', async () => {
+  it('speaks MCP: initialize and the eleven tools', async () => {
     const r = await rig();
     const parent = await r.session({});
     const mcp = connect(r.rt.launchFor(parent));
@@ -155,6 +155,7 @@ describe('hub MCP server through the stdio shim', () => {
         'report_to_parent',
         'send_message',
         'spawn_session',
+        'stop_session',
         'wait',
       ].sort(),
     );
@@ -572,6 +573,32 @@ describe('hub MCP server through the stdio shim', () => {
     // A child cannot archive its parent either.
     const c = connect(r.rt.launchFor(await r.session({ parentId: parent.id, origin: 'hub' })));
     expect((await c.tool('archive_session', { session_id: parent.id })).isError).toBe(true);
+  });
+
+  it('stop_session: stops a working descendant and its working children, so it can be archived', async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const kid = await r.session({ parentId: parent.id, origin: 'hub' });
+    const grandkid = await r.session({ parentId: kid.id, origin: 'hub' });
+    const stranger = await r.session({});
+    r.sessions.setState(kid.id, 'running');
+    r.sessions.setState(grandkid.id, 'waiting');
+    r.sessions.setState(stranger.id, 'running');
+    const p = connect(r.rt.launchFor(parent));
+    // Not yourself, not outside your subtree.
+    expect((await p.tool('stop_session', { session_id: parent.id })).isError).toBe(true);
+    const other = await p.tool('stop_session', { session_id: stranger.id });
+    expect(other.isError).toBe(true);
+    expect(r.sessions.get(stranger.id)?.state).toBe('running');
+    // A working child cannot be archived; the refusal points at stop_session.
+    const busy = await p.tool('archive_session', { session_id: kid.id });
+    expect(busy.text).toContain('stop_session');
+    const stopped = await p.tool('stop_session', { session_id: kid.id });
+    expect(stopped.isError).toBe(false);
+    expect(stopped.data).toMatchObject({ stopped: true, session_id: kid.id, count: 2 });
+    expect(r.sessions.get(kid.id)?.state).toBe('idle');
+    expect(r.sessions.get(grandkid.id)?.state).toBe('idle');
+    expect((await p.tool('archive_session', { session_id: kid.id })).isError).toBe(false);
   });
 
   describe('CLI sub-agents', () => {
