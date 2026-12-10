@@ -5,86 +5,17 @@ import type { ChatItem, ModelOption } from '@aieditor/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger, type Logger } from '../src/core/log.ts';
-import type {
-  AgentBackend,
-  BackendSession,
-  BackendSink,
-  ErrorClass,
-  PromptImage,
-} from '../src/modules/agents/backend.ts';
+import type { ErrorClass } from '../src/modules/agents/backend.ts';
 import { BackendCatalog } from '../src/modules/sessions/backendCatalog.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
 import { eventually } from './support/eventually.ts';
+import { type FakeLive, fakeBackend } from './support/fakeBackend.ts';
 import { tempDir } from './support/tmp.ts';
 
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 const IMG = { mimeType: 'image/png' as const, data: PNG };
-
-type Reply = (text: string) => Promise<void>;
-
-/** One started CLI: records prompts and closes; each prompt answers with `reply` (default: done). */
-class FakeLive implements BackendSession {
-  closes = 0;
-  prompts: { text: string; from: string; images?: PromptImage[] }[] = [];
-  reply: Reply | undefined;
-  readonly sink: BackendSink;
-  constructor(sink: BackendSink) {
-    this.sink = sink;
-  }
-  prompt(text: string, from: 'desktop' | 'device', hooks?: { images?: PromptImage[] }): Promise<void> {
-    this.prompts.push({ text, from, ...(hooks?.images ? { images: hooks.images } : {}) });
-    return this.reply?.(text) ?? Promise.resolve();
-  }
-  async cancel() {}
-  async setMode() {}
-  async respond() {}
-  async deliverHubMessage() {}
-  async close() {
-    this.closes++;
-  }
-}
-
-/** A codex-acp stand-in whose next start waits until the test releases it (`hold`). */
-function fakeBackend() {
-  const lives: FakeLive[] = [];
-  let gate: { release: () => void; fail: (e: Error) => void } | undefined;
-  const backend: AgentBackend = {
-    id: 'codex-acp',
-    probe: async () => ({
-      backend: 'codex-acp',
-      provider: 'codex',
-      installed: true,
-      login: { status: 'signed-in', method: null },
-      modes: [],
-      capabilities: { nestedSubagents: false, resume: false, list: false, fork: false, hub: false },
-    }),
-    start: async (_opts, sink) => {
-      const live = new FakeLive(sink);
-      if (gate) {
-        const g = gate;
-        gate = undefined;
-        await new Promise<void>((resolve, reject) => {
-          g.release = resolve;
-          g.fail = reject;
-        });
-      }
-      lives.push(live);
-      return live;
-    },
-  };
-  return {
-    backend,
-    lives,
-    /** The next start waits; returns the hand that releases it. */
-    hold() {
-      const g = { release: () => {}, fail: (_e: Error) => {} };
-      gate = g;
-      return { release: () => g.release(), fail: (e: Error) => g.fail(e) };
-    },
-  };
-}
 
 const quiet = createLogger('test', true);
 

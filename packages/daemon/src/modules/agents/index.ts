@@ -8,6 +8,8 @@ import { ClaudeNativeBackend } from './claude-native/backend.ts';
 import { HookRouter } from './claude-native/hooks.ts';
 import { launcherFor } from './launch.ts';
 
+export { type SubagentHistory, subagentHistory } from './claude-native/subagent.ts';
+
 export interface AgentsModuleOptions {
   /** The terminal drawer that shows claude-native's PTYs (registerTerminal's service). */
   terminals: TerminalHost;

@@ -18,6 +18,7 @@ import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { AgentBackend, BackendSink, HubLaunch, RelaunchOpts } from '../agents/backend.ts';
 import { agentEnv } from '../agents/env.ts';
+import type { SubagentHistory } from '../agents/index.ts';
 import type { SettingsStore } from '../settings/index.ts';
 import { Approvals } from './approvals.ts';
 import { BackendCatalog } from './backendCatalog.ts';
@@ -35,6 +36,7 @@ import { revertToolCall } from './revertEdit.ts';
 import { type Entry, SessionStore } from './store.ts';
 import { backfillSubagents } from './subagentBackfill.ts';
 import { now, putItem, recentPatch, settleItems, systemItem } from './timeline.ts';
+import { StateWaiters } from './waiters.ts';
 
 /** How long Stop waits for the CLI to end its turn before shutting it down. */
 const STOP_GRACE_MS = 5_000;
@@ -46,8 +48,8 @@ export interface LiveRegistryDeps {
   settings: SettingsStore;
   /** Base env for agent children (CLAUDE* stripped). */
   env?: () => Record<string, string>;
-  /** Claude Code's config dir, where sub-agent transcripts live (default `~/.claude`; tests point it elsewhere). */
-  claudeDir?: string;
+  /** Claude's sub-agent files (agents' reader): fills finished sub-agents' chats on load. Without it, no backfill. */
+  subagentHistory?: SubagentHistory;
 }
 
 /** Short title from the first prompt. */
@@ -75,7 +77,7 @@ export class LiveSessionRegistry implements SessionRegistry {
   #approvals: Approvals;
   #hub: ((s: SessionSummary) => HubLaunch | null) | null = null;
   #usage: ((s: SessionSummary, raw: unknown) => void) | null = null;
-  #waiters = new Set<() => void>();
+  #waiters = new StateWaiters((id) => this.get(id));
   /** stopAll ran (quit): no CLI starts any more (D14). */
   #stopping = false;
 
@@ -106,8 +108,10 @@ export class LiveSessionRegistry implements SessionRegistry {
       else this.#syncRecent(e, false);
     });
     // Sub-agents saved before their own transcript was followed: fill their chat in the background.
+    const history = this.#deps.subagentHistory;
+    if (!history) return;
     void backfillSubagents(this.#store.all(), {
-      claudeDir: this.#deps.claudeDir,
+      history,
       get: (id) => this.#store.get(id),
       update: (e, patch) => this.#update(e, patch),
       append: (e, item) => this.#item(e, 'append', item),
@@ -206,7 +210,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     e.summary = { ...e.summary, ...patch, updatedAt: now() };
     this.#deps.bus.emit('session.updated', e.summary);
     this.#store.save(e);
-    for (const w of [...this.#waiters]) w();
+    this.#waiters.notify();
   }
 
   #item(e: Entry, _op: 'append' | 'replace', item: ChatItem): void {
@@ -568,7 +572,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     await this.#store.remove(sessionId);
     await removeImages(this.#deps.dataDir, sessionId).catch(() => {});
     this.#deps.bus.emit('session.removed', { sessionId });
-    for (const w of [...this.#waiters]) w();
+    this.#waiters.notify();
   }
 
   async archive(sessionId: string, archived: boolean): Promise<SessionSummary> {
@@ -641,30 +645,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     states: SessionState[],
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<SessionSummary> {
-    return new Promise((resolve, reject) => {
-      let timer: NodeJS.Timeout | undefined;
-      const onAbort = () => done(() => reject(new RpcFailure('conflict', 'aborted')));
-      const done = (f: () => void) => {
-        this.#waiters.delete(check);
-        if (timer) clearTimeout(timer);
-        opts.signal?.removeEventListener('abort', onAbort);
-        f();
-      };
-      const check = () => {
-        const s = this.get(sessionId);
-        if (!s) return done(() => reject(new RpcFailure('not_found', 'session closed')));
-        if (states.includes(s.state)) done(() => resolve(s));
-      };
-      if (opts.timeoutMs)
-        timer = setTimeout(() => done(() => reject(new RpcFailure('conflict', 'timeout'))), opts.timeoutMs);
-      if (opts.signal?.aborted) {
-        onAbort();
-        return;
-      }
-      opts.signal?.addEventListener('abort', onAbort, { once: true });
-      this.#waiters.add(check);
-      check();
-    });
+    return this.#waiters.waitFor(sessionId, states, opts);
   }
 
   /* ---------------- hub hooks ---------------- */
