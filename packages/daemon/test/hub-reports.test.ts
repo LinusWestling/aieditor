@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
 import { HubService, type HubWorktrees } from '../src/modules/hub/service.ts';
-import { FakeSessionRegistry } from '../src/modules/sessions/registry.ts';
+import { FakeSessionRegistry } from './support/fakeSessions.ts';
 
 interface Rig {
   service: HubService;
