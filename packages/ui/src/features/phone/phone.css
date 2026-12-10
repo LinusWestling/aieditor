@@ -42,3 +42,59 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .phone.app button.btn:disabled{opacity:.45;cursor:default;filter:saturate(.6)}
 .phone.app .cmd.nop::before{content:none}
 .phone-ui .stale-banner{top:calc(env(safe-area-inset-top) + 8px)}
+/* kit adoption (UA-phone): classes for what used to be inline styles */
+.phd .pback{margin-left:-8px}
+.phone.app .tc>button.h{width:100%}
+.tc>.out.pclip{max-height:220px;overflow:auto}
+.phone.app .in>.bare{width:100%}
+.phone.app .in.ta.ptall{min-height:110px}
+.phone.app .in.ta.ptall>textarea{min-height:100px}
+.phone.app .in.ta.pmid{min-height:90px}
+.phone.app .in.ta.pmid>textarea{min-height:80px}
+.pdeliv{align-self:flex-end;display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;font-size:var(--t-xs);color:var(--text-3)}
+.pimgs{align-self:flex-end}
+.msg.me.pending{opacity:.7}
+.pthought{font-style:italic}
+.pcap{padding:var(--s3) var(--s4) var(--s1)}
+.pcap.top{padding:var(--s2) var(--s4)}
+.pgutter{padding:0 var(--s3)}
+.phone.app button.tc{text-align:left;width:100%}
+.phone.app .prow .sx-kind{margin-right:6px}
+.prow .st.acc{color:var(--ac-text)}
+.phone.app button.parch{margin:var(--s2) var(--s4)}
+.pgrid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.phone.app button.opt.pc{align-items:center;padding:var(--s2) var(--s3)}
+.phone.app button.opt.pc.l{padding:var(--s3)}
+.phone.app button.send{border:0}
+.phone.app button.mi.psheet{padding:var(--s3) var(--s2);width:100%;background:none}
+.psheet-hd{padding:0 var(--s1) var(--s2)}
+.psheet-ft{padding:var(--s2) var(--s1) 0}
+.pctx{padding:0 var(--s1)}
+.pnote{text-align:center}
+.phone.app button.pusage{display:flex;gap:8px;align-items:center;padding:var(--s2) var(--s1)}
+.pask-cmd{white-space:pre-wrap;word-break:break-all}
+.tc.ask>.bd.pask{border-top:0}
+.phone.app button.pfile{margin:0 var(--s2) var(--s2)}
+.pquote{margin:0}
+.phone.app button.me-btn{border:0}
+.me-btn.l{width:40px;height:40px}
+.poverlay{position:absolute;inset:0;opacity:0}
+.phone.app button.punpair{margin-bottom:var(--s3)}
+.pspacer{min-height:var(--s6)}
+.pme{padding-bottom:var(--s2)}
+.pscroll.pfiles{padding:0 var(--s1)}
+.prow.pfile-row{grid-template-columns:16px 1fr auto 12px}
+.pfile-name,.prow .tt.pfile-name{font-size:var(--t-sm)}
+.phd .ttl.pmd{font-size:var(--t-md)}
+.pfoot{padding:var(--s3) var(--s4)}
+.pfoot.s{padding:var(--s2) var(--s4)}
+.phone.app button.card.pthumb{overflow:hidden;padding:0}
+.pthumb .thumb{height:80px;display:flex;align-items:center;justify-content:center}
+.pthumb-ft{padding:var(--s2)}
+.pscroll.pcol{display:flex;flex-direction:column}
+.pcenter>.glyph,.pcenter>.chip{align-self:center}
+.psub{margin-top:-8px}
+.pleft{text-align:left}
+.pjc{display:flex;justify-content:center}
+.words>.pw{display:contents}
+.pgap-top{margin-top:var(--s4)}

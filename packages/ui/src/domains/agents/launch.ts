@@ -2,7 +2,7 @@ import type { AgentBackendInfo, BackendId, ModelOption, ProviderId } from '@aied
 import { PROVIDERS } from '@aieditor/shared';
 
 /** Backends of a provider worth offering: the ones the computer reports (all of them until it has). */
-export function backendsFor(p: ProviderId, agents: AgentBackendInfo[] | null): BackendId[] {
+export function backendsFor(p: ProviderId, agents: AgentBackendInfo[] | null | undefined): BackendId[] {
   const all = PROVIDERS[p].backends;
   if (!agents) return all;
   const known = all.filter((b) => agents.some((a) => a.backend === b));
@@ -12,7 +12,7 @@ export function backendsFor(p: ProviderId, agents: AgentBackendInfo[] | null): B
 /** The backend a provider starts with: the picked one if still offered, else the first ready one. */
 export function pickBackend(
   p: ProviderId,
-  agents: AgentBackendInfo[] | null,
+  agents: AgentBackendInfo[] | null | undefined,
   chosen: BackendId | null,
 ): BackendId | undefined {
   const list = backendsFor(p, agents);
@@ -45,6 +45,3 @@ export function modelChoices(
 export function initialEffort(efforts: string[] | undefined, preferred: string | undefined): string {
   return preferred && efforts?.includes(preferred) ? preferred : '';
 }
-
-// Usage formatting moved to the usage domain; re-exported for the phone call sites.
-export { orderWindows, resetLabel } from '../usage/format.ts';
