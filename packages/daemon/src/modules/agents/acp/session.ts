@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { type ApprovalMode, HARNESSES, HUB_MCP_NAME, type SessionState } from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
@@ -10,12 +9,12 @@ import type {
   RelaunchOpts,
 } from '../backend.ts';
 import type { AcpBackend } from './backend.ts';
+import { SessionConfig } from './config.ts';
 import { classify } from './errors.ts';
+import { sys } from './items.ts';
 import { JsonRpcError } from './jsonrpc.ts';
-import { nearestEffort, readEfforts, readModels } from './options.ts';
 import { AcpPermissions } from './permissions.ts';
 import { type AgentProcess, withTimeout } from './process.ts';
-import { nativeMode } from './profiles.ts';
 import { Transcript } from './transcript.ts';
 import type {
   AcpAuthStatus,
@@ -56,14 +55,7 @@ export class AcpSession implements BackendSession {
   #byAcp = new Map<string, Transcript>();
   #childCancel = new Set<string>();
   #permissions = new AcpPermissions();
-  #configOptions: AcpConfigOption[] = [];
-  #modes: string[] = [];
-  /** How this CLI switches model: a config option id, `set_model` (unstable `models` field), or not at all. */
-  #modelVia: { configId: string } | 'set_model' | null = null;
-  #model: string | undefined;
-  /** The agent's `thought_level` config option id, when it has one. */
-  #effortConfigId: string | undefined;
-  #effort: string | undefined;
+  #config: SessionConfig;
   #queue: Turn[] = [];
   #busy = false;
   #promptActive = false;
@@ -91,6 +83,7 @@ export class AcpSession implements BackendSession {
     this.#opts = opts;
     this.#sink = sink;
     this.#log = log;
+    this.#config = new SessionConfig(backend, proc.peer, sink, () => this.#acpId);
   }
 
   get externalId(): string {
@@ -99,7 +92,7 @@ export class AcpSession implements BackendSession {
 
   /** Advertised native mode ids (modes or mode config option), for the registry's checks. */
   get advertisedModes(): string[] {
-    return this.#modes;
+    return this.#config.modes;
   }
 
   async open(initParams: object, timeoutMs: number): Promise<void> {
@@ -160,47 +153,8 @@ export class AcpSession implements BackendSession {
       this.#root = this.#transcript(setup.sessionId, this.#opts.sessionId, this.#sink);
     }
     this.#sink.externalId(this.#acpId);
-    this.#readSetup(setup);
-    await this.setMode(this.#opts.mode, true);
-    const want = this.#opts.model;
-    if (want && want !== this.#model) {
-      await this.setModel(want).catch((e: unknown) => {
-        const why = e instanceof Error ? e.message : String(e);
-        this.#sink.item(
-          'append',
-          sys(
-            'warn',
-            `Could not switch to model "${want}": ${why}. It runs on ${this.#model ?? 'its default'}.`,
-            'model',
-          ),
-        );
-      });
-    }
-    const asked = this.#opts.effort;
-    const levels = readEfforts({ configOptions: this.#configOptions })?.efforts ?? [];
-    const wantEffort = asked ? nearestEffort(asked, levels) : undefined;
-    if (asked && wantEffort && wantEffort !== asked)
-      this.#sink.item(
-        'append',
-        sys(
-          'info',
-          `This model has no effort "${asked}"; using "${wantEffort}", the closest it offers.`,
-          'effort',
-        ),
-      );
-    if (wantEffort && wantEffort !== this.#effort) {
-      await this.setEffort(wantEffort).catch((e: unknown) => {
-        const why = e instanceof Error ? e.message : String(e);
-        this.#sink.item(
-          'append',
-          sys(
-            'warn',
-            `Could not set effort "${wantEffort}": ${why}. It runs on ${this.#effort ?? 'its default'}.`,
-            'effort',
-          ),
-        );
-      });
-    }
+    this.#config.read(setup);
+    await this.#config.applyStart(this.#opts);
     // The registry moves the session to idle, or straight into its first prompt.
   }
 
@@ -208,20 +162,6 @@ export class AcpSession implements BackendSession {
     const t = new Transcript(ourId, this.#opts.cwd, sink);
     this.#byAcp.set(acpId, t);
     return t;
-  }
-
-  #readSetup(setup: AcpSessionSetup) {
-    if (setup.configOptions) this.#configOptions = setup.configOptions;
-    this.#readModel(setup);
-    this.#readEffort(setup);
-    const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
-    if (modeOpt?.options) {
-      this.#modes = modeOpt.options.flatMap((o) =>
-        'group' in o ? o.options.map((x) => x.value) : [o.value],
-      );
-    } else if (setup.modes?.availableModes) {
-      this.#modes = setup.modes.availableModes.map((m) => m.id);
-    }
   }
 
   /* ---------- prompts (serialized; hub messages queue behind the user's turn) ---------- */
@@ -396,97 +336,16 @@ export class AcpSession implements BackendSession {
     return true;
   }
 
-  async setMode(mode: ApprovalMode, init: boolean | RelaunchOpts = false): Promise<void> {
-    const initial = init === true; // ACP switches in place: RelaunchOpts do not apply
-    const native = nativeMode(this.#backend.profile, mode);
-    if (!native) throw new RpcFailure('unsupported', `${this.#backend.id} has no ${mode} mode`);
-    const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
-    if (this.#modes.length && !this.#modes.includes(native)) {
-      if (initial) {
-        this.#sink.item(
-          'append',
-          sys('warn', `This CLI did not offer mode "${native}"; it runs in its own default.`, 'mode'),
-        );
-        return;
-      }
-      throw new RpcFailure('unsupported', `this CLI version does not offer "${native}"`);
-    }
-    if (modeOpt) {
-      if (modeOpt.currentValue === native) return;
-      const res = await this.#proc.peer.request<{ configOptions?: AcpConfigOption[] }>(
-        'session/set_config_option',
-        {
-          sessionId: this.#acpId,
-          configId: modeOpt.id,
-          value: native,
-        },
-      );
-      if (res?.configOptions) {
-        this.#configOptions = res.configOptions;
-        const actual = res.configOptions.find((o) => o.id === modeOpt.id)?.currentValue;
-        if (typeof actual === 'string' && actual !== native)
-          throw new RpcFailure('conflict', `The agent kept approval mode "${actual}".`);
-      }
-      return;
-    }
-    if (this.#modes.length || !initial) {
-      await this.#proc.peer.request('session/set_mode', { sessionId: this.#acpId, modeId: native });
-    }
+  setMode(mode: ApprovalMode, init: boolean | RelaunchOpts = false): Promise<void> {
+    return this.#config.setMode(mode, init);
   }
 
-  /** Report the CLI's model list and current model (session/new, config_option_update). */
-  #readModel(setup: Pick<AcpSessionSetup, 'configOptions' | 'models'>) {
-    const r = readModels(setup);
-    if (!r.models.length) return;
-    this.#modelVia = r.configId ? { configId: r.configId } : 'set_model';
-    this.#model = r.current;
-    this.#sink.info({ models: r.models, ...(r.current ? { model: r.current } : {}) });
+  setEffort(effort: string): Promise<void> {
+    return this.#config.setEffort(effort);
   }
 
-  /** Report the agent's effort levels and current one (session/new, config_option_update). */
-  #readEffort(setup: Pick<AcpSessionSetup, 'configOptions'>) {
-    const r = readEfforts(setup);
-    if (!r) return;
-    this.#effortConfigId = r.configId;
-    this.#effort = r.current;
-    this.#backend.noteEfforts({ efforts: r.efforts, ...(r.default ? { default: r.default } : {}) });
-    this.#sink.info({ efforts: r.efforts, ...(r.current ? { effort: r.current } : {}) });
-  }
-
-  async setEffort(effort: string): Promise<void> {
-    if (!this.#effortConfigId)
-      throw new RpcFailure('unsupported', 'this CLI does not offer an effort choice over ACP');
-    const res = await this.#proc.peer.request<{ configOptions?: AcpConfigOption[] }>(
-      'session/set_config_option',
-      { sessionId: this.#acpId, configId: this.#effortConfigId, value: effort },
-    );
-    if (res?.configOptions) this.#configOptions = res.configOptions;
-    this.#effort = effort;
-    this.#sink.info({ effort });
-  }
-
-  async setModel(model: string): Promise<void> {
-    const via = this.#modelVia;
-    if (!via) throw new RpcFailure('unsupported', 'this CLI does not offer a model choice over ACP');
-    if (via === 'set_model') {
-      await this.#proc.peer.request('session/set_model', { sessionId: this.#acpId, modelId: model });
-    } else {
-      const res = await this.#proc.peer.request<{ configOptions?: AcpConfigOption[] }>(
-        'session/set_config_option',
-        {
-          sessionId: this.#acpId,
-          configId: via.configId,
-          value: model,
-        },
-      );
-      if (res?.configOptions) {
-        this.#configOptions = res.configOptions;
-        // Effort levels can differ per model (Kimi Highspeed: on/max only).
-        this.#readEffort({ configOptions: res.configOptions });
-      }
-    }
-    this.#model = model;
-    this.#sink.info({ model });
+  setModel(model: string): Promise<void> {
+    return this.#config.setModel(model);
   }
 
   async respond(requestId: string, optionId: string): Promise<void> {
@@ -585,11 +444,7 @@ export class AcpSession implements BackendSession {
       }
       case 'config_option_update': {
         const opts = (u as { configOptions?: AcpConfigOption[] }).configOptions;
-        if (opts && t === this.#root) {
-          this.#configOptions = opts;
-          this.#readModel({ configOptions: opts });
-          this.#readEffort({ configOptions: opts });
-        }
+        if (opts && t === this.#root) this.#config.update(opts);
         return;
       }
       case 'current_mode_update': {
@@ -662,15 +517,4 @@ export class AcpSession implements BackendSession {
     this.#root?.endTurn();
     this.#sink.exited(code, this.#proc.tail());
   }
-}
-
-export function sys(level: 'info' | 'warn' | 'error', text: string, code?: string) {
-  return {
-    kind: 'system' as const,
-    id: randomUUID(),
-    at: new Date().toISOString(),
-    level,
-    text,
-    ...(code ? { code } : {}),
-  };
 }
