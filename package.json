@@ -24,6 +24,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "biome check .",
     "format": "biome check --write .",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
     "qa:seed": "node scripts/qa-seed.mjs",
     "qa:serve": "node scripts/qa-serve.mjs",
     "qa:desktop": "node scripts/qa-serve.mjs --desktop",
