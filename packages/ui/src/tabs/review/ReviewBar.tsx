@@ -1,10 +1,25 @@
 import type { GitStatus } from '@aieditor/shared';
-import type { ReactNode } from 'react';
+import { type ReactNode, useCallback, useState } from 'react';
+import { IconButton, Segmented } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
-import { usePopover } from '../../shell/usePopover.ts';
+import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import type { ReviewCmd } from './util.ts';
 
 export type View = 'split' | 'uni' | 'edit';
+
+const VIEWS = [
+  { value: 'split', label: 'Split', testid: 'view-split' },
+  { value: 'uni', label: 'Unified', testid: 'view-uni' },
+  { value: 'edit', label: 'Edit', testid: 'view-edit' },
+] as const;
+
+const MORE: ReadonlyArray<[icon: string, label: string, cmd: ReviewCmd]> = [
+  ['history', 'History', 'log'],
+  ['stash', 'Stash changes…', 'stash'],
+  ['merge', 'Merge a branch…', 'merge'],
+  ['branch', 'New branch…', 'new-branch'],
+  ['cmd', 'Keyboard shortcuts', 'keys'],
+];
 
 /** Toolbar over the diff: view switch + Fetch / Pull / Push + the ⋯ menu (cr-more). */
 export function ReviewBar({
@@ -39,42 +54,36 @@ export function ReviewBar({
   /** Let the toolbar flow onto a second line instead of running out of its panel. */
   wrapBar?: boolean;
 }) {
-  const more = usePopover();
+  const [moreAnchor, setMoreAnchor] = useState<HTMLButtonElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const closeMore = useCallback(() => setMoreOpen(false), []);
+  const moreItems: MenuItem[] = [
+    ...MORE.map(([icon, label, cmd]) => ({ icon, label, run: () => onCmd(cmd) })),
+    {
+      icon: 'trash',
+      label: 'Discard all changes…',
+      danger: true,
+      divider: true,
+      run: () => onCmd('discard-all'),
+    },
+  ];
   const head = status?.branch;
   const ahead = head?.ahead ?? 0;
   const behind = head?.behind ?? 0;
   const noUpstream = !!head?.branch && !head.upstream;
   const unborn = !!head && head.oid === null && !!head.branch;
   return (
-    <div
-      className="ph"
-      style={
-        wrapBar
-          ? { gap: 'var(--s2)', flexWrap: 'wrap', height: 'auto', minHeight: 48, paddingBlock: 6 }
-          : { gap: 'var(--s2)' }
-      }
-    >
+    <div className={wrapBar ? 'ph review-bar wrapbar' : 'ph review-bar'}>
       {title}
       <span className="sp" />
       {extra}
       {view && onView && (
-        <span className="seg" role="tablist">
-          {(['split', 'uni', 'edit'] as const).map((v) => {
-            const hidden = narrow && v === 'split';
-            if (hidden) return null;
-            return (
-              <button
-                type="button"
-                key={v}
-                className={view === v ? 'on' : ''}
-                onClick={() => onView(v)}
-                data-testid={`view-${v}`}
-              >
-                {v === 'split' ? 'Split' : v === 'uni' ? 'Unified' : 'Edit'}
-              </button>
-            );
-          })}
-        </span>
+        <Segmented
+          value={view}
+          options={narrow ? VIEWS.filter((v) => v.value !== 'split') : VIEWS}
+          onChange={onView}
+          ariaLabel="Diff view"
+        />
       )}
       {view && view !== 'edit' && onWrap && (
         <button
@@ -88,7 +97,7 @@ export function ReviewBar({
           Wrap
         </button>
       )}
-      <span className="row" style={{ gap: 2, marginLeft: 'var(--s2)', flex: 'none' }}>
+      <span className="row review-remote">
         <button
           type="button"
           className="btn sm ghost"
@@ -136,55 +145,18 @@ export function ReviewBar({
           {noUpstream ? 'Publish' : 'Push'}
           {ahead > 0 ? ` ${ahead}` : ''}
         </button>
-        <span ref={more.ref} style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            onClick={more.toggle}
-            data-testid="more-btn"
-            title="More Git actions"
-          >
-            <Icon name="more" size="s" />
-          </button>
-          {more.open && (
-            <div className="pop" style={{ right: 0, top: 32, width: 240 }} data-testid="more-menu">
-              {(
-                [
-                  ['history', 'History', 'log'],
-                  ['stash', 'Stash changes…', 'stash'],
-                  ['merge', 'Merge a branch…', 'merge'],
-                  ['branch', 'New branch…', 'new-branch'],
-                  ['cmd', 'Keyboard shortcuts', 'keys'],
-                ] as const
-              ).map(([icon, label, cmd]) => (
-                <button
-                  type="button"
-                  key={cmd}
-                  className="it"
-                  onClick={() => {
-                    more.setOpen(false);
-                    onCmd(cmd);
-                  }}
-                >
-                  <Icon name={icon} size="s" />
-                  <span className="sm">{label}</span>
-                </button>
-              ))}
-              <hr className="d" />
-              <button
-                type="button"
-                className="it bad-t"
-                onClick={() => {
-                  more.setOpen(false);
-                  onCmd('discard-all');
-                }}
-              >
-                <Icon name="trash" size="s" />
-                <span className="sm">Discard all changes…</span>
-              </button>
-            </div>
-          )}
-        </span>
+        <IconButton
+          icon="more"
+          label="More Git actions"
+          size="s"
+          ghost
+          ref={setMoreAnchor}
+          onClick={() => setMoreOpen((o) => !o)}
+          data-testid="more-btn"
+        />
+        {moreOpen && (
+          <Menu anchor={moreAnchor} align="right" items={moreItems} onClose={closeMore} testId="more-menu" />
+        )}
       </span>
     </div>
   );

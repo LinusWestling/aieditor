@@ -1,15 +1,24 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
-import type { GitCommit, GitDiffFile } from '@aieditor/shared';
+import type { GitCommit } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useRpc } from '../../api/hooks.ts';
+import { IconButton, Segmented } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
+import { baseName } from '../../domains/git/logic.ts';
 import { useApp } from '../../state/app.tsx';
 import { DiffView } from './DiffView.tsx';
 import { PromptModal } from './PromptModal.tsx';
 import { useNarrow } from './useDiffSet.ts';
 import type { useGit } from './useGit.ts';
-import { baseName, relTime, stateClass, stateLetter } from './util.ts';
+import { relTime, stateClass, stateLetter } from './util.ts';
 
 const PAGE = 100;
+
+const SCOPES = [
+  { value: 'branch', label: 'This branch' },
+  { value: 'all', label: 'All branches', testid: 'log-all' },
+] as const;
 
 /** Read-only history plus commit detail (cr-log). No rebase or cherry-pick (D10). */
 export function LogView({
@@ -29,7 +38,6 @@ export function LogView({
   const [commits, setCommits] = useState<GitCommit[]>([]);
   const [more, setMore] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
-  const [files, setFiles] = useState<GitDiffFile[] | undefined>();
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [branchFrom, setBranchFrom] = useState<GitCommit | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -63,19 +71,10 @@ export function LogView({
   }, [load, headOid]);
 
   const commit = commits.find((c) => c.oid === sel);
-  useEffect(() => {
-    setFiles(undefined);
-    setOpenFile(null);
-    if (!sel || !repo) return;
-    let live = true;
-    api.call('git.diff', { repoId: repo.id, commit: sel }).then(
-      (f) => live && setFiles(f),
-      () => live && setFiles([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, repo, sel]);
+  const diff = useRpc('git.diff', sel && repo ? { repoId: repo.id, commit: sel } : null);
+  const files = diff.error ? [] : diff.data;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new commit starts with every file folded
+  useEffect(() => setOpenFile(null), [sel]);
 
   const adds = files?.reduce((n, f) => n + f.additions, 0) ?? 0;
   const dels = files?.reduce((n, f) => n + f.deletions, 0) ?? 0;
@@ -90,39 +89,18 @@ export function LogView({
               Changes
             </button>
             <b>History</b>
-            <span className="seg">
-              <button
-                type="button"
-                className={scope === 'branch' ? 'on' : ''}
-                onClick={() => setScope('branch')}
-              >
-                This branch
-              </button>
-              <button
-                type="button"
-                className={scope === 'all' ? 'on' : ''}
-                onClick={() => setScope('all')}
-                data-testid="log-all"
-              >
-                All branches
-              </button>
-            </span>
+            <Segmented value={scope} options={SCOPES} onChange={setScope} ariaLabel="History scope" />
           </>,
         )}
         <div className="fill">
           <div className="scroll">
             <div className="list">
               {error && <div className="bad-t sm">{error}</div>}
-              {!error && commits.length === 0 && (
-                <div className="t3 sm" style={{ padding: 'var(--s3)' }}>
-                  No commits yet.
-                </div>
-              )}
+              {!error && commits.length === 0 && <div className="t3 sm log-note">No commits yet.</div>}
               {commits.map((c) => (
                 <div
                   key={c.oid}
-                  className={`frow${c.oid === sel ? ' on' : ''}`}
-                  style={{ height: 44, gap: 'var(--s3)' }}
+                  className={`frow log-row${c.oid === sel ? ' on' : ''}`}
                   onClick={() => setSel(c.oid)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') setSel(c.oid);
@@ -144,22 +122,12 @@ export function LogView({
                   tabIndex={0}
                   data-testid="commit-row"
                 >
-                  <span style={{ width: 14, display: 'flex', justifyContent: 'center' }}>
-                    <span
-                      className={c.parents.length > 1 ? 'dot idle' : 'dot'}
-                      style={c.parents.length > 1 ? undefined : { background: 'var(--ac)' }}
-                    />
+                  <span className="log-dot">
+                    <span className={c.parents.length > 1 ? 'dot idle' : 'dot tip'} />
                   </span>
-                  <span className="nm" style={{ minWidth: 60 }}>
-                    {c.oid === sel ? <b>{c.subject}</b> : c.subject}
-                  </span>
+                  <span className="nm">{c.oid === sel ? <b>{c.subject}</b> : c.subject}</span>
                   {(compact ? c.refs.slice(0, 1) : c.refs).map((r) => (
-                    <span
-                      key={r}
-                      className="chip mono"
-                      title={r}
-                      style={{ maxWidth: compact ? 110 : 220, overflow: 'hidden', textOverflow: 'ellipsis' }}
-                    >
+                    <span key={r} className={`chip mono log-ref${compact ? ' s' : ''}`} title={r}>
                       {r}
                     </span>
                   ))}
@@ -169,8 +137,7 @@ export function LogView({
                     </span>
                   )}
                   <span
-                    className="t3 xs"
-                    style={{ width: compact ? 'auto' : 150, textAlign: 'right', flex: 'none' }}
+                    className={`t3 xs log-by${compact ? ' s' : ''}`}
                     title={`${c.author} · ${relTime(c.date)}`}
                   >
                     {compact ? relTime(c.date) : `${c.author} · ${relTime(c.date)}`}
@@ -179,7 +146,7 @@ export function LogView({
                 </div>
               ))}
               {more && (
-                <div className="row" style={{ justifyContent: 'center', padding: 'var(--s3)' }}>
+                <div className="row log-more">
                   <button type="button" className="btn sm" onClick={() => void load(commits.length)}>
                     Load more
                   </button>
@@ -189,40 +156,31 @@ export function LogView({
           </div>
         </div>
       </section>
-      <aside
-        className="panel rail"
-        style={{ width: 'clamp(240px, 28vw, 360px)' }}
-        data-testid="commit-detail"
-      >
+      <aside className="panel rail log-rail" data-testid="commit-detail">
         {commit ? (
           <>
             <div className="ph">
               <span className="mono b">{commit.short}</span>
               <span className="sp" />
-              <button
-                type="button"
-                className="btn icon sm ghost"
-                title="Copy hash"
+              <IconButton
+                icon="copy"
+                label="Copy hash"
+                size="s"
+                ghost
                 onClick={() => void navigator.clipboard?.writeText(commit.oid)}
-              >
-                <Icon name="copy" size="s" />
-              </button>
+              />
             </div>
             <div className="fill">
               <div className="scroll">
-                <div className="stack" style={{ padding: 'var(--s4)', gap: 'var(--s3)' }}>
-                  <b style={{ overflowWrap: 'anywhere' }}>{commit.subject}</b>
-                  {commit.body && (
-                    <div className="t2 sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                      {commit.body}
-                    </div>
-                  )}
+                <div className="stack gap-3 log-detail">
+                  <b className="anywhere">{commit.subject}</b>
+                  {commit.body && <div className="t2 sm pre-wrap anywhere">{commit.body}</div>}
                   <div className="t3 xs">
                     {commit.author} · {relTime(commit.date)} ago ·{' '}
                     {files ? `${files.length} file${files.length === 1 ? '' : 's'}` : '…'} ·{' '}
                     <span className="acc">+{adds}</span> <span className="bad-t">−{dels}</span>
                   </div>
-                  <div className="stack" style={{ gap: 2 }}>
+                  <div className="stack log-files">
                     {files?.map((f) => (
                       <div key={f.path}>
                         <div
@@ -243,14 +201,7 @@ export function LogView({
                           </span>
                         </div>
                         {openFile === f.path && (
-                          <div
-                            style={{
-                              border: '1px solid var(--line)',
-                              borderRadius: 8,
-                              overflow: 'auto',
-                              margin: '4px 0 8px',
-                            }}
-                          >
+                          <div className="log-diff">
                             <DiffView file={f} layout="uni" mode="none" handlers={{}} />
                           </div>
                         )}
@@ -273,7 +224,7 @@ export function LogView({
             </div>
           </>
         ) : (
-          <div className="empty t3 sm">Select a commit</div>
+          <Empty>Select a commit</Empty>
         )}
       </aside>
       {branchFrom && (

@@ -1,8 +1,9 @@
 // biome-ignore-all lint/a11y/useSemanticElements: tree rows hold nested controls (stage checkbox, folder action), so they are not native buttons
 import { APP_NAME } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { readPref, writePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { Menu } from '../../design/Popover.tsx';
 import { useApp } from '../../state/app.tsx';
 import { allDirIds, ancestorIds, buildTree, rollup, type TreeNode, visibleRows } from './tree.ts';
 
@@ -26,7 +27,7 @@ export function useTreeState(scope: string, defaultOpen: boolean) {
   const key = `${APP_NAME}.tree.${repo?.id ?? '-'}.${scope}`;
   const read = useCallback((): Set<string> => {
     try {
-      return new Set<string>(JSON.parse(localStorage.getItem(key) ?? '[]'));
+      return new Set<string>(JSON.parse(readPref(key, '[]')));
     } catch {
       return new Set<string>();
     }
@@ -48,11 +49,7 @@ export function useTreeState(scope: string, defaultOpen: boolean) {
           if (open === defaultOpen) n.delete(id);
           else n.add(id);
         }
-        try {
-          localStorage.setItem(key, JSON.stringify([...n]));
-        } catch {
-          /* private mode: the state just isn't remembered */
-        }
+        writePref(key, JSON.stringify([...n]));
         return n;
       }),
     [defaultOpen, key],
@@ -200,70 +197,6 @@ export function FolderRow({
   );
 }
 
-export interface MenuItem {
-  label: string;
-  run: () => void;
-}
-
-/** Right-click menu rendered in the app window so side panels never clip it. */
-export function TreeMenu({
-  x,
-  y,
-  items,
-  onClose,
-}: {
-  x: number;
-  y: number;
-  items: MenuItem[];
-  onClose: () => void;
-}) {
-  const host = document.querySelector('.win.app') as HTMLElement | null;
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const down = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key);
-    window.addEventListener('blur', onClose);
-    ref.current?.querySelector('button')?.focus();
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key);
-      window.removeEventListener('blur', onClose);
-    };
-  }, [onClose]);
-  if (!host) return null;
-  const h = host.getBoundingClientRect();
-  const left = Math.max(8, Math.min(x - h.left, h.width - 208));
-  const top = Math.max(8, Math.min(y - h.top, h.height - 16 - items.length * 32));
-  return createPortal(
-    <div ref={ref} className="pop" style={{ left, top, width: 200 }} role="menu" data-testid="tree-menu">
-      {items.map((it) => (
-        <button
-          key={it.label}
-          type="button"
-          role="menuitem"
-          className="it"
-          onClick={() => {
-            onClose();
-            it.run();
-          }}
-        >
-          <span className="nm">{it.label}</span>
-        </button>
-      ))}
-    </div>,
-    host,
-  );
-}
-
 /* ------------------------------------------------------------------ eager tree (changed files) */
 
 interface FolderAction {
@@ -308,6 +241,8 @@ export function FileTree<T extends { path: string }>({
     y: number;
     node: Extract<TreeNode<T>, { kind: 'dir' }>;
   } | null>(null);
+
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   useEffect(() => {
     const on = (e: Event) => {
@@ -379,10 +314,11 @@ export function FileTree<T extends { path: string }>({
         );
       })}
       {menu && (
-        <TreeMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
+        <Menu
+          at={menu}
+          width={200}
+          testId="tree-menu"
+          onClose={closeMenu}
           items={[
             ...(folderActions?.(menu.node.files).map(({ title, run }) => ({ label: title, run })) ?? []),
             {
