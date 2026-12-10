@@ -16,7 +16,8 @@ import { reverseApply, unifiedPatch } from '../src/modules/agents/acp/diff.ts';
 import { ACP_PROFILES } from '../src/modules/agents/acp/profiles.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
-import { tempDir, tempRepo } from './helpers.ts';
+import { emptyRepo } from './support/git.ts';
+import { tempDir } from './support/tmp.ts';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
 const log = createLogger('test', true);
@@ -66,10 +67,10 @@ const tool = (items: ChatItem[]) =>
   items.filter((i) => i.kind === 'tool').map((i) => (i.kind === 'tool' ? i.toolCall : null))[0];
 
 describe('ACP sessions against the fixture agent', () => {
-  let repo: Awaited<ReturnType<typeof tempRepo>>;
+  let repo: Awaited<ReturnType<typeof emptyRepo>>;
   const regs: LiveSessionRegistry[] = [];
   beforeAll(async () => {
-    repo = await tempRepo();
+    repo = await emptyRepo();
     await repo.write('a.txt', 'one\ntwo\nthree\n');
     repo.git('add', '.');
     repo.git('commit', '-qm', 'init');

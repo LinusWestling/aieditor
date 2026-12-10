@@ -9,7 +9,7 @@ import {
   splitCommand,
   unwrapCmdShim,
 } from '../src/modules/agents/launch.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const MOCK = { [envVar('MOCK_AGENTS')]: '1' };
 

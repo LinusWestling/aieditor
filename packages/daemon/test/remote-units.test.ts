@@ -20,7 +20,7 @@ import { CT_WARNING, TailscaleProvider } from '../src/modules/remote/tailscale.t
 import { encryptPayload, loadOrCreateVapid, vapidJwt, WebPushSender } from '../src/modules/remote/webpush.ts';
 import { WORDS } from '../src/modules/remote/words.ts';
 import { HelloLimiter } from '../src/server/auth.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir } from './support/tmp.ts';
 
 const log = createLogger('test', true);
 const b64u = (s: string) => Buffer.from(s, 'base64url');
