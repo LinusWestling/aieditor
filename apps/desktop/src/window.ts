@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME } from '@aieditor/shared';
 import { BrowserWindow, Menu, shell } from 'electron';
+import { isSameOrigin } from './navigation.ts';
 
 /**
  * The app window: creation, navigation policy, context menu, and whether the renderer can answer a
@@ -13,6 +14,10 @@ let win: BrowserWindow | null = null;
 let uiReady = false;
 let uiUnresponsive = false;
 let menuSubscribers = 0;
+
+const loadErrorPage = `data:text/html;charset=utf-8,${encodeURIComponent(
+  `<!doctype html><title>${APP_NAME}</title><body style="font:16px system-ui;background:#06070a;color:#eee;display:grid;place-content:center;height:100vh;margin:0"><h1>Could not load ${APP_NAME}</h1><p>The background service did not return the app UI. Restart ${APP_NAME} to try again.</p></body>`,
+)}`;
 
 export interface WindowOptions {
   /** The UI URL to load (the token rides in its fragment). */
@@ -47,8 +52,8 @@ export function showWindow(): void {
   win.focus();
 }
 
-export function createWindow(opts: WindowOptions): void {
-  win = new BrowserWindow({
+export async function createWindow(opts: WindowOptions): Promise<void> {
+  const window = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 900,
@@ -66,39 +71,51 @@ export function createWindow(opts: WindowOptions): void {
       webSecurity: true,
     },
   });
-  win.loadURL(opts.url);
-  win.once('ready-to-show', () => win?.show());
+  win = window;
+  window.once('ready-to-show', () => window.show());
   uiReady = false;
   uiUnresponsive = false;
   menuSubscribers = 0;
-  win.webContents.on('did-start-loading', () => {
+  window.webContents.on('did-start-loading', () => {
     uiReady = false;
     menuSubscribers = 0; // the renderer resubscribes after a reload
   });
-  win.webContents.on('did-finish-load', () => {
+  window.webContents.on('did-finish-load', () => {
     uiReady = true;
   });
-  win.webContents.on('render-process-gone', () => {
+  window.webContents.on('render-process-gone', () => {
     uiReady = false;
   });
-  win.on('unresponsive', () => {
+  window.on('unresponsive', () => {
     uiUnresponsive = true;
   });
-  win.on('responsive', () => {
+  window.on('responsive', () => {
     uiUnresponsive = false;
   });
-  win.on('close', opts.onClose);
-  installNavigationPolicy(win.webContents, opts.origin);
-  installContextMenu(win.webContents);
-  win.on('closed', () => {
-    win = null;
+  window.on('close', opts.onClose);
+  installNavigationPolicy(window.webContents, opts.origin);
+  installContextMenu(window.webContents);
+  window.on('closed', () => {
+    if (win === window) win = null;
   });
+  try {
+    await window.loadURL(opts.url);
+  } catch (error) {
+    console.error('Could not load the app UI:', error);
+    if (window.isDestroyed()) return;
+    try {
+      await window.loadURL(loadErrorPage);
+    } catch (fallbackError) {
+      console.error('Could not load the error page:', fallbackError);
+    }
+    if (!window.isDestroyed()) window.show();
+  }
 }
 
 /** Never navigate the app window away from the daemon origin; open links in the browser. */
 function installNavigationPolicy(wc: Electron.WebContents, origin: string): void {
   wc.on('will-navigate', (e, url) => {
-    if (!url.startsWith(origin)) {
+    if (!isSameOrigin(url, origin)) {
       e.preventDefault();
       if (/^https?:/.test(url)) shell.openExternal(url);
     }
