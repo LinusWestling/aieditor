@@ -1,0 +1,188 @@
+import { readFile } from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+import type { DevServerState } from '@aieditor/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { detectServers } from '../src/modules/devserver/detect.ts';
+import { registerDevServer } from '../src/modules/devserver/index.ts';
+import { type PreviewProxy, startPreviewProxy } from '../src/modules/devserver/proxy.ts';
+import { type TestContext, testContext } from './support/context.ts';
+import { eventually } from './support/eventually.ts';
+import { emptyRepo } from './support/git.ts';
+
+// The seams: no lsof in these tests, and the proxy factory can be slowed down or made to fail.
+vi.mock('../src/modules/devserver/proxy.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/modules/devserver/proxy.ts')>();
+  return { ...real, startPreviewProxy: vi.fn(real.startPreviewProxy) };
+});
+vi.mock('../src/modules/devserver/detect.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/modules/devserver/detect.ts')>();
+  return { ...real, detectServers: vi.fn(async () => []) };
+});
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as net.AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const fakeProxy = (port: number): PreviewProxy & { close: ReturnType<typeof vi.fn> } => ({
+  port,
+  origin: `http://127.0.0.1:${port}`,
+  close: vi.fn(async () => {}),
+});
+
+let t: TestContext;
+let repoDir: string;
+let repoId: string;
+const strays: number[] = [];
+
+const stopDaemon = async () => {
+  for (const f of t.ctx.onStop.splice(0)) await f();
+};
+const states = async () => {
+  const res = await t.call('devserver.state', { repoId });
+  if (!res.ok) throw new Error(res.error.message);
+  return res.result as DevServerState[];
+};
+
+beforeEach(async () => {
+  t = await testContext();
+  registerDevServer(t.router, t.ctx);
+  const repo = await emptyRepo();
+  repoDir = repo.dir;
+  repoId = (await t.repos.open(repo.dir)).id;
+});
+
+afterEach(async () => {
+  await stopDaemon();
+  // Whatever a broken build left behind.
+  for (const pid of strays.splice(0)) {
+    if (!(pid > 0)) continue; // kill(0) would hit our own process group
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  vi.mocked(startPreviewProxy).mockReset();
+  vi.mocked(startPreviewProxy).mockImplementation(
+    (
+      await vi.importActual<typeof import('../src/modules/devserver/proxy.ts')>(
+        '../src/modules/devserver/proxy.ts',
+      )
+    ).startPreviewProxy,
+  );
+  vi.mocked(detectServers).mockReset();
+  vi.mocked(detectServers).mockResolvedValue([]);
+});
+
+describe('devserver process races', () => {
+  it('two concurrent starts of one config spawn once, and stop cleans that one up', async () => {
+    const port = await freePort();
+    // Never listens: the run stays "starting", the window where a second start used to slip through.
+    const configs = [{ id: 'web', name: 'web', port, command: 'echo $$ >> pids.txt; exec sleep 30' }];
+    expect((await t.call('devserver.saveConfigs', { repoId, configs })).ok).toBe(true);
+
+    const [a, b] = await Promise.all([
+      t.call('devserver.start', { repoId, configId: 'web' }),
+      t.call('devserver.start', { repoId, configId: 'web' }),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+
+    const pidsFile = path.join(repoDir, 'pids.txt');
+    const read = async () =>
+      (await readFile(pidsFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+    await eventually(async () => (await read()).length > 0, { what: 'the dev server to spawn' });
+    // Give a second spawn, if any, time to write its pid.
+    await new Promise((r) => setTimeout(r, 300));
+    const pids = await read();
+    strays.push(...pids);
+    expect(pids).toHaveLength(1);
+
+    await stopDaemon();
+    await eventually(() => pids.every((p) => !alive(p)), { what: 'every spawned server to be stopped' });
+  });
+
+  it('concurrent state reads bind one proxy for a detected server, closed on shutdown', async () => {
+    vi.mocked(detectServers).mockResolvedValue([
+      { pid: 1, name: 'node', port: 4321, host: '127.0.0.1', command: 'node dev', cwd: repoDir },
+    ]);
+    const proxies: Array<ReturnType<typeof fakeProxy>> = [];
+    vi.mocked(startPreviewProxy).mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      const p = fakeProxy(50_000 + proxies.length);
+      proxies.push(p);
+      return p;
+    });
+
+    const [s1, s2] = await Promise.all([states(), states()]);
+    expect(startPreviewProxy).toHaveBeenCalledTimes(1);
+    expect(s1[0]?.previewUrl).toContain(proxies[0]?.origin);
+    expect(s2[0]?.previewUrl).toContain(proxies[0]?.origin);
+
+    await stopDaemon();
+    expect(proxies[0]?.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('a detected-server proxy that finishes binding after shutdown began is closed', async () => {
+    vi.mocked(detectServers).mockResolvedValue([
+      { pid: 1, name: 'node', port: 4321, host: '127.0.0.1', command: 'node dev', cwd: repoDir },
+    ]);
+    const proxy = fakeProxy(50_000);
+    let release: () => void = () => {};
+    vi.mocked(startPreviewProxy).mockImplementation(async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return proxy;
+    });
+
+    const read = states();
+    await eventually(() => vi.mocked(startPreviewProxy).mock.calls.length === 1, { what: 'the proxy bind' });
+    const stopped = stopDaemon();
+    // Bind finishes once shutdown has already dealt with detected servers.
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    const [s] = await Promise.all([read, stopped]);
+    expect(proxy.close).toHaveBeenCalledTimes(1);
+    expect(s[0]?.previewUrl).toBeUndefined();
+  });
+
+  it('a proxy that fails to bind stops the dev server instead of leaving it starting', async () => {
+    const port = await freePort();
+    const server = `require('net').createServer().listen(${port}, '127.0.0.1'); console.log('pid', process.pid)`;
+    const configs = [{ id: 'web', name: 'web', port, command: `exec node -e "${server}"` }];
+    expect((await t.call('devserver.saveConfigs', { repoId, configs })).ok).toBe(true);
+    vi.mocked(startPreviewProxy).mockRejectedValueOnce(new Error('bind failed'));
+
+    const started = await t.call('devserver.start', { repoId, configId: 'web' });
+    expect(started.ok).toBe(true);
+    const pid = (started.ok && (started.result as DevServerState).pid) || 0;
+    strays.push(pid);
+
+    const s = await eventually(
+      async () => {
+        const web = (await states()).find((x) => x.configId === 'web');
+        return web?.status !== 'starting' && web;
+      },
+      { timeoutMs: 8000, what: 'the run to leave "starting"' },
+    );
+    expect(s.status).toBe('stopped');
+    const logs = await t.call('devserver.logs', { repoId, configId: 'web' });
+    expect(logs.ok && logs.result).toContain('Preview proxy failed: bind failed');
+    await eventually(() => !alive(pid), { what: 'the dev server to be killed' });
+    expect(
+      t.events.some((e) => e.topic === 'devserver.state' && (e.data as DevServerState).status === 'stopped'),
+    ).toBe(true);
+  });
+});

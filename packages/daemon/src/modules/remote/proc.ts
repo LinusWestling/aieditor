@@ -54,6 +54,14 @@ export const realRunner: ProcessRunner = {
     const exitCbs: Array<(c: number | null) => void> = [];
     let exited = false;
     let exitCode: number | null = null;
+    // A child that never spawned (missing binary) emits 'error' and 'close' but no 'exit':
+    // completion settles once on whichever comes first, and replays to later subscribers.
+    const settle = (code: number | null) => {
+      if (exited) return;
+      exited = true;
+      exitCode = code;
+      for (const cb of exitCbs.splice(0)) cb(code);
+    };
     const feed = (buf: Buffer) => {
       for (const l of buf.toString().split(/\r?\n/)) if (l.trim()) for (const cb of lineCbs) cb(l);
     };
@@ -61,24 +69,26 @@ export const realRunner: ProcessRunner = {
     child.stderr?.on('data', feed);
     child.on('error', (e) => {
       for (const cb of lineCbs) cb(String(e));
+      // Also emitted when a kill fails; only a spawn failure means it is over.
+      if (child.pid === undefined) settle(null);
     });
-    child.on('exit', (code) => {
-      exited = true;
-      exitCode = code;
-      for (const cb of exitCbs) cb(code);
-    });
+    child.on('exit', (code) => settle(code));
+    child.on('close', (code) => settle(code));
+    const onExit = (cb: (c: number | null) => void) => {
+      if (exited) cb(exitCode);
+      else exitCbs.push(cb);
+    };
     return {
       pid: child.pid,
       onLine: (cb) => void lineCbs.push(cb),
-      onExit: (cb) => {
-        if (exited) cb(exitCode);
-        else exitCbs.push(cb);
-      },
+      onExit,
       stop: () =>
         new Promise<void>((resolve) => {
-          if (exited || child.exitCode !== null) return resolve();
+          if (exited) return resolve();
+          // No pid: it never spawned, and signalling it would hit pid 0, our own process group.
+          if (child.pid === undefined) return onExit(() => resolve());
           const kill = setTimeout(() => child.kill('SIGKILL'), 3000);
-          child.once('exit', () => {
+          onExit(() => {
             clearTimeout(kill);
             resolve();
           });
