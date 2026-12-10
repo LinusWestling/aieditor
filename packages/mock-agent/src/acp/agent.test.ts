@@ -299,14 +299,19 @@ describe('sub-agents per persona', () => {
 });
 
 describe('sessions', () => {
-  it('cancel stops a running turn', async () => {
+  it('cancel stops a running turn and emits its final usage once', async () => {
     const c = startInProcess({ as: 'codex', env: { MOCK_SPEED: '1' } });
     await c.initialize();
     const { sessionId } = await c.newSession(checkout());
+    await new Promise((r) => setTimeout(r, 0));
+    const before = c.of(sessionId, 'usage_update').length;
     const p = c.prompt(sessionId, '#scenario:long-output');
     await new Promise((r) => setTimeout(r, 300));
     c.peer.notify('session/cancel', { sessionId });
     expect((await p).stopReason).toBe('cancelled');
+    const usage = c.of(sessionId, 'usage_update');
+    expect(usage).toHaveLength(before + 1);
+    expect(usage.at(-1)?.used).toBeGreaterThan(0);
   });
 
   it('load replays history; list and resume per capability', async () => {
@@ -334,6 +339,29 @@ describe('sessions', () => {
 });
 
 describe('failures', () => {
+  it('an RpcError turn still bumps and emits usage exactly once', async () => {
+    const c = startInProcess({ as: 'codex' });
+    await c.initialize();
+    const { sessionId } = await c.newSession(checkout());
+    await new Promise((r) => setTimeout(r, 0));
+    const before = c.of(sessionId, 'usage_update').length;
+    await expect(c.prompt(sessionId, '#scenario:usage-limit')).rejects.toMatchObject({ code: -32003 });
+    // The scenario's own usage step reports 96 %; the failed turn then reports 100 % exactly once.
+    const usage = c.of(sessionId, 'usage_update').slice(before);
+    const full = usage.filter(
+      (u) =>
+        (u as { _meta?: { codex?: { rateLimits?: { primary?: { usedPercent?: number } } } } })._meta?.codex
+          ?.rateLimits?.primary?.usedPercent === 100,
+    );
+    expect(usage).toHaveLength(2);
+    expect(full).toHaveLength(1);
+    expect(usage.at(-1)).toMatchObject({
+      used: expect.any(Number),
+      _meta: { codex: { rateLimits: { primary: { usedPercent: 100 } } } },
+    });
+    expect(usage.at(-1)?.used).toBeGreaterThan(0);
+  });
+
   it('expired login: -32000 on prompt, then on new, until authenticate', async () => {
     const c = startInProcess({ as: 'codex' });
     await c.initialize();

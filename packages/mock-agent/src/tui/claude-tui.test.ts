@@ -7,7 +7,10 @@ import { PassThrough } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeHubServer } from '../testing.ts';
 import { type ClaudeTui, DAEMON_LONG_PASTE_LEAD, runClaudeTui } from './claude-tui.ts';
+import type { TuiHost } from './host.ts';
 import { visible } from './screen.ts';
+import { ScenarioSteps } from './steps.ts';
+import type { ToolCalls } from './toolCall.ts';
 
 const PASTE = (s: string) => `\x1b[200~${s}\x1b[201~`;
 const dirs: string[] = [];
@@ -326,6 +329,16 @@ describe('claude-tui', () => {
     expect(r2.tui.draft).toBe('my draft');
   });
 
+  it('Ctrl-C clears paste state before a later shell-looking prompt', async () => {
+    const r = await start(['--session-id', 's-ctrl-c-paste']);
+    r.send(PASTE('discarded'));
+    r.send('\x03');
+    r.send('!x\r');
+    await until(() => r.screen().includes('shell command not run'));
+    expect(r.tui.draft).toBe('');
+    expect(r.log()).toEqual([]);
+  });
+
   it('the daemon’s rule-6 lead line before a long paste is not a merge', async () => {
     const r = await start(['--session-id', 's-lead']);
     r.send(DAEMON_LONG_PASTE_LEAD);
@@ -428,6 +441,42 @@ describe('claude-tui', () => {
     expect(eventsFor('s-wake').filter((e) => e === 'UserPromptSubmit')).toHaveLength(1);
   });
 
+  it('hub calls remove their turn abort listeners when each call settles', async () => {
+    const hub = fakeHubServer({ FAKE_HUB_SLOW: '1' });
+    const tools = {
+      run: async (...args: unknown[]) => {
+        const body = args[6] as () => Promise<{ ok: boolean; text: string }>;
+        return body();
+      },
+    };
+    const steps = new ScenarioSteps(
+      { cwd: tmp('claude-tui-listeners-'), mode: 'bypassPermissions' } as unknown as TuiHost,
+      tools as unknown as ToolCalls,
+      [hub],
+    );
+    const signal = new AbortController().signal;
+    let active = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = (...args: Parameters<AbortSignal['addEventListener']>) => {
+      if (args[0] === 'abort') active++;
+      return add(...args);
+    };
+    signal.removeEventListener = (...args: Parameters<AbortSignal['removeEventListener']>) => {
+      if (args[0] === 'abort') active--;
+      return remove(...args);
+    };
+    try {
+      await steps.run(
+        [{ type: 'hub', tool: 'wait', args: { session_id: 'fake-child-1', timeout_s: 45 }, follow: true }],
+        signal,
+      );
+      expect(active).toBe(0);
+    } finally {
+      steps.close();
+    }
+  });
+
   it('hub over --mcp-config: spawn → wait → report, as mcp__<server>__<tool>', async () => {
     const hub = fakeHubServer();
     const mcp = { mcpServers: { [hub.name]: { type: 'stdio', command: hub.command, args: hub.args } } };
@@ -509,6 +558,17 @@ describe('claude-tui', () => {
     expect(visible(out)).toContain('remember me');
   });
 
+  it('quit prevents a pending status refresh from rendering', async () => {
+    const r = await start(['--session-id', 's-quit-status'], {
+      env: { MOCK_SPEED: '1' },
+      settings: { statusLine: { type: 'command', command: 'sleep 0.05; printf late-status' } },
+    });
+    await r.tui.quit('other');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(r.exited).toBe(0);
+    expect(r.screen()).not.toContain('late-status');
+  });
+
   it('usage limit: status line at 100 % and StopFailure instead of Stop', async () => {
     const r = await start(['--session-id', 's-limit', '--permission-mode', 'acceptEdits']);
     r.send(`${PASTE('#scenario:usage-limit')}\r`);
@@ -527,6 +587,23 @@ describe('claude-tui', () => {
     await until(() => eventsFor('s-q').includes('Stop'));
     expect(r.screen()).toContain('→ Boston Light (8443725)');
     expect(r.log()).toEqual([]);
+  });
+
+  it('a failed turn settles idle, reports once, and accepts another prompt', async () => {
+    const r = await start(['--session-id', 's-turn-error', '--permission-mode', 'acceptEdits']);
+    rmSync(r.tui.transcriptPath);
+    mkdirSync(r.tui.transcriptPath);
+    r.send(`${PASTE('#scenario:chat first')}\r`);
+    await r.tui.idle();
+    expect(r.screen()).toContain('EISDIR');
+    expect(r.screen().match(/EISDIR/g)).toHaveLength(1);
+
+    rmSync(r.tui.transcriptPath, { recursive: true });
+    writeFileSync(r.tui.transcriptPath, '');
+    r.send(`${PASTE('#scenario:chat retry')}\r`);
+    await r.tui.idle();
+    await until(() => eventsFor('s-turn-error').includes('Stop'));
+    expect(r.tui.draft).toBe('');
   });
 
   it('API-key login: no rate_limits in the status JSON', async () => {

@@ -43,6 +43,13 @@ export class PromptBox {
     this.#pasted = this.#merged = false;
   }
 
+  /** Ctrl-C: clear the draft and every paste/stash flag. */
+  reset(): void {
+    this.text = '';
+    this.#pasted = this.#merged = false;
+    this.#stash = null;
+  }
+
   /** Enter: empty the box; null when there was nothing to send. */
   take(): Submission | null {
     const sub = { text: this.text, pasted: this.#pasted, merged: this.#merged };
