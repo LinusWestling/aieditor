@@ -18,12 +18,22 @@ const bridge = {
   restartForUpdate: (): void => ipcRenderer.send('desktop:restartForUpdate'),
   /** Replays the current state once, then every change. Returns the unsubscribe function. */
   onUpdate: (cb: (e: UpdateEvent) => void): Off => {
-    const h = (_: unknown, e: UpdateEvent) => cb(e);
+    // Mirror updateReplay.ts: the self-contained preload cannot require a companion module.
+    let active = true;
+    let liveArrived = false;
+    const h = (_: unknown, e: UpdateEvent) => {
+      if (!active) return;
+      liveArrived = true;
+      cb(e);
+    };
     ipcRenderer.on('desktop:update', h);
     void ipcRenderer.invoke('desktop:updateState').then((s: UpdateEvent) => {
-      if (s.state !== 'none') cb(s);
+      if (active && !liveArrived && s.state !== 'none') cb(s);
     });
-    return () => void ipcRenderer.removeListener('desktop:update', h);
+    return () => {
+      active = false;
+      ipcRenderer.removeListener('desktop:update', h);
+    };
   },
   /**
    * Menu actions. Main only asks the UI about quitting while at least one listener is subscribed

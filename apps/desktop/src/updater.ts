@@ -65,7 +65,7 @@ type AppUpdater = import('electron-updater').AppUpdater;
 export type Updater = ReturnType<typeof createUpdater>;
 
 /** Wires electron-updater to the UI. `emit` is called for every state change. */
-export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () => void) {
+export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () => void | Promise<void>) {
   const support = updateSupport();
   let last: UpdateEvent = { state: 'none' };
   let updater: AppUpdater | null = null;
@@ -131,10 +131,11 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
       timer = setInterval(() => void check(), SIX_HOURS);
       timer.unref();
     },
-    restart(): void {
-      if (last.state !== 'downloaded' || !updater) return;
-      beforeInstall();
-      updater.quitAndInstall();
+    async restart(): Promise<void> {
+      const u = updater;
+      if (last.state !== 'downloaded' || !u) return;
+      await beforeInstall();
+      u.quitAndInstall();
     },
   };
 }

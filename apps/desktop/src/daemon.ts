@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME, envVar } from '@aieditor/shared';
 import { app, dialog, utilityProcess } from 'electron';
+import { shutdownProcess } from './shutdown.ts';
 
 /**
  * The daemon utility process: fork, ready handshake and shutdown. This module is its only owner (D14):
@@ -15,6 +16,7 @@ let daemon: Electron.UtilityProcess | null = null;
 let port = 0;
 /** Set once the app is on its way out: the daemon exiting is then expected, not an error. */
 let quitting = false;
+let stopPromise: Promise<void> | null = null;
 
 // Daemon entry: the bundled file next to the app resources when packaged, the workspace build in dev.
 function daemonEntry(): string {
@@ -74,14 +76,21 @@ export function markQuitting(): void {
   quitting = true;
 }
 
-/** Ask the daemon to shut down (updater restart: the quit that follows ends in `stopDaemon`). */
-export function requestDaemonShutdown(): void {
+/** Ask the daemon to shut down, allowing async cleanup before the bounded kill. */
+export function requestDaemonShutdown(): Promise<void> {
   quitting = true;
-  daemon?.postMessage({ type: 'shutdown' });
+  if (!stopPromise) {
+    const child = daemon;
+    stopPromise = child
+      ? shutdownProcess(child).finally(() => {
+          if (daemon === child) daemon = null;
+        })
+      : Promise.resolve();
+  }
+  return stopPromise;
 }
 
-/** App quit (D14): ask the daemon to shut down, then end the utility process. */
-export function stopDaemon(): void {
-  requestDaemonShutdown();
-  daemon?.kill();
+/** App quit (D14): the same idempotent, bounded shutdown used by updater restart. */
+export function stopDaemon(): Promise<void> {
+  return requestDaemonShutdown();
 }
