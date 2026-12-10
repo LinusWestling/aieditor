@@ -1,0 +1,124 @@
+/** Agents and sessions (D4, D5, D22, D34). */
+import { z } from 'zod';
+import type {
+  AgentBackendInfo,
+  ChatItem,
+  ExternalSession,
+  ModelOption,
+  SessionSummary,
+} from '../domain/agents.ts';
+import type { GitOpResult } from '../domain/git.ts';
+import { def } from './def.ts';
+import { approvalMode, backendId, effortId, providerId, repoId, sessionId } from './schemas.ts';
+
+export const sessionMethods = {
+  /** `refresh` re-probes the CLIs instead of answering from the short cache. */
+  'agents.list': def<AgentBackendInfo[]>()(z.object({ refresh: z.boolean().optional() }).strict(), 'device'),
+  /**
+   * Models a backend offers (composer agent picker, ag-new). Cached per backend; the first call may start
+   * the CLI once in a scratch folder (ACP session/new). Empty when it can't tell (e.g. signed out).
+   */
+  'agents.models': def<ModelOption[]>()(
+    z.object({ backend: backendId, refresh: z.boolean().optional() }).strict(),
+    'device',
+  ),
+  'session.list': def<SessionSummary[]>()(z.object({ repoId: repoId.optional() }).strict(), 'device'),
+  'session.get': def<{ summary: SessionSummary; items: ChatItem[] }>()(
+    z.object({ sessionId }).strict(),
+    'device',
+  ),
+  /** Short-lived signed URL for an image attached to a message (item.images[].id). */
+  'session.imageUrl': def<{ url: string }>()(
+    z.object({ sessionId, imageId: z.string().regex(/^[\w-]+\.(png|jpe?g|gif|webp)$/) }).strict(),
+    'device',
+  ),
+  'session.create': def<SessionSummary>()(
+    z
+      .object({
+        repoId,
+        provider: providerId,
+        backend: backendId.optional(),
+        mode: approvalMode.optional(),
+        /** `main` checkout, a `new` worktree, or an existing worktree path. */
+        worktree: z.union([z.literal('main'), z.literal('new'), z.object({ path: z.string() }).strict()]),
+        title: z.string().max(200).optional(),
+        model: z.string().max(100).optional(),
+        effort: effortId.optional(),
+        prompt: z.string().max(200_000).optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  'session.prompt': def<null>()(
+    z
+      .object({
+        sessionId,
+        text: z.string().min(1).max(200_000),
+        /** Attached images (base64, no data: prefix), sent to the agent as ACP image blocks. */
+        images: z
+          .array(
+            z
+              .object({
+                mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
+                data: z.string().min(1).max(14_000_000),
+              })
+              .strict(),
+          )
+          .max(5)
+          .optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  'session.cancel': def<null>()(z.object({ sessionId }).strict(), 'device'),
+  /**
+   * Restart a stopped, crashed or signed-out session (resumes the CLI session where supported) and
+   * resend the prompt that failed or was queued (ag-crash, ag-login, ag-rate "Retry now").
+   */
+  'session.retry': def<SessionSummary>()(z.object({ sessionId }).strict(), 'device'),
+  'session.close': def<null>()(z.object({ sessionId }).strict(), 'device'),
+  /**
+   * Archive (stop the CLI, keep the chat, list it under Archived) or unarchive a session.
+   * Archiving takes its children along; prompting an archived session unarchives it.
+   */
+  'session.archive': def<SessionSummary>()(z.object({ sessionId, archived: z.boolean() }).strict(), 'device'),
+  'session.setMode': def<SessionSummary>()(
+    /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */
+    z
+      .object({
+        sessionId,
+        mode: approvalMode,
+        confirmYolo: z.boolean().optional(),
+        force: z.boolean().optional(),
+      })
+      .strict(),
+    'device',
+  ),
+  /** A message that was never delivered (the user stopped the turn first): send it now or drop it. */
+  'session.unsent': def<null>()(
+    z.object({ sessionId, itemId: z.string(), action: z.enum(['send', 'discard']) }).strict(),
+    'device',
+  ),
+  /** Switch a session's reasoning effort (`AgentBackendInfo.effortSwitch`); a stopped session uses it on restart. */
+  'session.setEffort': def<SessionSummary>()(
+    z.object({ sessionId, effort: effortId, force: z.boolean().optional() }).strict(),
+    'device',
+  ),
+  /** Switch a running session's model, where the backend supports it (`AgentBackendInfo.modelSwitch`). */
+  'session.setModel': def<SessionSummary>()(
+    z.object({ sessionId, model: z.string().min(1).max(100), force: z.boolean().optional() }).strict(),
+    'device',
+  ),
+  'session.revertEdit': def<GitOpResult>()(
+    z.object({ sessionId, toolCallId: z.string() }).strict(),
+    'desktop',
+  ),
+  'session.external.list': def<ExternalSession[]>()(
+    z.object({ repoId, backend: backendId }).strict(),
+    'desktop',
+  ),
+  'session.resume': def<SessionSummary>()(
+    z.object({ repoId, backend: backendId, externalId: z.string().min(1).max(200) }).strict(),
+    'desktop',
+  ),
+} as const;
