@@ -416,6 +416,11 @@ export const METHODS = {
       .strict(),
     'device',
   ),
+  /**
+   * The D39 opt-in "Let agents approve Kimi" on its own, so a paired phone can switch it (settings.set
+   * stays desktop-only). Saved like any setting: it stays as set until switched again.
+   */
+  'hub.kimiAgentApproval.set': def<Settings>()(z.object({ enabled: z.boolean() }).strict(), 'device'),
   'hub.autoDelegate.set': def<SessionSummary>()(
     z.object({ sessionId, enabled: z.boolean() }).strict(),
     'device',

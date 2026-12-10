@@ -97,6 +97,19 @@ describe('git over the router', () => {
     expect(ev.counts.staged).toBe(1);
   });
 
+  it('applies rapid stage and unstage requests in order', async () => {
+    const { repo, call } = await setup({ 'a.txt': 'a', 'b.txt': 'b' });
+    await repo.write('a.txt', 'changed a');
+    await repo.write('b.txt', 'changed b');
+    const operations = await Promise.all([
+      call('git.stage', { paths: ['a.txt'] }),
+      call('git.stage', { paths: ['b.txt'] }),
+      call('git.unstage', { paths: ['a.txt'] }),
+    ]);
+    for (const result of operations) expect(result).toMatchObject({ ok: true, result: { ok: true } });
+    expect(repo.git('diff', '--cached', '--name-only').trim()).toBe('b.txt');
+  });
+
   it('watcher reports work tree edits and git changes made outside the app', async () => {
     const { repo, call, waitFor } = await setup();
     await call('git.status');

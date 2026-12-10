@@ -266,10 +266,10 @@ export function TreeMenu({
 
 /* ------------------------------------------------------------------ eager tree (changed files) */
 
-export interface FolderAction<T> {
+interface FolderAction {
   label: string;
   title: string;
-  run: (files: T[]) => void;
+  run: () => void;
 }
 
 export function FileTree<T extends { path: string }>({
@@ -281,7 +281,7 @@ export function FileTree<T extends { path: string }>({
   keys = true,
   dots = true,
   renderFile,
-  folderAction,
+  folderActions,
 }: {
   scope: string;
   items: readonly T[];
@@ -295,7 +295,7 @@ export function FileTree<T extends { path: string }>({
   /** Colour dots in the folder badge. */
   dots?: boolean;
   renderFile: (item: T, o: { depth: number; parent: string | null; tab: boolean }) => ReactNode;
-  folderAction?: FolderAction<T>;
+  folderActions?: (files: T[]) => FolderAction[];
 }) {
   const ts = useTreeState(scope, true);
   const isOpen = useCallback((id: string) => forceOpen || ts.isOpen(id), [forceOpen, ts]);
@@ -360,13 +360,7 @@ export function FileTree<T extends { path: string }>({
             </div>
           );
         }
-        const act = folderAction
-          ? {
-              label: folderAction.label,
-              title: `${folderAction.title} (${node.files.length} file${node.files.length === 1 ? '' : 's'}) — S`,
-              run: () => folderAction.run(node.files),
-            }
-          : undefined;
+        const primary = folderActions?.(node.files)[0];
         return (
           <div key={node.id} className="trow">
             <FolderRow
@@ -377,7 +371,7 @@ export function FileTree<T extends { path: string }>({
               open={isOpen(node.id)}
               tab={node.id === tabId}
               badge={<Badge roll={dots ? rollup(node.files, cls) : []} total={node.files.length} />}
-              action={act}
+              action={primary && { ...primary, title: `${primary.title} — S` }}
               onToggle={() => ts.setOpen([node.id], !isOpen(node.id))}
               onMenu={(x, y) => setMenu({ x, y, node })}
             />
@@ -390,9 +384,7 @@ export function FileTree<T extends { path: string }>({
           y={menu.y}
           onClose={() => setMenu(null)}
           items={[
-            ...(folderAction
-              ? [{ label: folderAction.title, run: () => folderAction.run(menu.node.files) }]
-              : []),
+            ...(folderActions?.(menu.node.files).map(({ title, run }) => ({ label: title, run })) ?? []),
             {
               label: 'Expand all inside',
               run: () => ts.setOpen([menu.node.id, ...allDirIds(menu.node.children)], true),

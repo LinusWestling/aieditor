@@ -29,10 +29,12 @@ import {
   type GateBlock,
   GateError,
   GateState,
+  isSideQuestion,
   isTerminalReport,
   parseDialog,
   planInjection,
   promptMatches,
+  readSideQuestion,
   sanitizePrompt,
 } from './gate.ts';
 import type { HookPayload, HookRouter, HookTarget } from './hooks.ts';
@@ -212,7 +214,6 @@ export class NativeSession implements BackendSession, HookTarget {
   /** Prompts not yet typed into Claude, in order; Stop marks them dropped. */
   readonly #held = new Set<{ dropped: boolean }>();
   #promptChain: Promise<void> = Promise.resolve();
-  #statusLine: string | undefined;
   /** The model alias in use: `--model` at launch, then `/model` switches (survives a restart). */
   #model: string | undefined;
   /** `--effort` level in use (survives a restart). */
@@ -379,6 +380,7 @@ export class NativeSession implements BackendSession, HookTarget {
       rows: this.#rows,
     });
     this.#pty = pty;
+    this.#confirms.clear();
     this.gate.exited = false;
     this.gate.ready = false;
     pty.onData((d) => {
@@ -391,6 +393,7 @@ export class NativeSession implements BackendSession, HookTarget {
       if (gen !== this.#generation) return;
       this.gate.exited = true;
       this.gate.ready = false;
+      this.#confirms.clear();
       this.#failPending('cancelled');
       this.#interruptChildren('exit');
       this.#log.info('claude exited', { session: this.#opts.sessionId, exitCode });
@@ -426,9 +429,8 @@ export class NativeSession implements BackendSession, HookTarget {
 
   /**
    * Rules 1–6 of §4.3. Throws `conflict` with the reason when the gate is closed; never retries.
-   * Prompts go one at a time, in order. One sent mid-turn waits here for the turn to end rather than
-   * in Claude's own queue (Esc pulls that back into the input box as a draft, which then blocks
-   * everything after it). `hooks.onStart` fires as it goes in; Stop rejects it with `cancelled`.
+   * Writes are serialized. Plain follow-ups use Claude's live queue, and /btw opens a side panel.
+   * Other slash commands wait for idle. Approvals and unreadable input still block terminal writes.
    */
   async prompt(
     text: string,
@@ -442,7 +444,7 @@ export class NativeSession implements BackendSession, HookTarget {
       const note = files.length
         ? `\n\nAttached image${files.length > 1 ? 's' : ''}:\n${files.join('\n')}`
         : '';
-      clean = sanitizePrompt(text + note).text;
+      clean = sanitizePrompt(text + note, true).text;
     } catch (e) {
       throw new RpcFailure('bad_request', (e as Error).message);
     }
@@ -455,8 +457,16 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#held.add(held);
     try {
       await prev;
-      while ((this.#state === 'running' || this.#state === 'waiting') && !this.#closed && !held.dropped)
+      const waitForIdle = /^[!/]/.test(clean.trimStart()) && !isSideQuestion(clean);
+      while (
+        (this.#state === 'waiting' ||
+          this.gate.dialogTools.size > 0 ||
+          (waitForIdle && this.#state === 'running')) &&
+        !this.#closed &&
+        !held.dropped
+      ) {
         await sleep(150);
+      }
       if (held.dropped) throw notSent();
       await this.#inject(clean, from, held, hooks?.onStart);
     } finally {
@@ -474,10 +484,13 @@ export class NativeSession implements BackendSession, HookTarget {
     const block = await this.#waitForInput(clean);
     if (held.dropped) throw notSent();
     if (block) throw new RpcFailure('conflict', BLOCK_MESSAGES[block], { gate: block });
-    this.#held.delete(held);
-    onStart?.();
+    const sideQuestion = isSideQuestion(clean);
+    const queuedInClaude = this.#state === 'running' && !sideQuestion;
+    const generation = this.#generation;
+    const keyboardAt = this.gate.lastKeyboardAt;
     this.gate.injecting = true;
     let confirm: { text: string; from: 'desktop' | 'device'; resolve: () => void } | null = null;
+    let entered = false;
     try {
       const plan = planInjection(clean);
       const confirmed = new Promise<void>((resolve) => {
@@ -489,21 +502,29 @@ export class NativeSession implements BackendSession, HookTarget {
       pty.write(plan.paste);
       await sleep(this.#timing.settleMs);
       const again = this.gate.check(await this.#screen.state(), Date.now(), 'enter');
+      if (held.dropped) throw notSent();
       if (again) {
         throw new GateError(
           'dialog-after-paste',
           `${BLOCK_MESSAGES[again]}. Your text is in Claude’s input box but was not sent.`,
         );
       }
+      this.#held.delete(held);
       this.#requirePty().write(plan.enter);
-      await this.#confirmSent(confirmed, clean);
+      entered = true;
+      if (sideQuestion) {
+        await this.#showSideAnswer(clean, generation, keyboardAt, onStart);
+      } else {
+        await this.#confirmSent(confirmed, clean, queuedInClaude, onStart);
+      }
     } catch (e) {
       if (e instanceof RpcFailure) throw e;
       const ge = e as GateError;
       this.#log.warn('prompt not delivered', { session: this.#opts.sessionId, code: ge.code });
       throw new RpcFailure('agent_failed', ge.message, { gate: ge.code });
     } finally {
-      if (confirm) this.#confirms.delete(confirm);
+      // A prompt queued by Claude fires UserPromptSubmit only when Claude picks it up.
+      if (confirm && (!queuedInClaude || !entered)) this.#confirms.delete(confirm);
       this.gate.injecting = false;
     }
   }
@@ -514,7 +535,12 @@ export class NativeSession implements BackendSession, HookTarget {
    * emptied (or replaced by the command's own picker) means Claude took the text. Only text still
    * sitting in the box is a failure; a screen we can't read is reported as unknown, not as unsent.
    */
-  async #confirmSent(confirmed: Promise<void>, text: string): Promise<void> {
+  async #confirmSent(
+    confirmed: Promise<void>,
+    text: string,
+    queuedInClaude: boolean,
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
     let hooked = false;
     void confirmed.then(() => {
       hooked = true;
@@ -522,21 +548,35 @@ export class NativeSession implements BackendSession, HookTarget {
     const command = text.trimStart().startsWith('/');
     const t0 = Date.now();
     for (;;) {
-      if (hooked) return;
+      if (hooked) {
+        onStart?.();
+        return;
+      }
       const waited = Date.now() - t0;
       // A slash command gets a short look: most never send the hook, so waiting the full time is pointless.
-      if (waited >= this.#timing.confirmMs || (command && waited >= this.#timing.commandConfirmMs)) break;
+      if (
+        waited >= this.#timing.confirmMs ||
+        ((command || queuedInClaude) && waited >= this.#timing.commandConfirmMs)
+      )
+        break;
       await sleep(Math.min(100, this.#timing.confirmMs));
     }
     await sleep(0);
-    if (hooked) return;
+    if (hooked) {
+      onStart?.();
+      return;
+    }
     const screen = await this.#screen.state();
     if (this.#closed) throw new GateError('not-confirmed', 'Claude exited before it took the message.');
     if (screen.input.found && screen.input.draft.trim() === '') {
       this.#log.info('prompt confirmed from screen', { session: this.#opts.sessionId, command });
+      onStart?.();
       return;
     }
-    if (screen.dialog !== null && !screen.input.draft.trim()) return; // e.g. /model's picker
+    if (command && screen.dialog !== null && !screen.input.draft.trim()) {
+      onStart?.();
+      return;
+    }
     if (screen.input.found)
       throw new GateError(
         'not-confirmed',
@@ -545,6 +585,56 @@ export class NativeSession implements BackendSession, HookTarget {
     throw new GateError(
       'not-confirmed',
       'Could not tell whether Claude received this: check the terminal before sending it again.',
+    );
+  }
+
+  async #showSideAnswer(
+    command: string,
+    generation: number,
+    keyboardAt: number,
+    onStart: (() => void) | undefined,
+  ): Promise<void> {
+    let opened = false;
+    const started = Date.now();
+    while (!this.#closed && !this.gate.exited && generation === this.#generation) {
+      await this.#screen.flushed();
+      const panel = readSideQuestion(this.#screen.rows(), command);
+      if (panel && !opened) {
+        opened = true;
+        onStart?.();
+      }
+      if (panel?.answer) {
+        this.#sink.item('append', {
+          kind: 'system',
+          id: randomUUID(),
+          at: now(),
+          level: 'info',
+          code: 'claude-side-answer',
+          text: panel.answer,
+        });
+        // The footer labels Esc as Close. Leave terminal control with anyone who has typed since send.
+        if (
+          !this.#closed &&
+          this.gate.lastKeyboardAt === keyboardAt &&
+          generation === this.#generation &&
+          !this.gate.exited &&
+          !this.gate.permissions.size &&
+          !this.gate.elicitations.size &&
+          !this.gate.dialogTools.size
+        ) {
+          this.#requirePty().write('\x1b');
+        }
+        return;
+      }
+      if (opened && !panel && analyzeScreen(this.#screen.rows()).input.found) return;
+      if (Date.now() - started >= (opened ? 60_000 : this.#timing.confirmMs)) break;
+      await sleep(100);
+    }
+    throw new GateError(
+      'not-confirmed',
+      opened
+        ? 'Claude’s side answer is still in the terminal.'
+        : 'Could not verify that Claude opened the side question.',
     );
   }
 
@@ -566,7 +656,10 @@ export class NativeSession implements BackendSession, HookTarget {
         const screen = await this.#screen.state();
         const block = this.gate.check(screen, Date.now());
         if (!block || block === 'exited') return block;
-        if (q.dropped) throw new RpcFailure('conflict', 'The queued message was cancelled');
+        if (q.dropped)
+          throw Object.assign(new RpcFailure('conflict', 'The queued message was cancelled'), {
+            cancelled: true,
+          });
         const held = block === 'not-ready' || block === 'screen-dialog';
         const transient = block === 'screen-unknown' || block === 'typing';
         if (!held && !transient) return block;
@@ -585,7 +678,7 @@ export class NativeSession implements BackendSession, HookTarget {
           const line = screen.dialog
             ? 'Waiting for your answer'
             : 'Claude is starting: your message is queued';
-          if (line !== this.#statusLine) this.#setState('waiting', line);
+          if (this.#state === 'starting') this.#setState('waiting', line);
         }
         await sleep(150);
       }
@@ -1065,6 +1158,12 @@ export class NativeSession implements BackendSession, HookTarget {
 
   #onPrompt(p: HookPayload): unknown {
     const prompt = str(p.prompt) ?? '';
+    const side = [...this.#confirms].find((c) => isSideQuestion(c.text) && promptMatches(c.text, prompt));
+    if (side) {
+      side.resolve();
+      this.#confirms.delete(side);
+      return {};
+    }
     const tp = str(p.transcript_path);
     if (tp) this.#transcript.follow(tp);
     // The last turn's reply never showed up in the transcript, even late.
@@ -1432,7 +1531,6 @@ export class NativeSession implements BackendSession, HookTarget {
       this.#gone(id, outcome);
       perm.resolve({});
     }
-    for (const c of this.#confirms) this.#confirms.delete(c);
   }
 
   #gone(id: string, outcome: 'answered-elsewhere' | 'cancelled'): void {
@@ -1444,7 +1542,6 @@ export class NativeSession implements BackendSession, HookTarget {
 
   #setState(state: SessionState, statusLine?: string): void {
     this.#state = state;
-    this.#statusLine = statusLine;
     this.#sink.state(state, statusLine);
     // The turn is over: now a mode / model / effort picked mid-turn can become a launch flag.
     if (state === 'idle' && this.#hasPending()) queueMicrotask(() => this.#flushPending());

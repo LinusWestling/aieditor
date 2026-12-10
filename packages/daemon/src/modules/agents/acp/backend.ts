@@ -10,7 +10,9 @@ import {
   BACKEND_PROVIDER,
   EFFORT_ID_RE,
   type ExternalSession,
+  HARNESSES,
   HUB_MCP_NAME,
+  harnessLogin,
   type LoginStatus,
   type ModelOption,
   type PermissionKind,
@@ -49,7 +51,11 @@ export interface AcpDeps {
   log: Logger;
   appVersion: string;
   /** ms; tests shorten it. */
-  timeouts?: { initialize?: number; kill?: number };
+  timeouts?: {
+    initialize?: number;
+    kill?: number /** Wait for a pushed auth/status_update after an "unknown". */;
+    authSettle?: number;
+  };
   /** Env for probe / list processes (sessions get theirs from the registry). Default: ours minus CLAUDE*. */
   env?: () => Record<string, string>;
 }
@@ -151,14 +157,32 @@ const authToLogin = (s: AcpAuthStatus | null): LoginStatus => {
   return 'unknown';
 };
 
-/** Fallback login commands when the agent advertises no terminal auth method (research). */
-const LOGIN_FALLBACK: Record<AcpProfile['backend'], ((l: LaunchSpec) => string[]) | null> = {
-  'claude-acp': null, // API key only: ANTHROPIC_API_KEY (D22)
-  'codex-acp': () => ['codex', 'login'],
-  'gemini-cli-acp': () => ['gemini'],
-  'antigravity-acp': (l) => [l.command, ...l.args, '--login'],
-  'kimi-acp': (l) => [l.command, ...l.args, '--login'],
-};
+const definite = (s: AcpAuthStatus | null | undefined): s is AcpAuthStatus =>
+  !!s && (s.state === 'authenticated' || s.state === 'not_required' || s.state === 'unauthenticated');
+
+function runCheck(argv: string[], env: NodeJS.ProcessEnv, ms: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const [cmd, ...args] = argv;
+    if (!cmd) return resolve(null);
+    let out = '';
+    const child = spawn(cmd, args, { cwd: os.tmpdir(), env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(null);
+    }, ms);
+    child.stdout?.setEncoding('utf8').on('data', (c: string) => {
+      out += c;
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? out : null);
+    });
+  });
+}
 
 export function loginCommand(
   profile: AcpProfile,
@@ -167,7 +191,8 @@ export function loginCommand(
 ): string[] | undefined {
   const term = methods.find((m) => m.type === 'terminal');
   if (term) return [launch.command, ...launch.args, ...(term.args ?? [])];
-  return LOGIN_FALLBACK[profile.backend]?.(launch) ?? undefined;
+  // No terminal auth method advertised: the harness registry's sign-in.
+  return harnessLogin(profile.backend, launch);
 }
 
 /** One ACP backend (Claude API key, Codex, Gemini CLI, Antigravity, Kimi Code). */
@@ -191,8 +216,19 @@ export class AcpBackend implements AgentBackend {
   }
 
   /** @internal Remember what an agent advertised (the sessions call it). */
+  /**
+   * Effort levels a session reported. Models of one CLI can differ (Kimi Highspeed: on/max; its default
+   * model: low/high/max), so the CLI's list is the union; a session asks its own model for the closest.
+   */
   noteEfforts(info: EffortInfo): void {
-    this.#effortInfo = info;
+    const prev = this.#effortInfo?.efforts ?? [];
+    const all = [...new Set([...prev, ...info.efforts])];
+    const rank = (e: string) => {
+      const r = EFFORT_RANK.indexOf(e);
+      return r < 0 ? EFFORT_RANK.length : r;
+    };
+    all.sort((a, b) => rank(a) - rank(b));
+    this.#effortInfo = { ...this.#effortInfo, ...info, efforts: all };
   }
 
   async launch(): Promise<LaunchSpec> {
@@ -238,6 +274,18 @@ export class AcpBackend implements AgentBackend {
       ...(this.#deps.env?.() ?? processEnv()),
       ...(launch.env ?? {}),
     });
+    // A definite auth/status_update the agent sends on its own (Codex, after it has read its login).
+    let pushed: AcpAuthStatus | null = null;
+    let onPushed: (s: AcpAuthStatus) => void = () => {};
+    const settled = new Promise<AcpAuthStatus | null>((res) => {
+      onPushed = res;
+      setTimeout(() => res(null), this.#deps.timeouts?.authSettle ?? 4000);
+    });
+    proc.peer.onNotification((m, p) => {
+      if (m !== 'auth/status_update' || !definite(p as AcpAuthStatus)) return;
+      pushed = p as AcpAuthStatus;
+      onPushed(pushed);
+    });
     try {
       const init = await withTimeout(
         proc.peer.request<AcpInitializeResult>('initialize', this.#initParams()),
@@ -253,6 +301,21 @@ export class AcpBackend implements AgentBackend {
           5000,
           'auth/status',
         ).catch(() => null);
+        // Codex answers "unknown" until it has read its login, then sends auth/status_update (~1 s later).
+        if (!definite(status ?? pushed)) status = launch.mock ? status : ((await settled) ?? status);
+        else status = definite(status) ? status : pushed;
+      } else {
+        // No ACP auth/status (Kimi): the harness registry's own sign-in check, run on the same binary.
+        const check = HARNESSES[this.profile.backend].loginCheck;
+        const out = check
+          ? await runCheck(
+              [launch.command, ...check.args],
+              { ...(this.#deps.env?.() ?? processEnv()), ...(launch.env ?? {}) },
+              8000,
+            )
+          : null;
+        if (check && out !== null)
+          status = { state: check.signedIn.test(out) ? 'authenticated' : 'unauthenticated' };
       }
       const caps = init.agentCapabilities?.sessionCapabilities;
       base.capabilities = {
@@ -266,7 +329,13 @@ export class AcpBackend implements AgentBackend {
       const login = launch.mock && !status ? 'signed-in' : authToLogin(status);
       base.login = {
         status: login,
-        method: login === 'signed-in' ? this.profile.loginMethod : null,
+        // Codex signed in with ChatGPT is a subscription, not the profile's default API key.
+        method:
+          login !== 'signed-in'
+            ? null
+            : active && /chatgpt/i.test(active.label)
+              ? 'subscription'
+              : this.profile.loginMethod,
         ...(active && !launch.mock ? { plan: active.label } : {}),
       };
       const cmd = loginCommand(this.profile, launch, init.authMethods ?? []);
@@ -413,6 +482,25 @@ export function readModels(setup: Pick<AcpSessionSetup, 'configOptions' | 'model
   return { models: [] };
 }
 
+/** Effort names in rising order, across CLIs (Kimi's `on` sits between low and medium). */
+const EFFORT_RANK = ['none', 'off', 'minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+/**
+ * The level to ask for: the one asked when the model offers it, else the closest it does offer, the
+ * cheaper one on a tie (never a silent jump to the most expensive). Unknown names stay as asked.
+ */
+export function nearestEffort(asked: string, offered: string[]): string {
+  if (offered.length === 0 || offered.includes(asked)) return asked;
+  const r = EFFORT_RANK.indexOf(asked);
+  const ranked = offered.filter((o) => EFFORT_RANK.includes(o));
+  if (r < 0 || ranked.length === 0) return asked;
+  return ranked.reduce((best, o) => {
+    const d = Math.abs(EFFORT_RANK.indexOf(o) - r);
+    const bd = Math.abs(EFFORT_RANK.indexOf(best) - r);
+    return d < bd || (d === bd && EFFORT_RANK.indexOf(o) < EFFORT_RANK.indexOf(best)) ? o : best;
+  });
+}
+
 /**
  * Reasoning-effort levels from the `thought_level` config option (ACP's category for it). Whatever the agent
  * calls them, we pass its own values back; only values that look like plain ids are offered. Null: none.
@@ -465,6 +553,14 @@ export function classify(e: unknown): ErrorClass {
   const data = (e instanceof JsonRpcError ? e.data : undefined) as Record<string, unknown> | undefined;
   const code = e instanceof JsonRpcError ? e.code : undefined;
   const kind = typeof data?.kind === 'string' ? data.kind : typeof data?.type === 'string' ? data.type : '';
+  // Signed in, but the plan lacks this model (Kimi: "Authentication required: Your current subscription does
+  // not have access to …"). Not a login problem: signing in again cannot fix it, so show it as it is.
+  if (
+    /(subscription|plan) does not (have access|include)|not available (on|in) your (plan|subscription)|upgrade to (a )?higher[- ]tier/i.test(
+      msg,
+    )
+  )
+    return { code: 'agent-error' };
   if (
     kind === 'auth_required' ||
     code === -32000 ||
@@ -532,6 +628,7 @@ type Turn = {
   resolve: () => void;
   reject: (e: unknown) => void;
   onStart?: () => void;
+  waitForTurn?: boolean;
 };
 
 /** One live ACP session: the parent plus any sub-agent children the CLI starts. */
@@ -568,6 +665,14 @@ export class AcpSession implements BackendSession {
   #effort: string | undefined;
   #queue: Turn[] = [];
   #busy = false;
+  #promptActive = false;
+  #steering = false;
+  #supportsSteering = false;
+  #cancelCount = 0;
+  /** Collecting the reply of a quiet usage command (HarnessSpec.usageCommand); null otherwise. */
+  #usageReply: string | null = null;
+  /** Replaying history: skip a past usage command and its reply. */
+  #skipUsageReply = false;
   #closing = false;
   #replaying = false;
   /** auth/status_update said "unauthenticated" during the current turn. */
@@ -607,6 +712,8 @@ export class AcpSession implements BackendSession {
       timeoutMs,
       'initialize',
     );
+    this.#supportsSteering =
+      this.#backend.id === 'codex-acp' && this.#init._meta?.steering?.supported === true;
     if (this.#init.protocolVersion !== 1)
       this.#log.warn('agent negotiated another ACP version', { v: this.#init.protocolVersion });
 
@@ -668,7 +775,18 @@ export class AcpSession implements BackendSession {
         );
       });
     }
-    const wantEffort = this.#opts.effort;
+    const asked = this.#opts.effort;
+    const levels = readEfforts({ configOptions: this.#configOptions })?.efforts ?? [];
+    const wantEffort = asked ? nearestEffort(asked, levels) : undefined;
+    if (asked && wantEffort && wantEffort !== asked)
+      this.#sink.item(
+        'append',
+        sys(
+          'info',
+          `This model has no effort "${asked}"; using "${wantEffort}", the closest it offers.`,
+          'effort',
+        ),
+      );
     if (wantEffort && wantEffort !== this.#effort) {
       await this.setEffort(wantEffort).catch((e: unknown) => {
         const why = e instanceof Error ? e.message : String(e);
@@ -724,20 +842,39 @@ export class AcpSession implements BackendSession {
     });
   }
 
+  #promptBlocks(turn: Turn) {
+    return [
+      { type: 'text', text: turn.text },
+      ...(turn.images ?? []).map((image) => ({ type: 'image', mimeType: image.mimeType, data: image.data })),
+    ];
+  }
+
   async #drain(): Promise<void> {
-    if (this.#busy) return;
+    if (this.#steering || this.#closing) return;
+    if (this.#busy) {
+      const first = this.#queue[0];
+      if (
+        first &&
+        !first.waitForTurn &&
+        this.#promptActive &&
+        this.#supportsSteering &&
+        !this.#pending.size
+      ) {
+        this.#queue.shift();
+        await this.#steer(first);
+      }
+      return;
+    }
     const turn = this.#queue.shift();
     if (!turn) return;
     this.#busy = true;
+    this.#promptActive = true;
     turn.onStart?.();
     this.#sink.state('running', 'working');
     try {
       const res = await this.#proc.peer.request<{ stopReason?: string }>('session/prompt', {
         sessionId: this.#acpId,
-        prompt: [
-          { type: 'text', text: turn.text },
-          ...(turn.images ?? []).map((i) => ({ type: 'image', mimeType: i.mimeType, data: i.data })),
-        ],
+        prompt: this.#promptBlocks(turn),
       });
       this.#root.endTurn();
       this.#resolvePending('cancelled');
@@ -760,12 +897,90 @@ export class AcpSession implements BackendSession {
         turn.reject(failure);
       } else turn.reject(e);
     } finally {
+      this.#promptActive = false;
+      if (!this.#queue.length && !this.#steering) await this.#readUsage();
       this.#busy = false;
       if (this.#queue.length) void this.#drain();
     }
   }
 
+  /** ACP steering never starts a turn itself. The regular queue owns the idle fallback. */
+  async #steer(turn: Turn): Promise<void> {
+    const cancelCount = this.#cancelCount;
+    this.#steering = true;
+    const fallback = () => {
+      if (this.#closing || !this.#proc.running) {
+        turn.reject(new Error('agent exited'));
+      } else if (cancelCount !== this.#cancelCount) {
+        turn.reject(Object.assign(new Error('cancelled'), { cancelled: true }));
+      } else {
+        turn.waitForTurn = true;
+        this.#queue.unshift(turn);
+      }
+    };
+    try {
+      const result = await withTimeout(
+        this.#proc.peer.request<{ outcome?: string }>('_session/steering', {
+          sessionId: this.#acpId,
+          prompt: this.#promptBlocks(turn),
+          _meta: { steering: { idleBehavior: 'promptRequired' } },
+        }),
+        10_000,
+        'steering',
+      );
+      if (result.outcome === 'injected') {
+        turn.onStart?.();
+        turn.resolve();
+      } else if (result.outcome === 'promptRequired') {
+        fallback();
+      } else {
+        throw new Error('The adapter could not confirm steering');
+      }
+    } catch (error) {
+      if (error instanceof JsonRpcError && error.code === -32601) {
+        this.#supportsSteering = false;
+        fallback();
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        turn.reject(
+          new RpcFailure('agent_failed', `Could not confirm Codex received the follow-up. ${message}`, {
+            delivery: 'unconfirmed',
+          }),
+        );
+      }
+    } finally {
+      this.#steering = false;
+      void this.#drain();
+    }
+  }
+
+  /** Context use for an agent without usage_update: its own usage command, run quietly between turns. */
+  async #readUsage(): Promise<void> {
+    const cmd = HARNESSES[this.#backend.id].usageCommand;
+    if (!cmd || !this.#proc.running || this.#closing) return;
+    this.#usageReply = '';
+    try {
+      await withTimeout(
+        this.#proc.peer.request('session/prompt', {
+          sessionId: this.#acpId,
+          prompt: [{ type: 'text', text: cmd.prompt }],
+        }),
+        10_000,
+        'usage',
+      );
+      const g = cmd.context.exec(this.#usageReply ?? '')?.groups;
+      const used = Number(g?.used?.replace(/,/g, ''));
+      const size = Number(g?.size?.replace(/,/g, ''));
+      if (Number.isFinite(used) && size > 0) this.#sink.usage({ sessionUpdate: 'usage_update', used, size });
+    } catch {
+      // Best effort: no gauge this turn.
+    } finally {
+      this.#usageReply = null;
+    }
+  }
+
   async cancel(): Promise<void> {
+    this.#cancelCount += 1;
     for (const t of this.#queue.splice(0))
       t.reject(Object.assign(new Error('cancelled'), { cancelled: true }));
     if (this.#busy && this.#root) this.#root.cancelling = true;
@@ -805,7 +1020,12 @@ export class AcpSession implements BackendSession {
           value: native,
         },
       );
-      if (res?.configOptions) this.#configOptions = res.configOptions;
+      if (res?.configOptions) {
+        this.#configOptions = res.configOptions;
+        const actual = res.configOptions.find((o) => o.id === modeOpt.id)?.currentValue;
+        if (typeof actual === 'string' && actual !== native)
+          throw new RpcFailure('conflict', `The agent kept approval mode "${actual}".`);
+      }
       return;
     }
     if (this.#modes.length || !initial) {
@@ -858,7 +1078,11 @@ export class AcpSession implements BackendSession {
           value: model,
         },
       );
-      if (res?.configOptions) this.#configOptions = res.configOptions;
+      if (res?.configOptions) {
+        this.#configOptions = res.configOptions;
+        // Effort levels can differ per model (Kimi Highspeed: on/max only).
+        this.#readEffort({ configOptions: res.configOptions });
+      }
     }
     this.#model = model;
     this.#sink.info({ model });
@@ -977,6 +1201,11 @@ export class AcpSession implements BackendSession {
         return;
       }
       case 'agent_message_chunk': {
+        if (this.#usageReply !== null && t === this.#root) {
+          this.#usageReply += (u as { content?: { text?: string } }).content?.text ?? '';
+          return;
+        }
+        if (this.#skipUsageReply && this.#replaying && t === this.#root) return;
         // A CLI retrying a 429 on its own says so on a message chunk (_meta.rateLimit); show ag-rate.
         const rl = (u as { _meta?: { rateLimit?: RateMeta } })._meta?.rateLimit;
         if (rl) {
@@ -988,6 +1217,13 @@ export class AcpSession implements BackendSession {
         return;
       }
       default:
+        // The quiet usage command's own echo and updates never reach the chat.
+        if (this.#usageReply !== null && t === this.#root) return;
+        if (this.#replaying && t === this.#root && u.sessionUpdate === 'user_message_chunk') {
+          const text = (u as { content?: { text?: string } }).content?.text?.trim();
+          this.#skipUsageReply = !!text && text === HARNESSES[this.#backend.id].usageCommand?.prompt;
+          if (this.#skipUsageReply) return;
+        }
         if (this.#replaying && t === this.#root && !this.#opts.replayHistory) return;
         t.apply(u);
     }

@@ -49,6 +49,11 @@ button.frow:hover:not(:disabled) {
 .ffilter:focus{outline:none;border-color:var(--ac)}
 .grp .cap{text-transform:none;letter-spacing:0;font-size:var(--t-sm);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .grp .btn.sm{padding:0 6px}
+.review-sides{margin:0}
+.stage-actions .btn{height:20px;white-space:nowrap;min-inline-size:68px}
+.stage-actions .btn:last-child{min-inline-size:80px}
+.stage-actions .btn[aria-busy=true]{opacity:1;color:var(--text);cursor:progress}
+.frow .chk[aria-disabled=true]{cursor:default;opacity:.5}
 
 /* --- file tree --- */
 .ftree{display:flex;flex-direction:column;gap:0}
@@ -67,6 +72,9 @@ button.frow:hover:not(:disabled) {
 .dirh .ell{min-width:0}
 .ftree .frow{gap:6px}
 [data-testid=commit-message]:focus-visible{outline:2px solid var(--ac-line);outline-offset:0}
+.review-commit-actions .btn{min-inline-size:96px}
+.review-commit-actions .btn[aria-busy=true]{cursor:progress;opacity:1}
+.review-commit-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Branch picker (top bar): quiet rows, muted meta, everything on tokens. */
 .pop.bp{left:0;top:38px;width:360px;max-width:calc(100vw - 16px);padding:var(--s1);gap:var(--s1)}

@@ -15,6 +15,7 @@ import {
 import { type ReactNode, useMemo, useState } from 'react';
 import { useRpc } from '../api/hooks.ts';
 import { Avatar, Icon } from '../design/Icon.tsx';
+import { useSettings } from '../features/settings/useSettings.ts';
 import { Meter } from '../features/usage/UsagePanel.tsx';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
@@ -91,6 +92,35 @@ const MCP_GROUPS: Array<[McpServerInfo['scope'][], string]> = [
   [['cloud'], 'claude.ai connectors'],
 ];
 
+/**
+ * The D39 opt-in, also in Settings → Agents → Delegation (same saved setting, kept in sync by
+ * `settings.changed`). Off until the user switches it on; stays as set across restarts.
+ */
+function KimiAgentApproval() {
+  const { settings, patch } = useSettings();
+  const on = settings?.hub.kimiAgentApproval === true;
+  return (
+    <div className="acct-sec" data-testid="kn-kimi-agent-approval">
+      <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!settings}
+          onChange={(e) => void patch({ hub: { kimiAgentApproval: e.target.checked } })}
+          style={{ marginTop: 3 }}
+        />
+        <span className="stack" style={{ gap: 2 }}>
+          <span className="sm">Let agents approve Kimi</span>
+          <span className="t3 xs">
+            An orchestrating session may start Kimi and answer its permission requests without asking you.
+            Kimi&apos;s terms allow interactive personal use only, so this can get the account suspended.
+          </span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
 export function AgentDetail({
   provider,
   info,
@@ -145,6 +175,7 @@ export function AgentDetail({
           ))}
         </div>
       )}
+      {provider === 'kimi' && <KimiAgentApproval />}
       <div className="acct-sec kn-groups">
         {!info && <div className="t3 sm">{label} is not set up on this computer.</div>}
         {info && tools.error && <div className="warn-t sm">{tools.error.message}</div>}

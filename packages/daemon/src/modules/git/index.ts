@@ -43,15 +43,27 @@ export function registerGit(router: Router, ctx: DaemonContext): void {
     }
   };
 
+  // Successive staging clicks share an index. Keep writes in click order and let failures unblock the queue.
+  const indexWrites = new Map<string, Promise<unknown>>();
+  const writeIndex = (repoId: string, fn: Parameters<typeof write>[1]) => {
+    const next = (indexWrites.get(repoId) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => write(repoId, fn));
+    indexWrites.set(repoId, next);
+    return next.finally(() => {
+      if (indexWrites.get(repoId) === next) indexWrites.delete(repoId);
+    });
+  };
+
   router.register('git.status', async ({ repoId }) => read(async () => ops.fullStatus(await repoOf(repoId))));
   router.register('git.diff', async ({ repoId, ...q }) =>
     read(async () => ops.diffFiles(await repoOf(repoId), q)),
   );
   router.register('git.stage', ({ repoId, paths, hunks }) =>
-    write(repoId, (r) => ops.stage(r, paths, hunks)),
+    writeIndex(repoId, (r) => ops.stage(r, paths, hunks)),
   );
   router.register('git.unstage', ({ repoId, paths, hunks }) =>
-    write(repoId, (r) => ops.unstage(r, paths, hunks)),
+    writeIndex(repoId, (r) => ops.unstage(r, paths, hunks)),
   );
   router.register('git.discard', ({ repoId, paths, hunks }) =>
     write(repoId, (r) => ops.discard(r, paths, hunks)),

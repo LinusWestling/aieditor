@@ -333,7 +333,10 @@ export function AgentsSettings() {
       <div className="card pad row" data-testid="delegation">
         <div className="grow">
           <div className="sm">Starting another session</div>
-          <div className="t3 xs">Auto-delegate is switched on per session · Kimi always asks</div>
+          <div className="t3 xs">
+            Auto-delegate is switched on per session ·{' '}
+            {settings?.hub.kimiAgentApproval ? 'Kimi follows the same rules' : 'Kimi always asks'}
+          </div>
         </div>
         <label className="row xs t2" style={{ gap: 6 }}>
           Max depth
@@ -368,6 +371,22 @@ export function AgentsSettings() {
         <span className="pill" style={{ height: 28 }}>
           <span className="sm">Ask first</span>
         </span>
+      </div>
+      <div className="card pad row" data-testid="kimi-agent-approval">
+        <div className="grow">
+          <div className="sm">Let agents approve Kimi</div>
+          <div className="t3 xs">
+            An orchestrating session may start Kimi sessions and answer their permission requests without
+            asking you. Kimi&apos;s membership terms allow interactive personal use only: this can get your
+            Kimi account suspended. Your decision (D39).
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          aria-label="Let agents approve Kimi"
+          checked={settings?.hub.kimiAgentApproval === true}
+          onChange={(e) => patch({ hub: { kimiAgentApproval: e.target.checked } })}
+        />
       </div>
       <div className="sh3">Usage</div>
       <div className="card pad row">

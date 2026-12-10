@@ -302,6 +302,8 @@ export class MockAcpAgent {
 
   #notification(method: string, params: Record<string, unknown>): void {
     if (method !== 'session/cancel') return;
+    // QA: a CLI that ignores Stop (hung, or the turn never reached it).
+    if (process.env.MOCK_IGNORE_CANCEL === '1') return;
     const id = String(params.sessionId ?? '');
     const child = this.#children.get(id);
     if (child) child.cancel();

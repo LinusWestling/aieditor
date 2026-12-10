@@ -6,15 +6,16 @@ import { usePopover } from '../../shell/usePopover.ts';
 import { useApp } from '../../state/app.tsx';
 import { useUnsaved } from '../../state/unsaved.ts';
 import { BasePicker, defaultBase } from './BasePicker.tsx';
-import { CommitBar } from './CommitBar.tsx';
+import { CommitBar, type CommitProgress } from './CommitBar.tsx';
 import { ConflictView } from './ConflictView.tsx';
+import { changedFiles, stagedPaths } from './changes.ts';
 import { DiffView } from './DiffView.tsx';
 import { DirPanel } from './DirPanel.tsx';
 import { DiscardModal, type DiscardTarget } from './DiscardModal.tsx';
 import { EditorPane } from './EditorPane.tsx';
 import { EmptyState } from './EmptyState.tsx';
 import { FileBrowser } from './FileBrowser.tsx';
-import { BaseList, ChangesList, type Selection, stagedEntries, unstagedEntries } from './FileList.tsx';
+import { BaseList, ChangesList, type Selection } from './FileList.tsx';
 import { sendTreeCmd } from './FileTree.tsx';
 import { pushToast } from './gitToast.tsx';
 import { LogView } from './LogView.tsx';
@@ -83,7 +84,7 @@ function FilePill({
   onSelect: (s: Selection) => void;
 }) {
   const pop = usePopover();
-  const i = items.findIndex((x) => x.path === sel?.path && x.side === sel.side);
+  const i = items.findIndex((x) => x.path === sel?.path);
   const cur = items[i];
   return (
     <span ref={pop.ref} style={{ position: 'relative' }}>
@@ -106,8 +107,8 @@ function FilePill({
           {items.map((x) => (
             <button
               type="button"
-              key={`${x.side}:${x.path}`}
-              className={`it${x.path === sel?.path && x.side === sel.side ? ' on' : ''}`}
+              key={x.path}
+              className={`it${x.path === sel?.path ? ' on' : ''}`}
               onClick={() => {
                 onSelect({ path: x.path, side: x.side });
                 pop.setOpen(false);
@@ -168,6 +169,9 @@ export function ReviewTab({
   const [baseRef, setBaseRef] = useState<string | null>(null);
   const [modal, setModal] = useState<Modal>(null);
   const [busy, setBusy] = useState(false);
+  const [commitProgress, setCommitProgress] = useState<CommitProgress | null>(null);
+  const commitInFlight = useRef(false);
+  const [bulk, setBulk] = useState<{ repoId: string; action: 'stage' | 'unstage' } | null>(null);
   const [fsTick, setFsTick] = useState(0);
   const [dirty, setDirty] = useState(false);
   useUnsaved('editor', dirty);
@@ -192,6 +196,7 @@ export function ReviewTab({
   const head = status?.branch;
   const branchName = head?.branch ?? null;
   const repoId = repo?.id;
+  const bulkAction = bulk?.repoId === repoId ? bulk?.action : undefined;
 
   useEvent('fs.changed', (e) => e.repoId === repoId && setFsTick((t) => t + 1));
 
@@ -237,35 +242,24 @@ export function ReviewTab({
   const staged = useDiffSet(hasChanges ? { staged: true } : null, statusSig);
   const baseDiff = useDiffSet(sidebar === 'base' && baseRef ? { base: baseRef } : null, statusSig);
 
-  const stagedList = useMemo(() => (status ? stagedEntries(status) : []), [status]);
-  const unstagedList = useMemo(() => (status ? unstagedEntries(status) : []), [status]);
   const fq = sidebar === 'changes' ? filter.trim().toLowerCase() : '';
+  const changes = useMemo(() => changedFiles(status?.entries ?? [], fq), [status?.entries, fq]);
+  const changeByPath = useMemo(() => new Map(changes.map((item) => [item.path, item])), [changes]);
   // The order J/K walk: exactly the order the list shows (tree order, or flat A→Z).
   const items = useMemo(() => {
-    const keep = (x: { path: string }) => !fq || x.path.toLowerCase().includes(fq);
-    const order = <T extends { path: string }>(l: T[]): T[] =>
-      fileView === 'tree' ? treeOrder(l) : [...l].sort((a, b) => a.path.localeCompare(b.path));
     if (sidebar === 'base') {
-      return order((baseDiff.files ?? []).filter(keep)).map((f) => ({
+      const files = [...(baseDiff.files ?? [])];
+      const ordered =
+        fileView === 'tree' ? treeOrder(files) : files.sort((a, b) => a.path.localeCompare(b.path));
+      return ordered.map((f) => ({
         path: f.path,
         side: 'base' as const,
         letter: stateLetter(f.status),
         cls: stateClass(f.status),
       }));
     }
-    return [
-      ...order(stagedList.filter(keep)).map((e) => ({
-        path: e.path,
-        side: 'staged' as const,
-        letter: stateLetter(e.index),
-        cls: stateClass(e.index),
-      })),
-      ...order(unstagedList.filter(keep)).map((e) => {
-        const st = e.index === 'untracked' ? 'untracked' : e.worktree;
-        return { path: e.path, side: 'unstaged' as const, letter: stateLetter(st), cls: stateClass(st) };
-      }),
-    ];
-  }, [sidebar, baseDiff.files, stagedList, unstagedList, fq, fileView]);
+    return fileView === 'tree' ? treeOrder(changes) : changes;
+  }, [sidebar, baseDiff.files, changes, fileView]);
 
   // Keep a valid selection: same file on the other side after staging, else the first file.
   useEffect(() => {
@@ -274,11 +268,12 @@ export function ReviewTab({
       if (sel) setSel(null);
       return;
     }
-    if (sel && items.some((x) => x.path === sel.path && x.side === sel.side)) return;
+    if (sel && sidebar === 'changes' && sel.side !== 'base' && changeByPath.get(sel.path)?.[sel.side]) return;
+    if (sel && sidebar === 'base' && sel.side === 'base' && items.some((x) => x.path === sel.path)) return;
     const sameFile = sel && items.find((x) => x.path === sel.path);
     const pick = sameFile ?? items[0];
     if (pick) setSel({ path: pick.path, side: pick.side });
-  }, [items, sel, sidebar]);
+  }, [items, sel, sidebar, changeByPath]);
 
   // Open what another tab asked for: the first of its files on the requested side, else on the other side.
   useEffect(() => {
@@ -294,14 +289,16 @@ export function ReviewTab({
       return;
     }
     if (items.length === 0) return; // status not loaded yet
-    const find = (side?: string) =>
-      want.paths
-        .map((p) => items.find((x) => x.path === p && (side === undefined || x.side === side)))
-        .find((x) => x !== undefined);
-    const pick = find(want.side) ?? find();
-    if (pick) setSel({ path: pick.path, side: pick.side });
+    const files = want.paths.flatMap((p) => {
+      const item = changeByPath.get(p);
+      return item ? [item] : [];
+    });
+    const requested = want.side === 'staged' || want.side === 'unstaged' ? want.side : undefined;
+    const match = requested && files.find((item) => item[requested]);
+    if (match && requested) setSel({ path: match.path, side: requested });
+    else if (files[0]) setSel({ path: files[0].path, side: files[0].side });
     setWant(null);
-  }, [want, sidebar, items]);
+  }, [want, sidebar, items, changeByPath]);
 
   const file: GitDiffFile | undefined =
     sel === null
@@ -321,6 +318,16 @@ export function ReviewTab({
   }, []);
   const doStage = (paths: string[]) => run('git.stage', { paths });
   const doUnstage = (paths: string[]) => run('git.unstage', { paths });
+  const stageAll = async (action: 'stage' | 'unstage') => {
+    if (!repoId || bulkAction) return;
+    const pending = { repoId, action };
+    setBulk(pending);
+    try {
+      await run(action === 'stage' ? 'git.stage' : 'git.unstage');
+    } finally {
+      setBulk((current) => (current === pending ? null : current));
+    }
+  };
   const doFetch = () => act(() => run('git.fetch'));
   const doPull = () => act(() => run('git.pull'));
   const doPush = () => act(() => run('git.push', { setUpstream: !!head?.branch && !head.upstream }));
@@ -331,6 +338,9 @@ export function ReviewTab({
   };
 
   const commit = async (message: string, push: boolean): Promise<boolean> => {
+    if (busy || bulkAction || commitInFlight.current) return false;
+    commitInFlight.current = true;
+    setCommitProgress({ push, phase: 'commit' });
     setBusy(true);
     try {
       const r = await run(
@@ -356,9 +366,14 @@ export function ReviewTab({
         },
       );
       if (!r?.ok) return false;
-      if (push) await run('git.push', { setUpstream: !r.status?.branch.upstream });
+      if (push) {
+        setCommitProgress({ push, phase: 'push' });
+        await run('git.push', { setUpstream: !r.status?.branch.upstream });
+      }
       return true;
     } finally {
+      commitInFlight.current = false;
+      setCommitProgress(null);
       setBusy(false);
     }
   };
@@ -425,8 +440,30 @@ export function ReviewTab({
   };
 
   /* --- keyboard: review without the mouse. Works whenever focus is not in a text field or dialog --- */
-  const keys = useRef({ items, sel, sidebar, screen, effView, compact, status });
-  keys.current = { items, sel, sidebar, screen, effView, compact, status };
+  const keys = useRef({
+    items,
+    sel,
+    sidebar,
+    screen,
+    effView,
+    compact,
+    changeByPath,
+    bulkAction,
+    doStage,
+    doUnstage,
+  });
+  keys.current = {
+    items,
+    sel,
+    sidebar,
+    screen,
+    effView,
+    compact,
+    changeByPath,
+    bulkAction,
+    doStage,
+    doUnstage,
+  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: reads live state through the ref
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -450,20 +487,23 @@ export function ReviewTab({
       const onButton = !!t?.closest('button,a,[role=tab]');
       const go = (delta: number) => {
         if (k.sidebar === 'files' || k.items.length === 0) return;
-        const i = k.items.findIndex((x) => k.sel && x.path === k.sel.path && x.side === k.sel.side);
+        const i = k.items.findIndex((x) => x.path === k.sel?.path);
         const n = k.items[Math.min(k.items.length - 1, Math.max(0, i < 0 ? 0 : i + delta))];
         if (n) setSel({ path: n.path, side: n.side });
       };
       const stageSel = () => {
         const cur = k.sel;
-        if (!cur || cur.side === 'base' || k.sidebar !== 'changes') return;
-        const same = k.items.filter((x) => x.side === cur.side);
+        if (!cur || cur.side === 'base' || k.sidebar !== 'changes' || k.bulkAction) return;
+        const side = cur.side;
+        const item = k.changeByPath.get(cur.path);
+        if (!item?.[side]) return;
+        const same = k.items.filter((x) => k.changeByPath.get(x.path)?.[side]);
         const i = same.findIndex((x) => x.path === cur.path);
         const next = same[i + 1] ?? same[i - 1];
-        const entry = k.status?.entries.find((x) => x.path === cur.path);
-        const paths = entry?.origPath ? [cur.path, entry.origPath] : [cur.path];
-        void (cur.side === 'unstaged' ? doStage(paths) : doUnstage(paths)).then(() => {
-          if (next) setSel({ path: next.path, side: next.side });
+        const operation = side === 'unstaged' ? k.doStage([cur.path]) : k.doUnstage(stagedPaths(item.entry));
+        void operation.then((result) => {
+          if (result?.ok && next)
+            setSel((current) => (current?.path === cur.path ? { path: next.path, side } : current));
         });
       };
       const inFiles = !!t?.closest('.flist');
@@ -522,13 +562,14 @@ export function ReviewTab({
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, []);
-  // Keep the selected file in view when the selection moves by keyboard.
+  // Keep the selected file in view when the selection moves to a different path.
+  const selectedPath = sel?.path;
   useEffect(() => {
-    if (sel)
+    if (selectedPath)
       document
         .querySelector('[data-testid=file-row][aria-current=true]')
         ?.scrollIntoView({ block: 'nearest' });
-  }, [sel]);
+  }, [selectedPath]);
 
   /* --- commands from the ⋯ menu, branch pill, toasts and the palette --- */
   useEffect(() => {
@@ -652,6 +693,7 @@ export function ReviewTab({
   const editPath = sidebar === 'files' ? browsePath : sel?.path;
   const editable = editPath && !(file?.status === 'deleted' && sidebar !== 'files');
 
+  const selectedChange = sel && sidebar === 'changes' ? changeByPath.get(sel.path) : undefined;
   const titleNode = (
     <>
       {narrow && sidebar !== 'files' && items.length > 0 ? (
@@ -661,6 +703,21 @@ export function ReviewTab({
           {picker && repo && (editPath ?? sel?.path) ? `${labelOf(repo)} · ` : ''}
           {editPath ?? sel?.path ?? (sidebar === 'files' ? 'Pick a file to edit' : 'No file selected')}
         </span>
+      )}
+      {sel && !editing && selectedChange?.staged && selectedChange.unstaged && (
+        <fieldset className="seg review-sides" aria-label="Diff side">
+          {(['unstaged', 'staged'] as const).map((side) => (
+            <button
+              type="button"
+              key={side}
+              className={sel.side === side ? 'on' : ''}
+              aria-pressed={sel.side === side}
+              onClick={() => setSel({ path: sel.path, side })}
+            >
+              {side === 'staged' ? 'Staged' : 'Unstaged'}
+            </button>
+          ))}
+        </fieldset>
       )}
       {sidebar === 'base' && baseRef && branchName && (
         <span className="chip mono">
@@ -938,15 +995,16 @@ export function ReviewTab({
                     <ChangesList
                       tree={fileView === 'tree'}
                       filter={fq}
-                      status={status}
+                      items={changes}
+                      counts={counts}
+                      bulk={bulkAction}
                       staged={staged.files}
                       unstaged={unstaged.files}
                       sel={sel}
                       onSelect={setSel}
                       onStage={(p) => void doStage(p)}
                       onUnstage={(p) => void doUnstage(p)}
-                      onStageAll={() => void run('git.stage')}
-                      onUnstageAll={() => void run('git.unstage')}
+                      onBulk={(action) => void stageAll(action)}
                     />
                   </>
                 )}
@@ -964,7 +1022,14 @@ export function ReviewTab({
               </div>
             </div>
           </div>
-          {sidebar === 'changes' && <CommitBar stagedCount={counts.staged} busy={busy} onCommit={commit} />}
+          {sidebar === 'changes' && (
+            <CommitBar
+              stagedCount={counts.staged}
+              busy={busy || !!bulkAction}
+              progress={commitProgress}
+              onCommit={commit}
+            />
+          )}
         </aside>
       )}
       <section className="panel grow" style={{ position: 'relative' }} data-testid="review-tab">
@@ -984,8 +1049,13 @@ export function ReviewTab({
         )}
         {bar(titleNode, { view: sidebar === 'files' ? 'edit' : effView, extra: discardBtn })}
         {mainBody}
-        {narrow && sidebar === 'changes' && !status.clean && (
-          <CommitBar stagedCount={counts.staged} busy={busy} onCommit={commit} />
+        {narrow && sidebar === 'changes' && (!status.clean || commitProgress) && (
+          <CommitBar
+            stagedCount={counts.staged}
+            busy={busy || !!bulkAction}
+            progress={commitProgress}
+            onCommit={commit}
+          />
         )}
       </section>
       {modals}

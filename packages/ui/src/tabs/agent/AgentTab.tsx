@@ -222,7 +222,6 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
               onClose={close}
               headerExtra={x.headerExtra}
               aboveComposer={x.aboveComposer}
-              onSent={x.onSent}
             />
           )}
           terminal={(x) => (

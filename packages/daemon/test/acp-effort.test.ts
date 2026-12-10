@@ -42,3 +42,26 @@ describe('ACP effort levels (thought_level config option)', () => {
     ).toEqual(['low']);
   });
 });
+
+describe('nearestEffort', () => {
+  it('keeps an offered level, else picks the closest, the cheaper one on a tie', async () => {
+    const { nearestEffort } = await import('../src/modules/agents/acp/backend.ts');
+    expect(nearestEffort('low', ['low', 'high', 'max'])).toBe('low');
+    // Kimi Highspeed offers on/max only: "low" must not become "max".
+    expect(nearestEffort('low', ['on', 'max'])).toBe('on');
+    expect(nearestEffort('high', ['on', 'max'])).toBe('on');
+    expect(nearestEffort('xhigh', ['on', 'max'])).toBe('max');
+    expect(nearestEffort('weird', ['on', 'max'])).toBe('weird');
+  });
+});
+
+describe('classify: plan lacks the model', () => {
+  it('is an agent error with the message, not a sign-in (Kimi Highspeed on a lower plan)', async () => {
+    const { classify } = await import('../src/modules/agents/acp/backend.ts');
+    const { JsonRpcError } = await import('../src/modules/agents/acp/jsonrpc.ts');
+    const msg =
+      'Authentication required: Your current subscription does not have access to kimi-for-coding-highspeed. Upgrade to higher-tier Kimi Code plans.';
+    expect(classify(new JsonRpcError(-32000, msg))).toEqual({ code: 'agent-error' });
+    expect(classify(new JsonRpcError(-32000, 'Authentication required'))).toEqual({ code: 'auth-expired' });
+  });
+});

@@ -166,7 +166,7 @@ const pendingFor = (r: Rig, parentId: string, ms?: number) =>
   );
 
 describe('hub MCP server through the stdio shim', () => {
-  it('speaks MCP: initialize and the eight tools', async () => {
+  it('speaks MCP: initialize and the ten tools', async () => {
     const r = await rig();
     const parent = await r.session({});
     const mcp = connect(r.rt.launchFor(parent));
@@ -181,8 +181,10 @@ describe('hub MCP server through the stdio shim', () => {
     };
     expect(list.tools.map((t) => t.name).sort()).toEqual(
       [
+        'answer_permission',
         'archive_session',
         'list_agents',
+        'list_permissions',
         'list_sessions',
         'read_session',
         'report_to_parent',
@@ -335,6 +337,67 @@ describe('hub MCP server through the stdio shim', () => {
     await r.call('hub.spawn.respond', { requestId: req.id, approve: true, provider: 'claude' });
     const res = await spawning;
     expect(r.sessions.get(res.data.session_id)?.provider).toBe('claude');
+  });
+
+  it("D39 override on: Kimi starts like the others, and the parent answers its Kimi child's permission", async () => {
+    const r = await rig();
+    await r.ctx.settings.patch({ hub: { kimiAgentApproval: true } });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const res = await p.tool('spawn_session', {
+      provider: 'kimi',
+      title: 'README',
+      task: 'x',
+      worktree: 'parent',
+    });
+    expect(res.isError).toBe(false);
+    const child = res.data.session_id as string;
+    expect(r.sessions.get(child)?.provider).toBe('kimi');
+    r.sessions.addPermission({
+      id: 'perm-1',
+      sessionId: child,
+      title: 'Bash(ls)',
+      kind: 'shell',
+      detail: { command: 'ls' },
+      options: [
+        { id: 'allow', kind: 'allow_once', label: 'Allow' },
+        { id: 'deny', kind: 'reject_once', label: 'Deny' },
+      ],
+      source: 'acp',
+      createdAt: new Date().toISOString(),
+    });
+    r.sessions.setState(child, 'waiting');
+    const waited = await p.tool('wait', { session_id: child, timeout_s: 5 });
+    expect(waited.data.permissions).toMatchObject([{ request_id: 'perm-1', detail: { command: 'ls' } }]);
+    expect((await p.tool('answer_permission', { request_id: 'perm-1', option_id: 'nope' })).isError).toBe(
+      true,
+    );
+    expect((await p.tool('answer_permission', { request_id: 'perm-1', option_id: 'allow' })).data).toEqual({
+      ok: true,
+    });
+    expect(r.sessions.permissions(child)).toHaveLength(0);
+  });
+
+  it("override off (default): the parent cannot see or answer a Kimi child's permission", async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const kid = await r.session({ provider: 'kimi', parentId: parent.id, origin: 'hub' });
+    r.sessions.addPermission({
+      id: 'perm-2',
+      sessionId: kid.id,
+      title: 'Bash(ls)',
+      kind: 'shell',
+      detail: { command: 'ls' },
+      options: [{ id: 'allow', kind: 'allow_once', label: 'Allow' }],
+      source: 'acp',
+      createdAt: new Date().toISOString(),
+    });
+    const p = connect(r.rt.launchFor(parent));
+    expect((await p.tool('list_permissions', {})).data).toEqual({ permissions: [] });
+    expect((await p.tool('answer_permission', { request_id: 'perm-2', option_id: 'allow' })).isError).toBe(
+      true,
+    );
+    expect(r.sessions.permissions(kid.id)).toHaveLength(1);
   });
 
   it('refuses spawns past depth 2 as a tool error', async () => {

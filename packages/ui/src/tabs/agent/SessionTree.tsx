@@ -69,6 +69,7 @@ function statusText(
   parent?: SessionSummary,
 ): { text: string; cls: string } {
   if (s.archived) return { text: 'Archived', cls: '' };
+  if (s.statusLine === 'stopping') return { text: 'Stopping…', cls: '' };
   // "worktree": a child working in its own checkout, not its parent's.
   const ownWt = parent !== undefined && s.worktreePath !== parent.worktreePath;
   if (waiting) return { text: ownWt ? 'needs you · worktree' : 'needs you', cls: 'need' };
@@ -337,7 +338,17 @@ export function SessionTree({
     const parent = s.parentId ? byId.get(s.parentId) : undefined;
     const all = t.kids.get(s.id) ?? [];
     const counts = inArchive
-      ? { total: 0, active: 0, waiting: 0, working: 0, needs: false, kinds: '', activeKinds: '' }
+      ? {
+          total: 0,
+          active: 0,
+          waiting: 0,
+          stopping: 0,
+          working: 0,
+          needs: false,
+          kinds: '',
+          activeKinds: '',
+          stoppingKinds: '',
+        }
       : subCounts(t, s.id, permSet);
     const fin = inArchive || s.archived ? [] : finishedChildren(sessions, s.id);
     const finSet = new Set(fin.map((c) => c.id));
@@ -385,6 +396,7 @@ export function SessionTree({
     const shown = perm ? [] : recent.slice(-(roomy ? 2 : 1)).reverse();
     const second = (() => {
       if (pa) return <span className={`sx-st ${pa.tone === 'need' ? 'need' : 'run'}`}>{pa.text}</span>;
+      if (s.statusLine === 'stopping') return <span className="sx-st">{sub.text}</span>;
       const cmd = (c: (typeof recent)[number], i: number) => {
         const running = ['running', 'pending', 'awaiting-permission'].includes(c.status);
         const live = running && isLive(s);

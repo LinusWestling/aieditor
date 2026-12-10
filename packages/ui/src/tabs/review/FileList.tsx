@@ -1,6 +1,7 @@
 // biome-ignore-all lint/a11y/useSemanticElements: wireframe rows and checkboxes hold nested controls, so they are not native buttons/inputs
-import type { GitDiffFile, GitStatus, GitStatusEntry } from '@aieditor/shared';
+import type { GitDiffFile, GitStatus } from '@aieditor/shared';
 import { Icon } from '../../design/Icon.tsx';
+import { type ChangedFile, stagedPaths } from './changes.ts';
 import { FileTree, indent } from './FileTree.tsx';
 import { baseName, dirName, stateClass, stateLetter } from './util.ts';
 
@@ -9,15 +10,6 @@ export interface Selection {
   path: string;
   side: Side;
 }
-
-const NOT_CHANGED = new Set(['unmodified', 'untracked', 'conflicted', 'ignored']);
-
-export const stagedEntries = (s: GitStatus): GitStatusEntry[] =>
-  s.entries.filter((e) => !NOT_CHANGED.has(e.index));
-export const unstagedEntries = (s: GitStatus): GitStatusEntry[] =>
-  s.entries.filter(
-    (e) => e.index === 'untracked' || (!NOT_CHANGED.has(e.worktree) && e.index !== 'conflicted'),
-  );
 
 function Counts({ f }: { f: GitDiffFile | undefined }) {
   if (!f) return <span className="n" />;
@@ -52,11 +44,13 @@ function Row({
   cls: string;
   diff: GitDiffFile | undefined;
   on: boolean;
-  check?: boolean | undefined;
+  check?: boolean | 'mixed' | undefined;
   onSelect: () => void;
   onToggle?: (() => void) | undefined;
   title: string;
 }) {
+  const checkLabel =
+    check === true ? 'Unstage file' : check === 'mixed' ? 'Stage remaining changes' : 'Stage file';
   return (
     <div
       className={`frow${on ? ' on' : ''}`}
@@ -79,10 +73,11 @@ function Row({
         <span
           role="checkbox"
           aria-checked={check}
-          aria-label={check ? 'Unstage file' : 'Stage file'}
+          aria-label={checkLabel}
+          aria-disabled={!onToggle}
           tabIndex={-1}
-          className={`chk ${check ? 'on' : 'hov'}`}
-          title={check ? 'Unstage file (S)' : 'Stage file (S)'}
+          className={`chk ${check === 'mixed' ? 'part' : check ? 'on' : 'hov'}`}
+          title={checkLabel}
           onClick={(e) => {
             e.stopPropagation();
             onToggle?.();
@@ -101,37 +96,6 @@ function Row({
       )}
       <Counts f={diff} />
     </div>
-  );
-}
-
-function Group({
-  label,
-  count,
-  actionLabel,
-  onAction,
-  children,
-}: {
-  label: string;
-  count: number;
-  actionLabel?: string;
-  onAction?: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <>
-      <div className="grp">
-        <span className="cap">
-          {label} · {count}
-        </span>
-        <span className="sp" />
-        {actionLabel && (
-          <button type="button" className="btn sm ghost" style={{ height: 20 }} onClick={onAction}>
-            {actionLabel}
-          </button>
-        )}
-      </div>
-      {children}
-    </>
   );
 }
 
@@ -169,141 +133,115 @@ function FlatRows<T extends { path: string }>({
   );
 }
 
-interface ChangeItem {
-  path: string;
-  entry: GitStatusEntry;
-  letter: string;
-  cls: string;
-}
+type BulkStage = 'stage' | 'unstage';
 
-const entryPaths = (e: GitStatusEntry) => (e.origPath ? [e.path, e.origPath] : [e.path]);
-
-/**
- * The changed-files list: Staged / Changes groups with per-file stage checkboxes (cr-diff). As a
- * tree (default) folders fold, compact single-folder chains and roll up their changes; as a list
- * it is the flat, folder-headed view.
- */
 export function ChangesList({
   tree = true,
   filter = '',
-  status,
+  items,
+  counts,
   staged,
   unstaged,
   sel,
+  bulk,
   onSelect,
   onStage,
   onUnstage,
-  onStageAll,
-  onUnstageAll,
+  onBulk,
 }: {
   tree?: boolean;
   filter?: string;
-  status: GitStatus;
+  items: ChangedFile[];
+  counts: GitStatus['counts'];
   staged: GitDiffFile[] | undefined;
   unstaged: GitDiffFile[] | undefined;
   sel: Selection | null;
+  bulk: BulkStage | undefined;
   onSelect: (s: Selection) => void;
   onStage: (paths: string[]) => void;
   onUnstage: (paths: string[]) => void;
-  onStageAll: () => void;
-  onUnstageAll: () => void;
+  onBulk: (action: BulkStage) => void;
 }) {
-  const hit = (e: GitStatusEntry) => !filter || e.path.toLowerCase().includes(filter);
-  const stg = stagedEntries(status)
-    .filter(hit)
-    .sort((a, b) => a.path.localeCompare(b.path));
-  const uns = unstagedEntries(status)
-    .filter(hit)
-    .sort((a, b) => a.path.localeCompare(b.path));
   const sd = new Map(staged?.map((f) => [f.path, f]));
   const ud = new Map(unstaged?.map((f) => [f.path, f]));
-  const stagedItems: ChangeItem[] = stg.map((e) => ({
-    path: e.path,
-    entry: e,
-    letter: stateLetter(e.index),
-    cls: stateClass(e.index),
-  }));
-  const unstagedItems: ChangeItem[] = uns.map((e) => {
-    const st = e.index === 'untracked' ? 'untracked' : e.worktree;
-    return { path: e.path, entry: e, letter: stateLetter(st), cls: stateClass(st) };
-  });
-
-  const stagedRow = (it: ChangeItem, t?: { depth: number; parent: string | null; tab: boolean }) => (
-    <Row
-      path={it.path}
-      side="staged"
-      name={baseName(it.path)}
-      letter={it.letter}
-      cls={it.cls}
-      diff={sd.get(it.path)}
-      on={sel?.path === it.path && sel.side === 'staged'}
-      check
-      title={it.entry.origPath ? `${it.entry.origPath} → ${it.path}` : it.path}
-      tree={t}
-      onSelect={() => onSelect({ path: it.path, side: 'staged' })}
-      onToggle={() => onUnstage(entryPaths(it.entry))}
-    />
-  );
-  const unstagedRow = (it: ChangeItem, t?: { depth: number; parent: string | null; tab: boolean }) => (
-    <Row
-      path={it.path}
-      side="unstaged"
-      name={baseName(it.path)}
-      letter={it.letter}
-      cls={it.cls}
-      diff={ud.get(it.path)}
-      on={sel?.path === it.path && sel.side === 'unstaged'}
-      check={false}
-      title={it.path.endsWith('/') ? `${it.path} (untracked directory or nested repository)` : it.path}
-      tree={t}
-      onSelect={() => onSelect({ path: it.path, side: 'unstaged' })}
-      onToggle={() => onStage([it.path])}
-    />
-  );
+  const row = (it: ChangedFile, t?: { depth: number; parent: string | null; tab: boolean }) => {
+    const on = sel?.path === it.path && sel.side !== 'base';
+    const side = on && sel.side === 'staged' && it.staged ? 'staged' : it.side;
+    return (
+      <Row
+        path={it.path}
+        side={side}
+        name={baseName(it.path)}
+        letter={it.letter}
+        cls={it.cls}
+        diff={(side === 'staged' ? sd : ud).get(it.path)}
+        on={on}
+        check={it.staged && it.unstaged ? 'mixed' : it.staged}
+        title={it.entry.origPath ? `${it.entry.origPath} → ${it.path}` : it.path}
+        tree={t}
+        onSelect={() => onSelect({ path: it.path, side })}
+        onToggle={
+          bulk
+            ? undefined
+            : () => {
+                if (it.unstaged) onStage([it.path]);
+                else onUnstage(stagedPaths(it.entry));
+              }
+        }
+      />
+    );
+  };
 
   return (
     <>
-      {stagedItems.length > 0 && (
-        <Group label="Staged" actionLabel="Unstage all" onAction={onUnstageAll} count={stagedItems.length}>
-          {tree ? (
-            <FileTree
-              scope="staged"
-              items={stagedItems}
-              cls={(i) => i.cls}
-              selectedPath={sel?.side === 'staged' ? sel.path : null}
-              forceOpen={!!filter}
-              renderFile={(it, t) => stagedRow(it, t)}
-              folderAction={{
-                label: 'Unstage',
-                title: 'Unstage folder',
-                run: (files) => onUnstage(files.flatMap((f) => entryPaths(f.entry))),
-              }}
-            />
-          ) : (
-            <FlatRows items={stagedItems} row={(it) => stagedRow(it)} />
-          )}
-        </Group>
+      {(items.length > 0 || bulk) && (
+        <div className="grp stage-actions">
+          <span className="cap">Staged · {counts.staged}</span>
+          <span className="sp" />
+          <button
+            type="button"
+            className="btn sm ghost"
+            data-testid="stage-all"
+            disabled={!!bulk || counts.unstaged + counts.untracked === 0}
+            aria-busy={bulk === 'stage'}
+            onClick={() => onBulk('stage')}
+          >
+            {bulk === 'stage' ? 'Staging…' : 'Stage all'}
+          </button>
+          <button
+            type="button"
+            className="btn sm ghost"
+            data-testid="unstage-all"
+            disabled={!!bulk || counts.staged === 0}
+            aria-busy={bulk === 'unstage'}
+            onClick={() => onBulk('unstage')}
+          >
+            {bulk === 'unstage' ? 'Unstaging…' : 'Unstage all'}
+          </button>
+        </div>
       )}
-      {unstagedItems.length > 0 && (
-        <Group label="Changes" actionLabel="Stage all" onAction={onStageAll} count={unstagedItems.length}>
-          {tree ? (
-            <FileTree
-              scope="changes"
-              items={unstagedItems}
-              cls={(i) => i.cls}
-              selectedPath={sel?.side === 'unstaged' ? sel.path : null}
-              forceOpen={!!filter}
-              renderFile={(it, t) => unstagedRow(it, t)}
-              folderAction={{
-                label: 'Stage',
-                title: 'Stage folder',
-                run: (files) => onStage(files.map((f) => f.path)),
-              }}
-            />
-          ) : (
-            <FlatRows items={unstagedItems} row={(it) => unstagedRow(it)} />
-          )}
-        </Group>
+      {tree ? (
+        <FileTree
+          scope="changes"
+          items={items}
+          cls={(it) => it.cls}
+          selectedPath={sel?.path ?? null}
+          forceOpen={!!filter}
+          renderFile={row}
+          folderActions={(files) => {
+            if (bulk) return [];
+            const stage = files.filter((f) => f.unstaged).map((f) => f.path);
+            const unstage = files.filter((f) => f.staged).flatMap((f) => stagedPaths(f.entry));
+            return [
+              ...(stage.length ? [{ label: 'Stage', title: 'Stage folder', run: () => onStage(stage) }] : []),
+              ...(unstage.length
+                ? [{ label: 'Unstage', title: 'Unstage folder', run: () => onUnstage(unstage) }]
+                : []),
+            ];
+          }}
+        />
+      ) : (
+        <FlatRows items={items} row={row} />
       )}
     </>
   );
@@ -343,7 +281,12 @@ export function BaseList({
     />
   );
   return (
-    <Group label={`Changed since ${base}`} count={sorted.length}>
+    <>
+      <div className="grp">
+        <span className="cap">
+          Changed since {base} · {sorted.length}
+        </span>
+      </div>
       {tree ? (
         <FileTree
           scope="base"
@@ -356,6 +299,6 @@ export function BaseList({
       ) : (
         <FlatRows items={sorted} row={row} />
       )}
-    </Group>
+    </>
   );
 }

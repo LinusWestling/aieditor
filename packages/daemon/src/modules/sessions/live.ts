@@ -36,6 +36,7 @@ import type {
   HubLaunch,
   RelaunchOpts,
 } from '../agents/backend.ts';
+import { isSideQuestion } from '../agents/claude-native/gate.ts';
 import {
   buildSubagentItems,
   locateSubagentFile,
@@ -57,6 +58,8 @@ import {
 
 const MAX_ITEMS = 5000;
 const PROBE_TTL = 30_000;
+/** How long Stop waits for the CLI to end its turn before shutting it down. */
+const STOP_GRACE_MS = 5_000;
 const SAVE_DELAY = 400;
 const MAX_RATE_RETRIES = 5;
 
@@ -81,6 +84,7 @@ interface Entry extends Persisted {
   childExternalId?: string;
   starting?: Promise<void>;
   closing?: boolean;
+  stopTimer?: NodeJS.Timeout | undefined;
   rate?: { attempt: number; timer: NodeJS.Timeout };
   /** Ids of items to replace in place. */
   index: Map<string, number>;
@@ -168,7 +172,7 @@ export class LiveSessionRegistry implements SessionRegistry {
         const e: Entry = { ...p, summary, index: new Map() };
         for (const [i, it] of e.items.entries()) e.index.set(it.id, i);
         // Tool calls that never finished were cut off by the quit.
-        if (wasLive) this.#settleTools(e);
+        if (wasLive) this.#settleTools(e, false);
         else this.#syncRecent(e, false);
         // Not persisted, but a sub-agent's externalId is its agent id: its guards (no prompt, no model switch…) must survive a restart.
         if (summary.origin === 'subagent' && summary.externalId) e.childExternalId = summary.externalId;
@@ -455,6 +459,14 @@ export class LiveSessionRegistry implements SessionRegistry {
   /* ---------------- events ---------------- */
 
   #update(e: Entry, patch: Partial<SessionSummary>): void {
+    if (e.stopTimer && patch.state) {
+      if (patch.state === 'running' || patch.state === 'waiting') {
+        patch = { ...patch, statusLine: 'stopping' };
+      } else {
+        clearTimeout(e.stopTimer);
+        e.stopTimer = undefined;
+      }
+    }
     e.summary = { ...e.summary, ...patch, updatedAt: now() };
     this.#deps.bus.emit('session.updated', e.summary);
     this.#save(e);
@@ -501,15 +513,19 @@ export class LiveSessionRegistry implements SessionRegistry {
   }
 
   /** Mark running tool calls of a stopped session as cancelled. */
-  #settleTools(e: Entry): void {
+  #settleTools(e: Entry, notify = true): void {
     e.items.forEach((it, i) => {
+      let item: ChatItem;
       if (it.kind === 'tool' && ['pending', 'running', 'awaiting-permission'].includes(it.toolCall.status)) {
-        e.items[i] = {
+        item = {
           ...it,
           toolCall: { ...it.toolCall, status: 'cancelled', endedAt: it.toolCall.endedAt ?? now() },
         };
-      }
-      if (it.kind === 'agent' && it.streaming) e.items[i] = { ...it, streaming: false };
+      } else if (it.kind === 'agent' && it.streaming) {
+        item = { ...it, streaming: false };
+      } else return;
+      e.items[i] = item;
+      if (notify) this.#deps.bus.emit('session.item', { sessionId: e.summary.id, op: 'replace', item });
     });
     this.#syncRecent(e);
   }
@@ -626,12 +642,18 @@ export class LiveSessionRegistry implements SessionRegistry {
       text: `${label} stopped unexpectedly${code !== null ? ` (exit ${code})` : ''}.${error ? `\n${error}` : ''}`,
     });
     this.#update(e, { state: 'error', statusLine: `stopped${code !== null ? ` · exit ${code}` : ''}` });
+    this.#stopSubagents(e);
+  }
+
+  #stopSubagents(e: Entry): void {
     for (const child of this.list({ parentId: e.summary.id })) {
       const c = this.#entries.get(child.id);
-      if (c?.childExternalId && !['done', 'error', 'stopped'].includes(child.state)) {
+      if (!c?.childExternalId) continue;
+      if (!['done', 'error', 'stopped'].includes(child.state)) {
         this.#settleTools(c);
         this.#update(c, { state: 'stopped', statusLine: 'parent stopped' });
       }
+      this.#stopSubagents(c);
     }
   }
 
@@ -811,8 +833,8 @@ export class LiveSessionRegistry implements SessionRegistry {
     this.#runPrompt(e, text, from, false, queued ? id : undefined, saved?.files);
   }
 
-  /** A queued user message changed delivery (sent to the CLI / never sent because the turn was stopped). */
-  #deliver(e: Entry, itemId: string, delivery: 'sent' | 'not-sent'): void {
+  /** Record what the backend knows about a queued message. */
+  #deliver(e: Entry, itemId: string, delivery: 'sent' | 'not-sent' | 'unconfirmed'): void {
     const at = e.index.get(itemId);
     const it = at === undefined ? undefined : e.items[at];
     if (it?.kind !== 'user' || it.delivery !== 'queued') return;
@@ -861,7 +883,9 @@ export class LiveSessionRegistry implements SessionRegistry {
       if (waiting) this.#deliver(e, waiting, 'sent');
       waiting = undefined;
     };
-    const notes = e.notes?.length ? `${e.notes.join('\n')}\n\n` : '';
+    const sideQuestion =
+      e.summary.backend === 'claude-native' && !images?.length && isSideQuestion(text.trim());
+    const notes = !sideQuestion && e.notes?.length ? `${e.notes.join('\n')}\n\n` : '';
     if (notes) {
       e.notes = [];
       this.#save(e);
@@ -886,6 +910,16 @@ export class LiveSessionRegistry implements SessionRegistry {
           return;
         }
         if (err.cancelled || e.closing || !e.live) return;
+        const delivery =
+          err instanceof RpcFailure
+            ? (err.data as { gate?: string; delivery?: string } | undefined)
+            : undefined;
+        if (delivery?.gate || delivery?.delivery === 'unconfirmed') {
+          const canRetry = err instanceof RpcFailure && err.code === 'conflict';
+          if (waiting) this.#deliver(e, waiting, canRetry ? 'not-sent' : 'unconfirmed');
+          this.#system(e, 'error', err.message, canRetry ? 'prompt-not-sent' : 'prompt-delivery-error');
+          return;
+        }
         started();
         const f = err.failure ?? { code: 'agent-error' };
         if (f.code === 'auth-expired') {
@@ -1016,10 +1050,41 @@ export class LiveSessionRegistry implements SessionRegistry {
         fail('unsupported', 'this sub-agent cannot be cancelled on its own');
       return;
     }
-    if (!e.live) return;
-    if (e.summary.state === 'running' || e.summary.state === 'waiting')
-      this.#system(e, 'info', 'You stopped this turn.', 'stopped');
-    await e.live.cancel();
+    if (!e.live) {
+      // Nothing to cancel but still shown as working (a turn that never reached the CLI): stop showing it.
+      if (e.summary.state === 'running' || e.summary.state === 'waiting')
+        this.#update(e, { state: 'idle', statusLine: 'stopped' });
+      return;
+    }
+    const live = e.live;
+    const busy = e.summary.state === 'running' || e.summary.state === 'waiting';
+    if (!busy) {
+      await live.cancel().catch(() => {});
+      return;
+    }
+    if (e.stopTimer) return;
+
+    // Arm the deadline before contacting the CLI. An idle/terminal state clears it for the next turn.
+    e.stopTimer = setTimeout(() => {
+      if (e.live !== live || e.closing) {
+        e.stopTimer = undefined;
+        return;
+      }
+      e.live = undefined;
+      void live.close().catch(() => {});
+      this.#settleTools(e);
+      this.#stopSubagents(e);
+      this.#system(
+        e,
+        'warn',
+        `${PROVIDERS[e.summary.provider].label} did not stop, so it was shut down. Your next message starts it again.`,
+        'stop-forced',
+      );
+      this.#update(e, { state: 'idle', statusLine: 'stopped' });
+    }, STOP_GRACE_MS).unref();
+    this.#update(e, { statusLine: 'stopping' });
+    this.#system(e, 'info', 'You requested to stop this turn.', 'stopped');
+    void live.cancel().catch(() => {});
   }
 
   async close(sessionId: string): Promise<void> {
@@ -1097,6 +1162,8 @@ export class LiveSessionRegistry implements SessionRegistry {
     const e = this.#entry(sessionId);
     if (mode === 'yolo' && !opts.confirmYolo) fail('forbidden', 'switching to yolo needs confirmYolo');
     if (e.childExternalId) fail('unsupported', "a sub-agent follows its parent's mode");
+    // A starting backend already captured its launch mode. Wait until it can apply this change.
+    if (e.starting) await e.starting;
     if (e.summary.mode === mode && !(opts.force && e.summary.pendingRelaunch?.reason === 'mode'))
       return e.summary;
     const info = await this.#info(e.summary.backend);
@@ -1224,7 +1291,7 @@ export class LiveSessionRegistry implements SessionRegistry {
   async respondPermission(
     requestId: string,
     optionId: string,
-    by: PromptSource,
+    by: PromptSource | 'agent',
     note = false,
   ): Promise<void> {
     const p = this.#perms.get(requestId);
@@ -1254,10 +1321,16 @@ export class LiveSessionRegistry implements SessionRegistry {
       this.#system(
         asker,
         'info',
-        note ? `You denied ${p.title} · tell ${who} why (optional)` : `You denied ${p.title}`,
+        by === 'agent'
+          ? `The orchestrating session denied ${p.title}`
+          : note
+            ? `You denied ${p.title} · tell ${who} why (optional)`
+            : `You denied ${p.title}`,
         note ? 'denied-note' : 'denied',
       );
     }
+    if (by === 'agent' && opt && !opt.kind.startsWith('reject'))
+      this.#system(asker, 'info', `The orchestrating session allowed ${p.title}`, 'allowed-by-agent');
     if (opt && this.permissions(p.sessionId).length === 0 && asker.summary.state === 'waiting') {
       this.#update(asker, {
         state: 'running',

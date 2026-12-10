@@ -91,6 +91,9 @@ export function NativeSessionView({
 
   const tools = useMemo(() => items.flatMap((it) => (it.kind === 'tool' ? [it.toolCall] : [])), [items]);
   const failed = useMemo(() => failedPrompt(items), [items]);
+  const sideAnswer = items.findLast(
+    (it) => it.kind === 'user' || (it.kind === 'system' && it.code === 'claude-side-answer'),
+  );
   const [dismissed, setDismissed] = useState<string | null>(null);
   const resend = (text: string) =>
     api.call('session.prompt', { sessionId: s.id, text }).catch((e: Error) => toast(e.message, 'error'));
@@ -173,12 +176,18 @@ export function NativeSessionView({
             <TermPlaceholder s={s} connected={conn === 'open'} />
           )}
         </div>
+        {sideAnswer?.kind === 'system' && (
+          <details className="tc">
+            <summary>Side answer</summary>
+            <div className="out ag-wrap ag-out-x">{sideAnswer.text}</div>
+          </details>
+        )}
         <div className="native-usage">
           <UsageStrip sessionId={s.id} provider="claude" items={items} onSelect={onSelect} />
         </div>
         <Composer
           ref={composer}
-          placeholder="Message Claude… (goes into its terminal when the input box is free)"
+          placeholder="Message Claude… /btw for a side question"
           mode={s.mode}
           info={info}
           provider="claude"
@@ -619,9 +628,13 @@ function failedPrompt(items: ChatItem[]): { id: string; text: string; prompt?: s
       break;
     }
   const after = items[u + 1];
-  if (u >= 0 && after?.kind === 'system' && after.level === 'error') {
+  if (u >= 0 && after?.kind === 'system' && after.code === 'prompt-not-sent') {
     const user = items[u] as Extract<ChatItem, { kind: 'user' }>;
-    return { id: after.id, text: `Not sent: ${after.text}`, prompt: user.text };
+    return {
+      id: after.id,
+      text: after.text,
+      ...(user.delivery === 'not-sent' || user.images?.length ? {} : { prompt: user.text }),
+    };
   }
   for (let i = items.length - 1; i > u; i--) {
     const it = items[i];

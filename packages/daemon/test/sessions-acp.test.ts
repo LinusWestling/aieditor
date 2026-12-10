@@ -220,6 +220,55 @@ describe('ACP sessions against the fixture agent', () => {
     ).toBe('completed');
   });
 
+  it('steers a running Codex turn when the adapter advertises support', async () => {
+    const { reg } = await make({ FIXTURE_STEERING: 'inject' });
+    const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex', prompt: 'slow' });
+    await reg.waitFor(s.id, ['running'], { timeoutMs: 2000 });
+    await reg.prompt(s.id, 'change course', 'device');
+    await expect
+      .poll(() => texts(reg.items(s.id)).join(''), { timeout: 1000 })
+      .toContain('Steered: change course');
+    expect(reg.get(s.id)?.state).toBe('running');
+    expect(
+      reg
+        .items(s.id)
+        .filter((i) => i.kind === 'user')
+        .at(-1),
+    ).toMatchObject({ delivery: 'sent' });
+    await reg.cancel(s.id);
+  });
+
+  it('queues a steer the adapter says requires a normal turn', async () => {
+    const { reg } = await make({ FIXTURE_STEERING: 'fallback' });
+    const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex', prompt: 'slow' });
+    await reg.waitFor(s.id, ['running'], { timeoutMs: 2000 });
+    await reg.prompt(s.id, 'after the turn', 'desktop');
+    expect(
+      reg
+        .items(s.id)
+        .filter((i) => i.kind === 'user')
+        .at(-1),
+    ).toMatchObject({ delivery: 'queued' });
+    await expect
+      .poll(() => texts(reg.items(s.id)), { timeout: 6500 })
+      .toContain('agent:Hello (workspace-write)');
+    expect(
+      reg
+        .items(s.id)
+        .filter((i) => i.kind === 'user')
+        .at(-1),
+    ).toMatchObject({ delivery: 'sent' });
+  }, 8000);
+
+  it('applies a confirmed mode change requested while Codex is starting', async () => {
+    const { reg } = await make({ FIXTURE_SLOW_START: '1' });
+    const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex' });
+    expect(await reg.setMode(s.id, 'yolo', { confirmYolo: true })).toMatchObject({ mode: 'yolo' });
+    await reg.prompt(s.id, 'test mode', 'desktop');
+    await waitIdle(reg, s.id);
+    expect(texts(reg.items(s.id))).toContain('agent:Hello (agent-full-access)');
+  });
+
   it('nests a CLI sub-agent with its own tool calls and permission', async () => {
     const { reg, permission } = await make();
     const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'claude', backend: 'claude-acp' });

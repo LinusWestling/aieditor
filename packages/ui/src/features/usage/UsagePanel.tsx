@@ -79,7 +79,9 @@ function ProviderCard({
   live?: { cache: CacheInfo | null; actions: React.ReactNode };
 }) {
   const sess = sessionId ? u?.bySession?.[sessionId] : undefined;
-  const ctx = sess?.context ?? (active ? u?.context : undefined);
+  // Other providers show their latest session's context (labelled), so a card is never blank.
+  const ctx = sess?.context ?? u?.context;
+  const ctxLabel = sess?.context || active ? 'context' : 'last session';
   const cache = sess?.cache ?? (active ? u?.cache : undefined);
   const windows = u?.windows ?? [];
   const reported = windows.filter((w) => w.usedPct !== null);
@@ -140,7 +142,7 @@ function ProviderCard({
       ) : null}
       {ctx && (
         <div className="mline">
-          <span>context</span>
+          <span>{ctxLabel}</span>
           <span
             className="meter"
             style={{
@@ -169,7 +171,7 @@ function ProviderCard({
         </div>
       )}
       {live?.actions}
-      {!u?.available && reported.length === 0 && !u?.spend && (
+      {(!u?.available || !ctx) && reported.length === 0 && !u?.spend && !cache && (
         <div className="t3 xs" style={{ marginTop: 2 }}>
           {u?.unavailableReason ??
             `${PROVIDERS[provider].label} reports no usage or limits. Shown as n/a rather than estimated.`}

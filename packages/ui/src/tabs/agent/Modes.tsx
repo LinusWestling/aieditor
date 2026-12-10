@@ -4,7 +4,15 @@ import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { MODE_ORDER, MODES, openSettings, useDefaultMode } from './useSessions.ts';
 
-export function ModePill({ mode, onClick }: { mode: ApprovalMode; onClick: () => void }) {
+export function ModePill({
+  mode,
+  onClick,
+  pending,
+}: {
+  mode: ApprovalMode;
+  onClick: () => void;
+  pending?: boolean | undefined;
+}) {
   return (
     <button
       type="button"
@@ -12,9 +20,11 @@ export function ModePill({ mode, onClick }: { mode: ApprovalMode; onClick: () =>
       title="Approval mode for this session (⇧⇥)"
       onClick={onClick}
       data-testid="mode-pill"
+      disabled={pending}
+      aria-busy={pending}
     >
       <Icon name={MODES[mode].icon} size="s" />
-      {MODES[mode].label}
+      {pending ? 'Switching…' : MODES[mode].label}
       <Icon name="cd" size="s" />
     </button>
   );
@@ -145,14 +155,33 @@ export function YoloConfirm({
   onConfirm: () => void;
 }) {
   const label = PROVIDERS[provider].label;
+  const cancel = useRef<HTMLButtonElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [onCancel]);
+    const previous = document.activeElement;
+    cancel.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
   return (
     <div className="veil" data-testid="yolo-confirm">
-      <div className="modal" style={{ width: 540 }} role="dialog" aria-modal="true">
+      <div
+        className="modal"
+        style={{ width: 540 }}
+        role="dialog"
+        aria-modal="true"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onCancel();
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            if (e.target === cancel.current) confirm.current?.focus();
+            else cancel.current?.focus();
+          }
+        }}
+      >
         <div className="hd">
           <div className="glyph bad" style={{ width: 36, height: 36, borderRadius: 11 }}>
             <Icon name="bolt" />
@@ -197,12 +226,13 @@ export function YoloConfirm({
           </div>
         </div>
         <div className="ft">
-          <button type="button" className="btn" onClick={onCancel}>
+          <button ref={cancel} type="button" className="btn" onClick={onCancel}>
             Cancel
           </button>
           <button
             type="button"
             className="btn danger fillb"
+            ref={confirm}
             onClick={onConfirm}
             data-testid="yolo-confirm-btn"
           >

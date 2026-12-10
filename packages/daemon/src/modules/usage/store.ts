@@ -35,7 +35,7 @@ const UNAVAILABLE: Record<ProviderId, string> = {
   claude: 'Claude Code reports usage in its status line after the first response; none has arrived yet.',
   codex: 'Codex has not reported usage yet.',
   gemini: 'Gemini reports token counts only, and none have arrived yet.',
-  kimi: `Kimi Code exposes no rate-limit, context or cache data to ${APP_NAME}, so there is nothing to show.`,
+  kimi: `Kimi Code shows context use after its first reply; it exposes no rate-limit or cache data to ${APP_NAME}.`,
 };
 
 /** Latest data of one source for one session (fields merge: a report only replaces what it carries). */
@@ -89,7 +89,6 @@ export class UsageStore {
     r: UsageReport,
     opts: { at?: number; needsSession?: boolean } = {},
   ): void {
-    if (s.provider === 'kimi') return; // never available (§6)
     const at = opts.at ?? this.clock.now();
     const key = `${r.source}:${s.sessionId}`;
     const e: Entry = this.#entries.get(key) ?? {
@@ -202,9 +201,9 @@ export class UsageStore {
     if (limitHit) out.limitHit = limitHit;
     if (Object.keys(bySession).length) out.bySession = bySession;
 
-    out.available =
-      provider !== 'kimi' &&
-      Boolean(windows.length || out.context || out.cache || out.spend || out.limitHit || out.bySession);
+    out.available = Boolean(
+      windows.length || out.context || out.cache || out.spend || out.limitHit || out.bySession,
+    );
     if (!out.available) {
       out.unavailableReason =
         backend === 'antigravity-acp'

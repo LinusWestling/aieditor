@@ -278,6 +278,20 @@ describe('W2 × W0 mock personas', () => {
     await expect(r.reg.unsent(id, last().id, 'discard')).rejects.toThrow(/already sent/);
   }, 40_000);
 
+  it('Stop on a CLI that ignores the cancel: shut down after the grace period, the next message restarts it', async () => {
+    const r = await rig({ speed: '1', env: { MOCK_IGNORE_CANCEL: '1' } });
+    const id = await start(r, 'codex-acp', '#scenario:long-output', 'accept-edits');
+    await until(r.reg, id, ['running']);
+    await r.reg.cancel(id);
+    expect(r.reg.get(id)?.statusLine).toBe('stopping');
+    await r.reg.cancel(id);
+    await until(r.reg, id, ['idle']);
+    expect(systems(r.reg.items(id), 'stopped')).toHaveLength(1);
+    expect(systems(r.reg.items(id), 'stop-forced')).toHaveLength(1);
+    await r.reg.prompt(id, '#scenario:chat hello again', 'desktop');
+    await until(r.reg, id, ['idle']);
+  }, 40_000);
+
   it('claude + codex: nested sub-agent gets its own child session and transcript', async () => {
     for (const backend of ['claude-acp', 'codex-acp'] as const) {
       const r = await rig();

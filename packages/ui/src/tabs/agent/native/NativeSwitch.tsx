@@ -18,11 +18,7 @@ export function NativeSwitch({
   terminal,
 }: {
   s: SessionSummary;
-  chat: (x: {
-    headerExtra: ReactNode;
-    aboveComposer: ReactNode;
-    onSent: (text: string) => void;
-  }) => ReactNode;
+  chat: (x: { headerExtra: ReactNode; aboveComposer: ReactNode }) => ReactNode;
   terminal: (x: { headerExtra: ReactNode }) => ReactNode;
 }) {
   const { api, toast } = useApp();
@@ -69,10 +65,10 @@ export function NativeSwitch({
         aboveComposer: (
           <NativeAsk attention={attention} onTerminal={() => pick('terminal')} onCancelQueued={stop} />
         ),
-        // Slash commands answer in Claude's own UI (menus, /cost, /mcp …): show it.
-        onSent: (text) => {
-          if (desktop && text.trimStart().startsWith('/')) pick('terminal');
-        },
+        // Sending never switches views. A message that starts with `/` (a skill such as /delegate) is
+        // delivered as text (the gate prefixes a space, ARCHITECTURE §4.3 rule 3; only /btw runs as a
+        // command), so Claude answers it in the transcript and it belongs in the chat. Claude's own
+        // menus (/mcp, /cost …) are typed in the Terminal view.
       })}
     </>
   );

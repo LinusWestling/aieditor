@@ -8,12 +8,11 @@ import { isObj, num, toIso, type UsageReport } from './report.ts';
  * reader accepts loosely and drops anything it does not recognise. Nothing is guessed.
  */
 export function readAcpUsage(raw: unknown, backend: BackendId, now = Date.now()): UsageReport | null {
-  // Kimi exposes no usage data (§6): never show anything for it, whatever arrives.
-  if (backend === 'kimi-acp') return null;
   const r = readAny(raw, now);
   if (!r) return null;
   // Gemini CLI: token counts only (D35: no windows, no spend estimate). A limit it reports is kept.
-  if (backend === 'gemini-cli-acp') {
+  // Kimi: context use only, read from its own `/usage` (harness usageCommand); it has no windows (§6).
+  if (backend === 'gemini-cli-acp' || backend === 'kimi-acp') {
     const out: UsageReport = { source: r.source };
     if (r.context) out.context = r.context;
     if (r.limitHit) out.limitHit = r.limitHit;

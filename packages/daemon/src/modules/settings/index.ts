@@ -10,5 +10,11 @@ export function registerSettings(router: Router, ctx: DaemonContext): void {
     ctx.bus.emit('settings.changed', next);
     return next;
   });
+  // The phone may switch this one setting (D39); everything else stays desktop-only.
+  router.register('hub.kimiAgentApproval.set', async ({ enabled }) => {
+    const next = await ctx.settings.patch({ hub: { kimiAgentApproval: enabled } });
+    ctx.bus.emit('settings.changed', next);
+    return next;
+  });
   registerFirstRun(router, ctx);
 }

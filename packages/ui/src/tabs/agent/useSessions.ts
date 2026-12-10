@@ -12,6 +12,7 @@ import {
 } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useEvent } from '../../api/hooks.ts';
+import { onAgents, publishAgents, recheckOnFocus } from '../../features/agents/agentsSync.ts';
 import { useApp } from '../../state/app.tsx';
 
 /**
@@ -103,7 +104,8 @@ export function useAgents() {
   const load = useCallback(
     (refresh = false) =>
       api.call('agents.list', refresh ? { refresh: true } : {}).then((a) => {
-        setAgents(a);
+        if (refresh) publishAgents(a);
+        else setAgents(a);
         return a;
       }),
     [api],
@@ -111,6 +113,9 @@ export function useAgents() {
   useEffect(() => {
     if (conn === 'open') load().catch(() => setAgents([]));
   }, [conn, load]);
+  useEffect(() => onAgents(setAgents), []);
+  // Signed in from a browser or another terminal: show it when the window comes back.
+  useEffect(() => (conn === 'open' ? recheckOnFocus(() => load(true)) : undefined), [conn, load]);
   const byBackend = useMemo(() => {
     const m = new Map<BackendId, AgentBackendInfo>();
     for (const a of agents ?? []) m.set(a.backend, a);

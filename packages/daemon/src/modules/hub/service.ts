@@ -6,6 +6,7 @@ import {
   type AgentProviderRow,
   type BackendId,
   type ChatItem,
+  type ChildPermission,
   HUB_DEFAULT_WAIT_S,
   HUB_MAX_WAIT_S,
   HUB_MCP_NAME,
@@ -64,6 +65,8 @@ export interface HubDeps {
   worktrees: HubWorktrees;
   /** Archive a hub child once it has finished its task (settings `hub.autoArchive`). Default true. */
   autoArchive?: () => boolean;
+  /** Owner override of D33 (settings `hub.kimiAgentApproval`). Default false. */
+  kimiAgentApproval?: () => boolean;
 }
 
 interface SpawnInput {
@@ -189,7 +192,51 @@ export class HubService {
         return this.#report(caller, input as HubToolInput<'report_to_parent'>);
       case 'archive_session':
         return this.#archiveSession(caller, input as HubToolInput<'archive_session'>);
+      case 'list_permissions':
+        return { permissions: this.#childPermissions(caller) };
+      case 'answer_permission':
+        return this.#answerPermission(caller, input as HubToolInput<'answer_permission'>);
     }
+  }
+
+  /**
+   * Permission requests of the caller's own children that an agent may answer. Kimi children only with
+   * the owner override (D33 → D39): otherwise only the user answers Kimi.
+   */
+  #childPermissions(caller: SessionSummary, onlySession?: string): ChildPermission[] {
+    const kimiOk = this.#d.kimiAgentApproval?.() === true;
+    return this.#d.sessions
+      .permissions()
+      .filter((p) => {
+        if (onlySession && p.sessionId !== onlySession) return false;
+        const s = this.#d.sessions.get(p.sessionId);
+        return !!s && s.parentId === caller.id && (s.provider !== 'kimi' || kimiOk);
+      })
+      .map((p) => ({
+        request_id: p.id,
+        session_id: p.sessionId,
+        title: p.title,
+        kind: p.kind,
+        detail: p.detail,
+        options: p.options.map((o) => ({ id: o.id, kind: o.kind, label: o.label })),
+      }));
+  }
+
+  async #answerPermission(caller: SessionSummary, input: HubToolInput<'answer_permission'>) {
+    const mine = this.#childPermissions(caller).find((p) => p.request_id === input.request_id);
+    if (!mine)
+      throw new HubToolError(
+        'no such permission request of one of your child sessions (or only the user may answer it)',
+      );
+    if (!mine.options.some((o) => o.id === input.option_id))
+      throw new HubToolError(`unknown option; use one of: ${mine.options.map((o) => o.id).join(', ')}`);
+    await this.#d.sessions.respondPermission(input.request_id, input.option_id, 'agent');
+    this.#d.log.info('permission answered by agent', {
+      parent: caller.id,
+      child: mine.session_id,
+      option: input.option_id,
+    });
+    return { ok: true };
   }
 
   /** D25: agents see only sessions of their own repo (its main checkout and worktrees). */
@@ -308,7 +355,11 @@ export class HubService {
           installed: Boolean(i?.installed),
           login: i?.login.status ?? 'unknown',
           available,
-          models: (i?.models ?? []).map((m) => ({ id: m.id, label: m.label })),
+          models: (i?.models ?? []).map((m) => ({
+            id: m.id,
+            label: m.label,
+            ...(m.description ? { description: m.description } : {}),
+          })),
           efforts: i?.efforts ?? [],
           ...(!available ? { note: i ? HubService.#why(i) : 'not installed' } : {}),
         };
@@ -358,7 +409,14 @@ export class HubService {
     const limits = this.#d.limits();
     const running = this.#running(caller.id);
     const treeRunning = this.#treeRunning(caller.id);
-    const check = { parent: caller, provider: input.provider, runningChildren: running, treeRunning, limits };
+    const check = {
+      parent: caller,
+      provider: input.provider,
+      runningChildren: running,
+      treeRunning,
+      limits,
+      kimiAgentApproval: this.#d.kimiAgentApproval?.() === true,
+    };
     const decision = checkSpawn(check);
     if (!decision.allowed) throw new HubToolError(`refused: ${decision.reason}`);
     // Auto-delegate on and only a slot is missing: queue it without a card; it starts when one frees up.
@@ -475,6 +533,7 @@ export class HubService {
         runningChildren: running,
         treeRunning,
         limits,
+        kimiAgentApproval: this.#d.kimiAgentApproval?.() === true,
       });
       const { reason: _old, ...rest } = p.req;
       p.req = {
@@ -810,9 +869,11 @@ export class HubService {
         const finished = this.#finished.has(target.id) || !now || DONE_STATES.includes(now.state);
         if (now && now.state !== 'idle') sawActive = true;
         const idleNow = now?.state === 'idle' && (sawActive || Date.now() >= idleGraceUntil);
-        if (reports.length > 0 || finished || idleNow) {
+        const permissions = isChild ? this.#childPermissions(caller, target.id) : [];
+        if (reports.length > 0 || finished || idleNow || permissions.length > 0) {
           this.#reports.delete(target.id);
           return {
+            ...(permissions.length ? { permissions } : {}),
             session_id: target.id,
             state: now?.state ?? 'stopped',
             reports,
@@ -956,6 +1017,7 @@ export class HubService {
       runningChildren: running,
       treeRunning,
       limits,
+      kimiAgentApproval: this.#d.kimiAgentApproval?.() === true,
       sawLimit: p.req.limitReached === true,
     });
     if (!check.ok) {
