@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, symlink, utimes, writeFile } from 'node:fs/p
 import path from 'node:path';
 import { envVar } from '@aieditor/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findRepos, rootsFromEnv } from '../src/modules/settings/discover.ts';
+import { discoverRepos, findRepos, rootsFromEnv } from '../src/modules/settings/discover.ts';
 import { type Harness, makeHarness } from './skills-harness.ts';
 import { emptyRepo } from './support/git.ts';
 
@@ -92,7 +92,8 @@ describe('repo.discover', () => {
     await writeFile(path.join(work, 'b.txt'), '2');
     await writeFile(path.join(work, 'a.txt'), '3');
     git(unborn, 'init', '-q', '-b', 'trunk');
-    const list = await h.rpc('repo.discover');
+    // Generous budgets: under parallel test load the product's 2 s / 1 s git budget can run out.
+    const list = await discoverRepos({ home: h.home, totalMs: 30_000, gitMs: 30_000 });
     expect(list.find((x) => x.name === 'work')).toMatchObject({ branch: 'feature', dirty: 2 });
     expect(list.find((x) => x.name === 'unborn')).toMatchObject({ branch: 'trunk', dirty: 0 });
   });

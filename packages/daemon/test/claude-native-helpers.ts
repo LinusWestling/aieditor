@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BackendSink } from '../src/modules/agents/backend.ts';
 import type { Pty, PtySpawnOptions } from '../src/modules/terminal/pty.ts';
+import { eventually } from './support/eventually.ts';
 
 /** PTY byte captures from the real `claude` 2.1.318 TUI (throwaway config, fake model server). */
 export function recorded(name: string): string {
@@ -114,11 +115,7 @@ export function recordingSink(): { sink: BackendSink; log: SinkLog } {
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 export async function until(cond: () => boolean, ms = 3000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error('timed out waiting for condition');
-    await tick(10);
-  }
+  await eventually(cond, { timeoutMs: ms, intervalMs: 10 });
 }
 
 export function tempDirSync(): string {

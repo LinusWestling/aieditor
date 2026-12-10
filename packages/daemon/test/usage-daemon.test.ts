@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProviderUsage, SessionSummary } from '@aieditor/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { stopUsage } from '../src/modules/usage/index.ts';
 import { testConfig } from './support/context.ts';
@@ -18,6 +18,8 @@ describe('usage over the daemon WebSocket', () => {
   beforeAll(async () => {
     dataDir = await tempDir();
     d = await startDaemon(testConfig(dataDir, { desktopToken: TOKEN }));
+    // `usage.refresh` re-probes login; never run the real installed agent CLIs here (8-19 s under load).
+    vi.spyOn(d.ctx.sessions, 'probeAll').mockResolvedValue([]);
   });
   afterAll(async () => {
     stopUsage();
@@ -67,8 +69,8 @@ describe('usage over the daemon WebSocket', () => {
     expect(ev.windows[0]).toMatchObject({ id: 'session', usedPct: 55 });
     expect(ev.bySession?.[s.id]?.context).toEqual({ usedTokens: 1000, limitTokens: 200000 });
 
-    // Re-probes every installed agent CLI: slow under load, so no shorter bound than the test's own.
-    const refreshed = await c.call('usage.refresh', { provider: 'claude' }, 20_000);
+    const refreshed = await c.call('usage.refresh', { provider: 'claude' });
+    expect(d.ctx.sessions.probeAll).toHaveBeenCalledWith(true);
     expect((refreshed.result as ProviderUsage[]).find((u) => u.provider === 'claude')?.source).toBe(
       'claude-statusline',
     );

@@ -45,6 +45,12 @@ beforeAll(async () => {
       .replace(/APP_NAME = '[^']*'/, `APP_NAME = '${NEW}'`)
       .replace(/APP_ID_PREFIX = '[^']*'/, `APP_ID_PREFIX = '${NEW_PREFIX}'`),
   );
+  // Marks the copy's version.ts so the bundles prove `@aieditor/shared/version` comes from it, not from dist.
+  const versionTs = path.join(tmp, 'shared/src/version.ts');
+  writeFileSync(
+    versionTs,
+    `${readFileSync(versionTs, 'utf8')}\nexport const ZEBRA_VERSION_MARKER = 'zebra-version-src';\nconsole.debug(ZEBRA_VERSION_MARKER);\n`,
+  );
   sharedEntry = path.join(tmp, 'shared/src/index.ts');
   zebra = await import(/* @vite-ignore */ pathToFileURL(appTs).href);
 });
@@ -183,6 +189,7 @@ describe('bundles', () => {
     expect(code).toContain('is not allowed in a packaged build');
     expect(code).not.toMatch(/MOCK_STATE_DIR|MOCK_SCENARIO|personaFor/);
     expect(code).not.toMatch(/from\s*["']@aieditor/);
+    expect(code).toContain('zebra-version-src'); // `@aieditor/shared/version` bundled from source
   });
 
   it('shell bundle: sets the app name from APP_NAME, old name absent', async () => {
@@ -192,6 +199,8 @@ describe('bundles', () => {
     const min = await bundleShell({ sharedEntry, write: false, minify: true });
     expect(min).toContain(NEW);
     expect(containsOld(min)).toBe(false);
+    expect(min).not.toMatch(/from\s*["']@aieditor/);
+    expect(min).toContain('zebra-version-src');
   });
 
   it('built UI: title, html and js carry the new name only', async () => {

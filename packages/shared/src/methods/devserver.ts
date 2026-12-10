@@ -10,19 +10,21 @@ export const devserverMethods = {
     z
       .object({
         repoId,
-        configs: z.array(
-          z
-            .object({
-              id: z.string().min(1).max(64),
-              name: z.string().min(1).max(100),
-              command: z.string().min(1).max(2000),
-              cwd: z.string().max(4096).optional(),
-              port: z.number().int().min(1).max(65535),
-              env: z.record(z.string(), z.string()).optional(),
-              phone: z.boolean().optional(),
-            })
-            .strict(),
-        ),
+        configs: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1).max(64),
+                name: z.string().min(1).max(100),
+                command: z.string().min(1).max(2000),
+                cwd: z.string().max(4096).optional(),
+                port: z.number().int().min(1).max(65535),
+                env: z.record(z.string().max(256), z.string().max(8192)).optional(),
+                phone: z.boolean().optional(),
+              })
+              .strict(),
+          )
+          .max(50),
       })
       .strict(),
     'desktop',
@@ -31,7 +33,7 @@ export const devserverMethods = {
   'devserver.start': def<DevServerState>()(z.object({ repoId, configId: z.string() }).strict(), 'device'),
   'devserver.stop': def<DevServerState>()(z.object({ repoId, configId: z.string() }).strict(), 'device'),
   'devserver.logs': def<string>()(
-    z.object({ repoId, configId: z.string(), tail: z.number().int().max(10_000).optional() }).strict(),
+    z.object({ repoId, configId: z.string(), tail: z.number().int().min(1).max(10_000).optional() }).strict(),
     'device',
   ),
 } as const;
