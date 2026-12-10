@@ -61,10 +61,6 @@ export function Shell() {
       desktop?.onMenu?.((e) => {
         if (e.action === 'quit') overlays.setQuit(true);
         else if (e.action === 'settings') overlays.openSettings();
-        else if (e.action === 'check-updates') {
-          desktop?.checkForUpdates?.();
-          overlays.setUpdate(true);
-        }
       }),
     [],
   );

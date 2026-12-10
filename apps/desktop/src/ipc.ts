@@ -1,0 +1,51 @@
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { dialog, ipcMain, shell } from 'electron';
+import type { Updater } from './updater.ts';
+
+/**
+ * Main-process side of the preload bridge (`DesktopBridge` in @aieditor/shared). Channel names here
+ * and in preload.cts must match.
+ */
+export interface IpcDeps {
+  appVersion: string;
+  quit(): void;
+  menuSubscribe(delta: number): void;
+  updater: Updater;
+}
+
+// Open / reveal a file the UI shows (W6 preview). Only existing regular files, never anything that would run.
+const RUNNABLE =
+  /\.(app|command|sh|bash|zsh|bat|cmd|exe|msi|scr|ps1|jar|scpt|workflow|appimage|desktop|lnk|vbs)$/i;
+
+async function usableFile(p: unknown): Promise<string | null> {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  try {
+    return (await stat(p)).isFile() ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+export function registerIpc(d: IpcDeps): void {
+  ipcMain.handle('desktop:pickFolder', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle('desktop:openPath', async (_e, p: unknown) => {
+    const f = await usableFile(p);
+    if (f && !RUNNABLE.test(f)) await shell.openPath(f);
+  });
+  ipcMain.handle('desktop:revealPath', async (_e, p: unknown) => {
+    const f = await usableFile(p);
+    if (f) shell.showItemInFolder(f);
+  });
+  ipcMain.on('desktop:quit', d.quit);
+  ipcMain.on('desktop:appVersion', (e) => {
+    e.returnValue = d.appVersion;
+  });
+  ipcMain.on('desktop:menu-subscribe', (_e, delta: number) => d.menuSubscribe(delta));
+  ipcMain.handle('desktop:checkForUpdates', () => d.updater.check());
+  ipcMain.handle('desktop:updateState', () => d.updater.state());
+  ipcMain.on('desktop:restartForUpdate', () => d.updater.restart());
+}
