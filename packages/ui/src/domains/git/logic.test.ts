@@ -9,6 +9,10 @@ describe('baseName', () => {
   it('keeps the slash of a directory entry', () => {
     expect(baseName('packages/app/')).toBe('app/');
   });
+  it('splits on either separator (Windows)', () => {
+    expect(baseName('C:\\x\\b.png')).toBe('b.png');
+    expect(baseName('src\\a.ts')).toBe('a.ts');
+  });
 });
 
 describe('dirName', () => {

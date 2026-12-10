@@ -1,5 +1,6 @@
 import type { BranchHead, GitBranch } from '@aieditor/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAction } from '../../api/action.ts';
 import { useRpc } from '../../api/hooks.ts';
 import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
@@ -103,9 +104,14 @@ export function BranchPill({ head }: { head: BranchHead | undefined }) {
     else if (it.kind === 'wt') void openWorktree(it.b);
     else void checkout(it.b.name);
   };
+  // A rejected call (lost connection, daemon error) is toasted by useAction instead of escaping as unhandled.
+  const [deleteBranch] = useAction((repoId: string, name: string, force: boolean) =>
+    api.call('git.branch.delete', { repoId, name, force }),
+  );
   const del = async (b: GitBranch, force: boolean) => {
     if (!repo) return;
-    const r = await api.call('git.branch.delete', { repoId: repo.id, name: b.name, force });
+    const r = await deleteBranch(repo.id, b.name, force);
+    if (!r) return setDeleting(null);
     const out = `${r.stderr}\n${r.stdout}`;
     if (r.ok) {
       setDeleting(null);
