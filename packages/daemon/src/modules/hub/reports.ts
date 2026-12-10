@@ -204,13 +204,22 @@ export class HubReports {
     try {
       for (;;) {
         const now = this.#d.sessions.get(target.id);
+        if (signal?.aborted) {
+          return {
+            session_id: target.id,
+            state: now?.state ?? 'stopped',
+            reports: [],
+            finished: false,
+            timed_out: true,
+          };
+        }
         const reports = isChild ? (this.#reports.get(target.id) ?? []) : [];
         const finished = this.#finished.has(target.id) || !now || DONE_STATES.includes(now.state);
         if (now && now.state !== 'idle') sawActive = true;
         const idleNow = now?.state === 'idle' && (sawActive || Date.now() >= idleGraceUntil);
         const permissions = isChild ? childPermissions(this.#d, caller, target.id) : [];
         if (reports.length > 0 || finished || idleNow || permissions.length > 0) {
-          this.#reports.delete(target.id);
+          if (isChild) this.#reports.delete(target.id);
           return {
             ...(permissions.length ? { permissions } : {}),
             session_id: target.id,
@@ -221,7 +230,7 @@ export class HubReports {
           };
         }
         const left = deadline - Date.now();
-        if (left <= 0 || signal?.aborted) {
+        if (left <= 0) {
           return {
             session_id: target.id,
             state: now?.state ?? 'stopped',
