@@ -143,38 +143,87 @@ export function matchesFilter(s: SessionSummary, q: string): boolean {
   return hay.some((h) => h.toLowerCase().includes(q));
 }
 
+/** Does this session, or anything below it, match the (lower-cased) filter text? */
+export function keeps(t: Tree, s: SessionSummary, q: string): boolean {
+  return matchesFilter(s, q) || below(t, s.id).some((d) => matchesFilter(d, q));
+}
+
+/** A row's tone: needs you, running, failed, or quiet (''). */
+export type Tone = 'run' | 'need' | 'bad' | '';
+export function toneOf(s: Pick<SessionSummary, 'state'>, waiting: boolean): Tone {
+  if (waiting || s.state === 'waiting') return 'need';
+  if (s.state === 'running' || s.state === 'starting') return 'run';
+  if (s.state === 'error') return 'bad';
+  return '';
+}
+
+/** The muted status line under a name. Mode and "sub-agent" are not repeated here: the composer and the nesting say it. */
+export function statusText(
+  s: SessionSummary,
+  waiting: boolean,
+  parent?: SessionSummary,
+): { text: string; cls: string } {
+  if (s.archived) return { text: 'Archived', cls: '' };
+  if (s.statusLine === 'stopping') return { text: 'Stopping…', cls: '' };
+  // "worktree": a child working in its own checkout, not its parent's.
+  const ownWt = parent !== undefined && s.worktreePath !== parent.worktreePath;
+  if (waiting) return { text: ownWt ? 'needs you · worktree' : 'needs you', cls: 'need' };
+  if (s.state === 'error')
+    return { text: s.statusLine ?? 'stopped', cls: s.statusLine === 'signed out' ? 'need' : 'bad' };
+  const line = s.statusLine && s.statusLine !== 'own sub-agent' ? cleanLine(s.statusLine) : undefined;
+  const text = line ?? (s.state === 'idle' ? 'Idle' : s.state === 'done' ? 'Done' : s.state);
+  return { text, cls: s.state === 'waiting' ? 'need' : '' };
+}
+
+/**
+ * Sessions that share a title (two "Permission kinds", a handoff) get a short tag made of what differs
+ * among them: the agent, then the worktree, and "#2", "#3" (start order) where that still collides.
+ */
+export function sameTitleTags(sessions: SessionSummary[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const groups = new Map<string, SessionSummary[]>();
+  for (const s of sessions) {
+    const k = s.title.trim().toLowerCase();
+    groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  const agent = (s: SessionSummary) => PROVIDERS[s.provider].label;
+  const wt = (s: SessionSummary) => s.worktreePath.split(/[\\/]/).pop() ?? '';
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const parts = [agent, wt].filter((f) => new Set(g.map(f)).size > 1);
+    const base = new Map(g.map((s) => [s.id, parts.map((f) => f(s)).join(' · ')]));
+    const seen = new Map<string, number>();
+    for (const s of g) {
+      const b = base.get(s.id) ?? '';
+      const n = (seen.get(b) ?? 0) + 1;
+      seen.set(b, n);
+      const tag = n > 1 ? [b, `#${n}`].filter(Boolean).join(' ') : b;
+      if (tag) out.set(s.id, tag);
+    }
+  }
+  return out;
+}
+
 /* Which parents the user folded (their sub-sessions hidden), kept per session across restarts. */
-const COLLAPSED_KEY = `${APP_NAME}.sessions.collapsed`;
-export function readCollapsed(): Set<string> {
+export const COLLAPSED_KEY = `${APP_NAME}.sessions.collapsed`;
+/** The stored list of folded parents; anything unreadable is an empty set. */
+export function parseCollapsed(raw: string): Set<string> {
   try {
-    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as unknown;
+    const v = JSON.parse(raw) as unknown;
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   } catch {
     return new Set();
   }
-}
-export function writeCollapsed(ids: ReadonlySet<string>): void {
-  try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...ids]));
-  } catch {}
 }
 
 /* Sidebar width: dragged by its right edge, kept between 240 and 520. */
 export const SIDE_MIN = 240;
 export const SIDE_MAX = 520;
 export const SIDE_DEFAULT = 360;
-const WIDTH_KEY = `${APP_NAME}.sidebar.width`;
+export const WIDTH_KEY = `${APP_NAME}.sidebar.width`;
 export const clampSide = (w: number) => Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(w)));
-export function readSideWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(n) && n > 0 ? clampSide(n) : SIDE_DEFAULT;
-  } catch {
-    return SIDE_DEFAULT;
-  }
-}
-export function writeSideWidth(w: number): void {
-  try {
-    localStorage.setItem(WIDTH_KEY, String(clampSide(w)));
-  } catch {}
+/** The stored width, clamped; missing, zero or garbage gives the default. */
+export function parseSideWidth(raw: string): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? clampSide(n) : SIDE_DEFAULT;
 }

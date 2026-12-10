@@ -9,10 +9,16 @@ import {
   countTitle,
   elapsedShort,
   formatAgo,
+  keeps,
   kindsText,
   matchesFilter,
   parentActivity,
+  parseCollapsed,
+  parseSideWidth,
+  SIDE_DEFAULT,
+  statusText,
   subCounts,
+  toneOf,
 } from './sidebar.ts';
 
 const mk = (id: string, o: Partial<SessionSummary> = {}): SessionSummary => ({
@@ -158,5 +164,55 @@ describe('row text', () => {
     expect(cleanLine('Idle')).toBe('Idle');
     expect(elapsedShort('2026-01-01T00:00:00Z', Date.parse('2026-01-01T00:02:10Z'))).toBe('2m');
     expect(elapsedShort('2026-01-01T00:00:00Z', Date.parse('2026-01-01T00:00:08Z'))).toBe('8s');
+  });
+});
+
+describe('row tone and status', () => {
+  it('tones: a pending permission or waiting needs you, running and starting run, error is bad', () => {
+    expect(toneOf({ state: 'idle' }, true)).toBe('need');
+    expect(toneOf({ state: 'waiting' }, false)).toBe('need');
+    expect(toneOf({ state: 'starting' }, false)).toBe('run');
+    expect(toneOf({ state: 'error' }, false)).toBe('bad');
+    expect(toneOf({ state: 'done' }, false)).toBe('');
+  });
+  it('status text says archived, stopping, needs you (in its own worktree) and cleans status lines', () => {
+    const p = mk('p');
+    expect(statusText(mk('a', { archived: true }), true)).toEqual({ text: 'Archived', cls: '' });
+    expect(statusText(mk('a', { statusLine: 'stopping' }), false).text).toBe('Stopping…');
+    expect(statusText(mk('c', { parentId: 'p' }), true, p)).toEqual({ text: 'needs you', cls: 'need' });
+    expect(statusText(mk('c', { worktreePath: '/r.wt/x' }), true, p).text).toBe('needs you · worktree');
+    expect(statusText(mk('e', { state: 'error', statusLine: 'signed out' }), false)).toEqual({
+      text: 'signed out',
+      cls: 'need',
+    });
+    expect(statusText(mk('e', { state: 'error' }), false)).toEqual({ text: 'stopped', cls: 'bad' });
+    expect(statusText(mk('r', { state: 'running', statusLine: 'Bash(npm test)' }), false).text).toBe(
+      'npm test',
+    );
+    expect(statusText(mk('s', { statusLine: 'own sub-agent' }), false).text).toBe('Idle');
+    expect(statusText(mk('d', { state: 'done' }), false).text).toBe('Done');
+  });
+});
+
+describe('filter keeps', () => {
+  it('keeps a session whose descendant matches', () => {
+    const t = buildTree([mk('p', { title: 'Parent' }), mk('k', { parentId: 'p', title: 'Lint fix' })]);
+    expect(keeps(t, mk('p', { title: 'Parent' }), 'lint')).toBe(true);
+    expect(keeps(t, mk('p', { title: 'Parent' }), 'zzz')).toBe(false);
+  });
+});
+
+describe('stored sidebar prefs', () => {
+  it('reads folded parents, ignoring garbage', () => {
+    expect([...parseCollapsed('["a",1,"b"]')]).toEqual(['a', 'b']);
+    expect(parseCollapsed('{}').size).toBe(0);
+    expect(parseCollapsed('not json').size).toBe(0);
+  });
+  it('reads the width clamped, with the default for missing or bad values', () => {
+    expect(parseSideWidth('300')).toBe(300);
+    expect(parseSideWidth('9999')).toBe(520);
+    expect(parseSideWidth('100')).toBe(240);
+    expect(parseSideWidth('0')).toBe(SIDE_DEFAULT);
+    expect(parseSideWidth('x')).toBe(SIDE_DEFAULT);
   });
 });
