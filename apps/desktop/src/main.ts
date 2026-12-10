@@ -26,22 +26,26 @@ const token = randomBytes(32).toString('base64url');
 // One version everywhere: an installer carries its release tag; a checkout asks git for the latest tag.
 const appVersion = app.isPackaged ? app.getVersion() : (versionFromGit(here) ?? app.getVersion());
 let port = 0;
+let daemonStopped = false;
+let daemonStopRequested = false;
 
 const updater = createUpdater(
   (e: UpdateEvent) => send('desktop:update', e),
-  () => {
+  async () => {
     confirmQuit(); // the UI already showed its prompt; the installer restart must not be intercepted
-    requestDaemonShutdown();
+    await requestDaemonShutdown();
+    daemonStopped = true;
   },
 );
 registerIpc({ appVersion, quit: quitNow, menuSubscribe, updater });
 
-function openWindow(): void {
-  const origin = `http://127.0.0.1:${port}`;
-  createWindow({
-    // The token rides in the fragment: never sent over HTTP, removed by the UI on load.
-    url: `${process.env[envVar('UI_URL')] ?? origin}/#token=${token}`,
-    origin,
+async function openWindow(): Promise<void> {
+  const url = new URL(process.env[envVar('UI_URL')] ?? `http://127.0.0.1:${port}`);
+  // The token rides in the fragment: never sent over HTTP, removed by the UI on load.
+  url.hash = `token=${token}`;
+  await createWindow({
+    url: url.toString(),
+    origin: url.origin,
     onClose: guardWindowClose,
   });
 }
@@ -66,10 +70,10 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
-  openWindow();
+  await openWindow();
   updater.start();
   app.on('activate', () => {
-    if (!hasWindow()) openWindow();
+    if (!hasWindow()) void openWindow();
   });
 });
 
@@ -84,5 +88,12 @@ app.on('before-quit', (e) => {
     return;
   }
   markQuitting();
+  if (daemonStopped) return;
+  e.preventDefault();
+  if (daemonStopRequested) return;
+  daemonStopRequested = true;
+  void stopDaemon().finally(() => {
+    daemonStopped = true;
+    app.quit();
+  });
 });
-app.on('will-quit', stopDaemon);
