@@ -270,3 +270,37 @@ export function subagentTitle(o: { description?: string; prompt?: string; agentT
   if (first) return first.length > 60 ? `${first.slice(0, 59).trimEnd()}…` : first;
   return o.agentType?.trim() || 'Sub-agent';
 }
+
+/** Claude's own sub-agent files, read back to fill a finished sub-agent's chat after a restart (sessions' backfill). */
+export interface SubagentHistory {
+  /** The sub-agent's transcript file: by agent id, else the same type started closest to `createdAt`. */
+  locate(o: {
+    parentSessionId: string;
+    agentId: string;
+    agentType?: string;
+    createdAt?: string;
+  }): Promise<string | null>;
+  /** From the `meta.json` next to `file`: the task description as a sidebar title, and the agent type. */
+  meta(file: string, agentId: string): Promise<{ title?: string; agentType?: string } | null>;
+  /** The transcript as chat items of session `sessionId`; null when missing, empty or too large. */
+  items(file: string, sessionId: string, cwd: string): Promise<ChatItem[] | null>;
+}
+
+/** The history reader over Claude's config dir (`root`, default `~/.claude`). */
+export function subagentHistory(root?: string): SubagentHistory {
+  return {
+    locate: (o) => locateSubagentFile({ ...o, ...(root ? { root } : {}) }),
+    meta: async (file, agentId) => {
+      const m = await readSubagentMeta(path.dirname(file), agentId);
+      if (!m) return null;
+      return {
+        ...(m.description ? { title: subagentTitle({ description: m.description }) } : {}),
+        ...(m.agentType ? { agentType: m.agentType } : {}),
+      };
+    },
+    items: async (file, sessionId, cwd) => {
+      const text = await readSubagentFile(file);
+      return text ? buildSubagentItems(text, sessionId, cwd) : null;
+    },
+  };
+}

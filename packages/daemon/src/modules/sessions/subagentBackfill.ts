@@ -1,17 +1,10 @@
-import path from 'node:path';
 import type { ChatItem, SessionSummary } from '@aieditor/shared';
-import {
-  buildSubagentItems,
-  locateSubagentFile,
-  readSubagentFile,
-  readSubagentMeta,
-  subagentTitle,
-} from '../agents/claude-native/subagent.ts';
+import type { SubagentHistory } from '../agents/index.ts';
 import type { Entry } from './store.ts';
 
 export interface BackfillDeps {
-  /** Claude Code's config dir (default `~/.claude`). */
-  claudeDir: string | undefined;
+  /** Claude's own sub-agent files (agents' reader, wired in daemon.ts). */
+  history: SubagentHistory;
   get(id: string): Entry | undefined;
   update(e: Entry, patch: Partial<SessionSummary>): void;
   append(e: Entry, item: ChatItem): void;
@@ -31,8 +24,7 @@ export async function backfillSubagents(entries: Entry[], deps: BackfillDeps): P
     if (!bare && e.items.some((i) => i.kind === 'user')) continue;
     const parentSid = deps.get(s.parentId)?.summary.externalId;
     if (!parentSid) continue;
-    const file = await locateSubagentFile({
-      root: deps.claudeDir,
+    const file = await deps.history.locate({
       parentSessionId: parentSid,
       agentId: s.externalId,
       agentType: s.agentType ?? s.title,
@@ -40,20 +32,17 @@ export async function backfillSubagents(entries: Entry[], deps: BackfillDeps): P
     });
     // Saved with the bare agent type as title: take the task description from Claude's meta.json.
     if (file && bare && !e.userTitle) {
-      const meta = await readSubagentMeta(path.dirname(file), s.externalId);
-      if (meta?.description && (meta.agentType === s.title || s.title === 'Sub-agent'))
-        deps.update(e, {
-          title: subagentTitle({ description: meta.description }),
-          ...(meta.agentType ? { agentType: meta.agentType } : {}),
-        });
+      const meta = await deps.history.meta(file, s.externalId);
+      if (meta?.title && (meta.agentType === s.title || s.title === 'Sub-agent'))
+        deps.update(e, { title: meta.title, ...(meta.agentType ? { agentType: meta.agentType } : {}) });
     }
     if (e.items.some((i) => i.kind === 'user')) continue;
-    const text = file ? await readSubagentFile(file) : null;
-    if (!text) continue;
+    const items = file ? await deps.history.items(file, s.id, s.worktreePath) : null;
+    if (!items) continue;
     const reports = new Set(
       e.items.filter((i) => i.kind === 'agent').map((i) => (i as { text: string }).text.trim()),
     );
-    for (const it of buildSubagentItems(text, s.id, s.worktreePath)) {
+    for (const it of items) {
       if (e.index.has(it.id)) continue;
       if (it.kind === 'agent' && reports.has(it.text.trim())) continue;
       deps.append(e, it);

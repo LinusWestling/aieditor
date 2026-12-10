@@ -16,7 +16,7 @@ arguments. Those two files are the only places that construct module implementat
 | `fs` | light-editor file reads/writes (confined to the repo) | `registerFs` | — |
 | `worktrees` | worktree create/list/remove, the one `git worktree list` read | `createWorktreeService`, `registerWorktrees`, `listCheckouts`/`Checkout` | — |
 | `sessions` | session registry, chat timeline, approvals queue, prompt delivery, revert | `registerSessions({ newWorktree })` | `registry.ts` (SessionRegistry; single publisher of `session.*` events) |
-| `agents` | agent backends: `acp/` (generic ACP client + per-CLI profiles), `claude-native/` (PTY + hooks) | `registerAgents({ terminals })` (installs backends, native hook route, `native.attention`) | `backend.ts` (AgentBackend), `launch.ts` (`resolveLaunch`, `launcherFor`), `env.ts` (`agentEnv`), `editPatch.ts` |
+| `agents` | agent backends: `acp/` (generic ACP client + per-CLI profiles), `claude-native/` (PTY + hooks) | `registerAgents({ terminals })` (installs backends, native hook route, `native.attention`); `subagentHistory` (Claude's sub-agent files) | `backend.ts` (AgentBackend), `launch.ts` (`resolveLaunch`, `launcherFor`), `env.ts` (`agentEnv`), `editPatch.ts` |
 | `hub` | hub MCP server + stdio shim, spawn approval, agent-to-agent messages | `registerHub({ worktrees })` → `HubRuntime`; `SHIM_PATH`, `HUB_TOKEN_ENV` | — |
 | `usage` | per-provider usage readers and store, Claude status-line shim | `registerUsage`, `stopUsage`; `UsageStore`, `readAcpUsage`, `claudeStatusLineSetting`, `ensureShim` | — |
 | `preview` | outputs feed, signed file URLs | `registerPreview`, `walkFiles` | — |
@@ -33,8 +33,13 @@ Shared infrastructure lives in `../core/`: `config.ts` (`isPackaged`), `paths.ts
 Run-time edges that are not imports: hub → `sessions.setHubLauncher`, usage → `sessions.setUsageListener`,
 remote → `auth.devices`, remote and devserver share `ctx.remote` (RemoteLink).
 
-Known debt: `sessions/subagentBackfill.ts` imports `agents/claude-native/subagent.ts` (the one cross-module internal
-import left). Don't add more; expose what you need from the owner's `index.ts` or a contract file.
+No cross-module internal imports are left: expose what another module needs from the owner's `index.ts` or a
+contract file. Example: sessions' sub-agent backfill reads Claude's files through `SubagentHistory`, which
+`agents/index.ts` exports and `daemon.ts` passes into the session registry (`LiveRegistryDeps.subagentHistory`).
+
+`sessions/live.ts` (~780 lines) stays one file: the waiters (`waiters.ts`) were its last piece with its own state.
+The rest (lifecycle, backend sink, sub-agent children, approval routing) shares the entries through `#update`/`#item`,
+so splitting it would only add a callback host.
 
 Adding a module: create `<name>/index.ts` with `register<Name>`, add its RPC table in shared, call it from
 `modules/index.ts`, stop its children in `ctx.onStop`, and add a row here.
