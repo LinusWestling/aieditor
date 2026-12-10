@@ -42,6 +42,8 @@ interface Confirm {
   text: string;
   from: 'desktop' | 'device';
   resolve: () => void;
+  /** Typed during a turn: Claude holds it in its own queue and submits it later. */
+  queuedInClaude: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -136,6 +138,14 @@ export class PromptDelivery {
     this.#confirms.clear();
   }
 
+  /**
+   * Claude's turn was interrupted (Esc / Stop) and its own queue went with it: the prompts it held are
+   * never submitted, so a later identical prompt typed in the terminal must not be taken for ours.
+   */
+  dropQueuedInClaude(): void {
+    for (const c of this.#confirms) if (c.queuedInClaude) this.#confirms.delete(c);
+  }
+
   /** UserPromptSubmit of a side question this module sent: it is not a turn. */
   confirmSide(prompt: string): boolean {
     const side = [...this.#confirms].find((c) => isSideQuestion(c.text) && promptMatches(c.text, prompt));
@@ -158,7 +168,7 @@ export class PromptDelivery {
   }
 
   /** Waits for the current turn to end before a command that must not land mid-turn (queued, cancellable). */
-  async waitIdle(text: string): Promise<void> {
+  async waitIdle(text: string, what: 'model' | 'effort'): Promise<void> {
     const host = this.#host;
     if (host.state() !== 'running' && host.state() !== 'waiting') return;
     const q = { text, dropped: false };
@@ -166,13 +176,14 @@ export class PromptDelivery {
     host.queuedChanged();
     const end = Date.now() + host.timing.queueMs;
     try {
+      const cancelled = () => new RpcFailure('conflict', `The queued ${what} switch was cancelled`);
       while ((host.state() === 'running' || host.state() === 'waiting') && !host.closed()) {
-        if (q.dropped) throw new RpcFailure('conflict', 'The queued model switch was cancelled');
+        if (q.dropped) throw cancelled();
         if (Date.now() > end)
-          throw new RpcFailure('conflict', 'Claude is still working: switch the model when it is done');
+          throw new RpcFailure('conflict', `Claude is still working: switch the ${what} when it is done`);
         await sleep(150);
       }
-      if (q.dropped) throw new RpcFailure('conflict', 'The queued model switch was cancelled');
+      if (q.dropped) throw cancelled();
     } finally {
       if (this.#queued === q) {
         this.#queued = null;
@@ -201,7 +212,7 @@ export class PromptDelivery {
     try {
       const plan = planInjection(clean);
       const confirmed = new Promise<void>((resolve) => {
-        confirm = { text: clean, from, resolve };
+        confirm = { text: clean, from, resolve, queuedInClaude };
         this.#confirms.add(confirm);
       });
       const pty = host.pty();

@@ -1,0 +1,102 @@
+// A hub message is a prompt nobody awaits (AcpSession.deliverHubMessage). When that turn fails (usage
+// limit), the session must still leave `running`: the hub counts running children and refuses to archive.
+import { execFileSync } from 'node:child_process';
+import { cp } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BackendId, SessionState } from '@aieditor/shared';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { EventBus } from '../src/core/events.ts';
+import { createLogger } from '../src/core/log.ts';
+import { AcpBackend } from '../src/modules/agents/acp/backend.ts';
+import { ACP_PROFILES } from '../src/modules/agents/acp/profiles.ts';
+import { resolveLaunch } from '../src/modules/agents/launch.ts';
+import { isRunningChild } from '../src/modules/hub/policy.ts';
+import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
+import { SettingsStore } from '../src/modules/settings/store.ts';
+import { eventually } from './support/eventually.ts';
+import { tempDir } from './support/tmp.ts';
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const log = createLogger('test', true);
+
+let seed = '';
+beforeAll(async () => {
+  seed = await tempDir('hub-limit-seed-');
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/qa-seed.mjs'), '--out', seed], {
+    stdio: 'ignore',
+  });
+}, 60_000);
+
+const regs: LiveSessionRegistry[] = [];
+afterEach(async () => {
+  for (const r of regs.splice(0)) await r.stopAll();
+});
+
+async function rig() {
+  const cwd = await tempDir('hub-limit-repo-');
+  await cp(path.join(seed, 'tide-table'), cwd, { recursive: true });
+  const dataDir = await tempDir('hub-limit-data-');
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '',
+    HOME: process.env.HOME ?? '',
+    MOCK_STATE_DIR: await tempDir('hub-limit-state-'),
+    MOCK_SPEED: '0',
+  };
+  const settings = new SettingsStore(dataDir);
+  await settings.load();
+  const usage: unknown[] = [];
+  const reg = new LiveSessionRegistry({ dataDir, bus: new EventBus(), log, settings, env: () => env });
+  await reg.load();
+  reg.setUsageListener((_s, raw) => usage.push(raw));
+  for (const profile of Object.values(ACP_PROFILES)) {
+    reg.registerBackend(
+      new AcpBackend(profile, {
+        resolveLaunch: (b: BackendId) => resolveLaunch(b, { env: { ...env, AIEDITOR_MOCK_AGENTS: '1' } }),
+        log,
+        appVersion: 'test',
+        timeouts: { kill: 500 },
+        env: () => env,
+      }),
+    );
+  }
+  regs.push(reg);
+  return { reg, cwd, usage };
+}
+
+const until = async (reg: LiveSessionRegistry, id: string, states: SessionState[]) => {
+  await new Promise((r) => setTimeout(r, 40));
+  return reg.waitFor(id, states, { timeoutMs: 15_000 });
+};
+
+describe('ACP hub message whose turn fails', () => {
+  it('a usage limit on a hub task ends the turn: limit reached, not running, slot freed', async () => {
+    const { reg, cwd, usage } = await rig();
+    const parent = await reg.create({ repoId: 'tide', cwd, provider: 'codex', backend: 'codex-acp' });
+    await until(reg, parent.id, ['idle']);
+    const child = await reg.create({
+      repoId: 'tide',
+      cwd,
+      provider: 'codex',
+      backend: 'codex-acp',
+      parentId: parent.id,
+      origin: 'hub',
+    });
+    await until(reg, child.id, ['idle']);
+    const task = (text: string) =>
+      reg.deliverHubMessage({ fromSessionId: parent.id, toSessionId: child.id, direction: 'task', text });
+
+    await task('#scenario:usage-limit');
+    const s = await until(reg, child.id, ['error']);
+    expect(s.statusLine).toBe('limit reached');
+    expect(isRunningChild(s, new Set())).toBe(false);
+    const limitCards = () => reg.items(child.id).filter((i) => i.kind === 'system' && i.code === 'limit');
+    expect(limitCards()).toHaveLength(1);
+    expect(usage.some((u) => (u as { limitHit?: unknown }).limitHit)).toBe(true);
+
+    // Another hub message hits the limit again: the session goes back to error, not stuck running.
+    await task('#scenario:usage-limit');
+    await eventually(() => limitCards().length === 2, { timeoutMs: 15_000, what: 'second limit card' });
+    expect(reg.get(child.id)).toMatchObject({ state: 'error', statusLine: 'limit reached' });
+  }, 40_000);
+});

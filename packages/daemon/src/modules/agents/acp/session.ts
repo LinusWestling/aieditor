@@ -5,6 +5,7 @@ import type {
   BackendSession,
   BackendSink,
   BackendStartOptions,
+  ErrorClass,
   PromptImage,
   RelaunchOpts,
 } from '../backend.ts';
@@ -355,7 +356,39 @@ export class AcpSession implements BackendSession {
 
   async deliverHubMessage(text: string): Promise<void> {
     // Already wrapped in the fixed envelope by the registry (ARCHITECTURE §4.5).
-    void this.prompt(text).catch(() => {});
+    void this.prompt(text).catch((e: unknown) => this.#hubTurnFailed(e));
+  }
+
+  /**
+   * Nobody awaits a hub message's turn, so its failure ends the turn here (the registry's prompt
+   * delivery does this for user prompts); otherwise the session would stay `running` for good.
+   */
+  #hubTurnFailed(e: unknown): void {
+    const err = e as Error & { failure?: ErrorClass; cancelled?: boolean };
+    if (err.cancelled || this.#closing || !this.#proc.running) return;
+    const msg = err.message ?? String(e);
+    const f = err.failure;
+    if (!f) {
+      // Steering could not hand it over: the running turn goes on.
+      this.#sink.item('append', sys('error', `A hub message could not be delivered: ${msg}`, 'hub-failed'));
+      return;
+    }
+    if (f.code === 'limit') {
+      const when = f.resetsAt
+        ? { resetsAt: f.resetsAt }
+        : f.retryAfterSec
+          ? { retryAfter: f.retryAfterSec }
+          : {};
+      this.#sink.usage({ limitHit: { message: msg, ...when } });
+      this.#sink.item('append', sys('error', msg, 'limit'));
+      this.#sink.state('error', 'limit reached');
+    } else if (f.code === 'auth-expired') {
+      this.#sink.item('append', sys('warn', msg, 'auth-expired'));
+      this.#sink.state('error', 'signed out');
+    } else {
+      this.#sink.item('append', sys('error', msg, 'agent-error'));
+      this.#sink.state('idle', 'error · your turn');
+    }
   }
 
   /** open() failed: the registry reports the start error, so the kill that follows is not a crash. */
