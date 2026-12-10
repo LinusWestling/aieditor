@@ -1,6 +1,8 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { IconButton } from '../../../design/controls.tsx';
 import { Icon } from '../../../design/Icon.tsx';
+import { Empty } from '../../../design/layout.tsx';
 import { useFetched } from '../useSignedUrl.ts';
 import type { ViewerProps } from './types.ts';
 
@@ -113,7 +115,7 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
           </button>
         </span>
         {searching ? (
-          <label className="in" style={{ width: 190, height: 26, minHeight: 26 }}>
+          <label className="in pv-find">
             <Icon name="search" size="s" />
             <input
               // biome-ignore lint/a11y/noAutofocus: opened by the user's click on the search button
@@ -125,32 +127,23 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
                   goto(hits[(hits.indexOf(page) + 1) % hits.length] ?? hits[0] ?? 1);
               }}
               placeholder="Find in PDF…"
-              style={{ all: 'unset', flex: 1, minWidth: 0, fontSize: 'var(--t-xs)' }}
+              className="bare grow"
             />
             <span className="t3 xs">{query ? `${hits.length} pages` : ''}</span>
           </label>
         ) : (
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="Search"
-            onClick={() => setSearching(true)}
-          >
-            <Icon name="search" size="s" />
-          </button>
+          <IconButton icon="search" label="Search" size="s" ghost onClick={() => setSearching(true)} />
         )}
       </>,
     );
   }, [doc, page, zoom, searching, query, hits, setTools, goto, runSearch]);
 
-  if (err || bytes.error)
-    return <div className="empty t2">Could not open this PDF: {err ?? bytes.error}</div>;
-  if (!doc) return <div className="empty t3">Loading PDF…</div>;
+  if (err || bytes.error) return <Empty tone="t2">Could not open this PDF: {err ?? bytes.error}</Empty>;
+  if (!doc) return <Empty>Loading PDF…</Empty>;
   return (
     <div
-      className="fill"
+      className="fill pv-pdf"
       ref={host}
-      style={{ overflow: 'auto', padding: 'var(--s5)' }}
       data-testid="pv-pdf"
       onScroll={(e) => {
         const top = e.currentTarget.getBoundingClientRect().top;
@@ -159,19 +152,10 @@ export function PdfViewer({ url, setTools }: ViewerProps) {
         }
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--s4)' }}>
+      <div className="pv-pdf-pages">
         {Array.from({ length: doc.numPages }, (_, i) => i + 1).map((n) => (
-          <div
-            key={n}
-            data-page={n}
-            style={{
-              background: '#fff',
-              boxShadow: '0 2px 6px #0003, 0 24px 50px -20px #0007',
-              minHeight: 200,
-              minWidth: 300,
-            }}
-          >
-            <canvas style={{ display: 'block' }} />
+          <div key={n} data-page={n} className="pv-pdf-page">
+            <canvas />
           </div>
         ))}
       </div>

@@ -1,6 +1,8 @@
 import { type DevServerConfig, REPO_CONFIG_DIR } from '@aieditor/shared';
 import { useState } from 'react';
+import { IconButton, Toggle } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Modal } from '../../design/Modal.tsx';
 
 const slug = (s: string) =>
   s
@@ -34,90 +36,18 @@ export function RunConfigModal({
     });
     onSave(out);
   };
-  const grid = {
-    display: 'grid',
-    gridTemplateColumns: '90px 1fr 76px auto auto',
-    gap: 'var(--s2)',
-    alignItems: 'center',
-  } as const;
-  const bare = { all: 'unset', flex: 1, minWidth: 0 } as const;
   return (
-    <div className="veil" data-testid="dev-config-modal">
-      <div className="modal" style={{ width: 640 }}>
-        <div className="hd">
-          <span className="ttl">Run configurations</span>
-          <span className="chip mono">{REPO_CONFIG_DIR}/run.json</span>
-        </div>
-        <div className="bd">
-          <div className="t3 xs" style={grid}>
-            <span>Name</span>
-            <span>Command</span>
-            <span>Port</span>
-            <span>Phone</span>
-            <span />
-          </div>
-          {rows.map((r, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are edited positionally
-            <div key={i} style={grid}>
-              <label className="in">
-                <input
-                  style={bare}
-                  value={r.name}
-                  onChange={(e) => set(i, { name: e.target.value })}
-                  aria-label="Name"
-                />
-              </label>
-              <label className="in mono">
-                <input
-                  style={bare}
-                  value={r.command}
-                  onChange={(e) => set(i, { command: e.target.value })}
-                  aria-label="Command"
-                />
-              </label>
-              <label className="in mono">
-                <input
-                  style={bare}
-                  value={r.port || ''}
-                  inputMode="numeric"
-                  onChange={(e) => set(i, { port: Number(e.target.value.replace(/\D/g, '')) })}
-                  aria-label="Port"
-                />
-              </label>
-              <span
-                className={`tog ${r.phone ? 'on' : ''}`}
-                role="switch"
-                tabIndex={0}
-                aria-checked={!!r.phone}
-                aria-label="Phone"
-                onClick={() => set(i, { phone: !r.phone })}
-              />
-              <button
-                type="button"
-                className="btn icon sm ghost"
-                title="Remove"
-                onClick={() => setRows((x) => x.filter((_, j) => j !== i))}
-              >
-                <Icon name="trash" size="s" />
-              </button>
-            </div>
-          ))}
-          <div>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setRows((r) => [...r, { id: '', name: '', command: '', port: 3000 }])}
-            >
-              <Icon name="plus" size="s" />
-              Add configuration
-            </button>
-          </div>
-          <div className="t3 xs">
-            “Phone” lets paired devices open this port through the proxy. Agents can read this file; starting
-            a server from an agent still asks you.
-          </div>
-        </div>
-        <div className="ft">
+    <Modal
+      title={
+        <>
+          Run configurations <span className="chip mono">{REPO_CONFIG_DIR}/run.json</span>
+        </>
+      }
+      size="xl"
+      onClose={onClose}
+      testId="dev-config-modal"
+      footer={
+        <>
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
@@ -128,8 +58,68 @@ export function RunConfigModal({
           >
             Save
           </button>
-        </div>
+        </>
+      }
+    >
+      <div className="t3 xs pv-runcfg">
+        <span>Name</span>
+        <span>Command</span>
+        <span>Port</span>
+        <span>Phone</span>
+        <span />
       </div>
-    </div>
+      {rows.map((r, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows are edited positionally
+        <div key={i} className="pv-runcfg">
+          <label className="in">
+            <input
+              className="bare grow"
+              value={r.name}
+              onChange={(e) => set(i, { name: e.target.value })}
+              aria-label="Name"
+            />
+          </label>
+          <label className="in mono">
+            <input
+              className="bare grow"
+              value={r.command}
+              onChange={(e) => set(i, { command: e.target.value })}
+              aria-label="Command"
+            />
+          </label>
+          <label className="in mono">
+            <input
+              className="bare grow"
+              value={r.port || ''}
+              inputMode="numeric"
+              onChange={(e) => set(i, { port: Number(e.target.value.replace(/\D/g, '')) })}
+              aria-label="Port"
+            />
+          </label>
+          <Toggle on={!!r.phone} onChange={(phone) => set(i, { phone })} label="Phone" />
+          <IconButton
+            icon="trash"
+            label="Remove"
+            size="s"
+            ghost
+            onClick={() => setRows((x) => x.filter((_, j) => j !== i))}
+          />
+        </div>
+      ))}
+      <div>
+        <button
+          type="button"
+          className="btn sm ghost"
+          onClick={() => setRows((r) => [...r, { id: '', name: '', command: '', port: 3000 }])}
+        >
+          <Icon name="plus" size="s" />
+          Add configuration
+        </button>
+      </div>
+      <div className="t3 xs">
+        “Phone” lets paired devices open this port through the proxy. Agents can read this file; starting a
+        server from an agent still asks you.
+      </div>
+    </Modal>
   );
 }

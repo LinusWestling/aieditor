@@ -16,8 +16,7 @@
 .term-drawer .ph .seg .x{opacity:.55;cursor:pointer;display:inline-flex;background:none;border:0;padding:0;color:inherit}
 .term-drawer .ph .seg .x:hover{opacity:1}
 .term-drawer .empty{position:static;flex:1}
-.term-pick{top:36px;left:0;min-width:240px}
-.term-new{position:relative;display:inline-flex}
+.term-drawer>.ph{height:40px}
 /* Light theme, Claude native terminal: stays dark like `.term.dark`. */
 html[data-theme=light] .xterm-host.xterm-dark{background:#14172a;border-radius:var(--r2, 10px);margin:0 var(--s3) var(--s2)}
 .xterm-host.xterm-dark .xterm-viewport{scrollbar-color:#3a3f5c transparent}

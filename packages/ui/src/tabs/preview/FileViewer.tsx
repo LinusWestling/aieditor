@@ -1,6 +1,8 @@
 import type { PreviewItem } from '@aieditor/shared';
 import { type ReactNode, useCallback, useState } from 'react';
+import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
+import { Empty } from '../../design/layout.tsx';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
 import { useSignedUrl } from './useSignedUrl.ts';
@@ -35,25 +37,19 @@ export function FileViewer({ item }: { item: PreviewItem }) {
   const abs = repo ? `${repo.path}/${item.path}` : null;
   const Viewer = VIEWERS[item.kind];
   return (
-    <section
-      className="panel grow"
-      style={{ position: 'relative' }}
-      data-testid="preview-viewer"
-      data-kind={item.kind}
-    >
+    <section className="panel grow rel" data-testid="preview-viewer" data-kind={item.kind}>
       <div className="ph">
         <span className="mono b ell">{item.path}</span>
         <span className="sp" />
         {tools}
         {desktop?.openPath && abs ? (
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="Open externally"
+          <IconButton
+            icon="ext"
+            label="Open externally"
+            size="s"
+            ghost
             onClick={() => desktop?.openPath?.(abs)}
-          >
-            <Icon name="ext" size="s" />
-          </button>
+          />
         ) : (
           url && (
             <a
@@ -67,35 +63,35 @@ export function FileViewer({ item }: { item: PreviewItem }) {
           )
         )}
         {desktop?.revealPath && abs && (
-          <button
-            type="button"
-            className="btn icon sm ghost"
-            title="Reveal in folder"
+          <IconButton
+            icon="folder"
+            label="Reveal in folder"
+            size="s"
+            ghost
             onClick={() => desktop?.revealPath?.(abs)}
-          >
-            <Icon name="folder" size="s" />
-          </button>
+          />
         )}
       </div>
-      <div className="fill" style={{ display: 'flex', flexDirection: 'column' }}>
+      <div className="fill pv-viewer-body">
         {error ? (
-          <div className="empty t2">
+          <Empty
+            tone="t2"
+            action={
+              <button type="button" className="btn sm" onClick={refresh}>
+                Retry
+              </button>
+            }
+          >
             Couldn’t open this file: {error}
-            <button type="button" className="btn sm" onClick={refresh}>
-              Retry
-            </button>
-          </div>
+          </Empty>
         ) : !url ? (
-          <div className="empty t3">Opening…</div>
+          <Empty>Opening…</Empty>
         ) : Viewer ? (
           <Viewer item={item} url={url} setTools={setTools} />
         ) : (
-          <div className="empty">
-            <div className="glyph">
-              <Icon name="file" />
-            </div>
+          <Empty icon="file">
             <div className="t2">No preview for this file type. Download it to open it elsewhere.</div>
-          </div>
+          </Empty>
         )}
       </div>
     </section>

@@ -28,7 +28,7 @@ export function VideoViewer({ url, setTools }: ViewerProps) {
     );
   }, [info, rate, setTools]);
   return (
-    <div className="canvas" style={{ alignItems: 'center' }}>
+    <div className="canvas pv-svg-canvas">
       {/* biome-ignore lint/a11y/useMediaCaption: previewing arbitrary repo files, no captions exist */}
       <video
         ref={ref}
@@ -40,7 +40,7 @@ export function VideoViewer({ url, setTools }: ViewerProps) {
             `${fmt(e.currentTarget.duration)} · ${e.currentTarget.videoWidth} × ${e.currentTarget.videoHeight}`,
           )
         }
-        style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 12, background: '#0b0d12' }}
+        className="pv-video"
       />
     </div>
   );
@@ -88,11 +88,8 @@ export function AudioViewer({ url, setTools }: ViewerProps) {
 
   const progress = dur ? t / dur : 0;
   return (
-    <div className="canvas" style={{ alignItems: 'center' }}>
-      <div
-        className="card pad stack"
-        style={{ width: 'min(640px, 100%)', gap: 'var(--s3)', padding: 'var(--s4)' }}
-      >
+    <div className="canvas pv-svg-canvas">
+      <div className="card pad stack pv-audio">
         {/* biome-ignore lint/a11y/useMediaCaption: previewing arbitrary repo files */}
         <audio
           ref={ref}
@@ -105,7 +102,7 @@ export function AudioViewer({ url, setTools }: ViewerProps) {
           onPause={() => setPlaying(false)}
         />
         <div
-          style={{ display: 'flex', alignItems: 'center', gap: 2, height: 120, cursor: 'pointer' }}
+          className="pv-wave"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             if (ref.current && dur) ref.current.currentTime = ((e.clientX - r.left) / r.width) * dur;
@@ -115,12 +112,8 @@ export function AudioViewer({ url, setTools }: ViewerProps) {
             <i
               // biome-ignore lint/suspicious/noArrayIndexKey: bars are positional
               key={i}
-              style={{
-                flex: 1,
-                borderRadius: 2,
-                background: i / BARS < progress ? 'var(--ac)' : 'var(--track)',
-                height: `${Math.round(h * 92)}%`,
-              }}
+              className={i / BARS < progress ? 'played' : undefined}
+              style={{ height: `${Math.round(h * 92)}%` }}
             />
           ))}
         </div>

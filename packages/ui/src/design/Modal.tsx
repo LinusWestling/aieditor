@@ -11,6 +11,8 @@ export type GlyphTone = 'plain' | 'accent' | 'warn' | 'bad';
  * Centered dialog on the veil. Escape or a click on the backdrop closes it. Focus moving in, the Tab
  * trap and focus return are global (`useDialogFocus`), so this adds none of its own.
  * `size` s/m/l/xl = 460/520/580/640 px; `width` overrides it. `danger` is short for `glyphTone="bad"`.
+ * `bare`: the children fill the dialog (no header, body padding or footer; `title` is only its
+ * accessible name). `top`: sits near the top of the window instead of centered (command palette).
  */
 export function Modal({
   title,
@@ -23,6 +25,9 @@ export function Modal({
   children,
   footer,
   closeButton,
+  bare,
+  top,
+  className,
   testId = 'modal',
 }: {
   title: ReactNode;
@@ -35,6 +40,10 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   closeButton?: boolean;
+  bare?: boolean;
+  top?: boolean;
+  /** Extra class on the `.modal` box, for an area's own layout inside it. */
+  className?: string;
   testId?: string;
 }) {
   useEscape(onClose);
@@ -42,33 +51,43 @@ export function Modal({
   const tone = danger ? 'bad' : glyphTone;
   return (
     <div
-      className="veil"
+      className={top ? 'veil top' : 'veil'}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       data-testid={testId}
       role="dialog"
       aria-modal="true"
-      aria-labelledby={titleId}
+      aria-labelledby={bare ? undefined : titleId}
+      aria-label={bare && typeof title === 'string' ? title : undefined}
     >
-      <div className={`modal ${size}`} style={width === undefined ? undefined : { width }}>
-        <div className="hd">
-          {glyph &&
-            (tone === 'plain' ? (
-              <Icon name={glyph} />
-            ) : (
-              <Glyph icon={glyph} tone={tone === 'accent' ? undefined : tone} size="l" />
-            ))}
-          <span className="ttl" id={titleId}>
-            {title}
-          </span>
-          {closeButton && (
-            <>
-              <span className="sp" />
-              <IconButton icon="x" label="Close" size="s" ghost onClick={onClose} />
-            </>
-          )}
-        </div>
-        <div className="bd">{children}</div>
-        {footer && <div className="ft">{footer}</div>}
+      <div
+        className={`modal ${size}${className ? ` ${className}` : ''}`}
+        style={width === undefined ? undefined : { width }}
+      >
+        {bare ? (
+          children
+        ) : (
+          <>
+            <div className="hd">
+              {glyph &&
+                (tone === 'plain' ? (
+                  <Icon name={glyph} />
+                ) : (
+                  <Glyph icon={glyph} tone={tone === 'accent' ? undefined : tone} size="l" />
+                ))}
+              <span className="ttl" id={titleId}>
+                {title}
+              </span>
+              {closeButton && (
+                <>
+                  <span className="sp" />
+                  <IconButton icon="x" label="Close" size="s" ghost onClick={onClose} />
+                </>
+              )}
+            </div>
+            <div className="bd">{children}</div>
+            {footer && <div className="ft">{footer}</div>}
+          </>
+        )}
       </div>
     </div>
   );

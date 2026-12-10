@@ -1,10 +1,13 @@
 import { APP_NAME, type PairingCode } from '@aieditor/shared';
 import { useCallback, useEffect, useState } from 'react';
+import { useAction } from '../../api/action.ts';
 import { useEvent } from '../../api/hooks.ts';
+import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { QrCode } from './QrCode.tsx';
 import { usePendingPairings, useRemoteStatus } from './useRemote.ts';
+import './remote.css';
 
 export const fmtCode = (c: string) => `${c.slice(0, 4)} ${c.slice(4)}`;
 const mmss = (ms: number) => {
@@ -21,9 +24,8 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
   const remote = useRemoteStatus();
   const pending = usePendingPairings();
   const [code, setCode] = useState<PairingCode | null>(null);
-  const [now, setNow] = useState(Date.now());
+  const now = useNow(1000);
   const [paired, setPaired] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const fresh = useCallback(() => {
     api.call('pairing.start', {}).then(setCode, (e: Error) => toast(e.message, 'error'));
@@ -31,9 +33,7 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
 
   useEffect(() => {
     fresh();
-    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => {
-      clearInterval(t);
       api.call('pairing.cancel', {}).catch(() => {});
     };
   }, [api, fresh]);
@@ -46,25 +46,18 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
   const expired = !!code && left <= 0;
   const p = pending[0];
 
-  const answer = async (accept: boolean) => {
+  const [answer, busy] = useAction(async (accept: boolean) => {
     if (!p) return;
-    setBusy(true);
-    try {
-      await api.call('pairing.confirm', { pairingId: p.pairingId, accept });
-      if (accept) {
-        setPaired(p.deviceName);
-        onPaired?.(p.deviceName);
-      } else fresh();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
+    await api.call('pairing.confirm', { pairingId: p.pairingId, accept });
+    if (accept) {
+      setPaired(p.deviceName);
+      onPaired?.(p.deviceName);
+    } else fresh();
+  });
 
   if (paired)
     return (
-      <div className="stack" style={{ gap: 'var(--s3)', alignItems: 'flex-start' }} data-testid="pair-done">
+      <div className="stack rpair done" data-testid="pair-done">
         <div className="ck">
           <span className="ic ok">
             <Icon name="check" size="s" />
@@ -76,37 +69,29 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
     );
 
   return (
-    <div className="stack" style={{ gap: 'var(--s3)' }} data-testid="pair-panel">
+    <div className="stack rpair" data-testid="pair-panel">
       {remote.state !== 'on' && (
-        <div className="chip warn" style={{ alignSelf: 'flex-start' }}>
+        <div className="chip warn">
           <Icon name="warn" size="s" />
           Remote access is off: only a browser on this computer can reach {APP_NAME}.
         </div>
       )}
-      <div className="row" style={{ gap: 'var(--s8)', alignItems: 'flex-start' }}>
+      <div className="row rpair-main">
         <div className="qrbox">{code ? <QrCode text={code.installUrl} /> : <div className="qr-ph" />}</div>
-        <div className="stack grow" style={{ gap: 'var(--s4)' }}>
-          <div className="row" style={{ alignItems: 'flex-start' }}>
+        <div className="stack grow rpair-steps">
+          <div className="row">
             <span className="badge">1</span>
             <div className="sm">
               Scan with the phone camera and <b>Add to Home Screen</b>. This code only opens the install page.
               {code && <div className="mono xs t3 ell">{code.installUrl}</div>}
             </div>
           </div>
-          <div className="row" style={{ alignItems: 'flex-start' }}>
+          <div className="row">
             <span className="badge">2</span>
-            <div className="stack sm" style={{ gap: 'var(--s2)' }}>
+            <div className="stack sm">
               Open {APP_NAME} from the Home Screen, then type
               <div className="row">
-                <span
-                  className={`mono${expired ? ' t3' : ''}`}
-                  style={{
-                    fontSize: 22,
-                    letterSpacing: '.06em',
-                    textDecoration: expired ? 'line-through' : undefined,
-                  }}
-                  data-testid="pair-code"
-                >
+                <span className={`mono rpair-code${expired ? ' t3 expired' : ''}`} data-testid="pair-code">
                   {code ? fmtCode(code.code) : '···· ····'}
                 </span>
                 {code && !expired && (
@@ -124,9 +109,9 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
               </div>
             </div>
           </div>
-          <div className="row" style={{ alignItems: 'flex-start' }}>
+          <div className="row">
             <span className="badge">3</span>
-            <div className="stack sm" style={{ gap: 'var(--s2)' }}>
+            <div className="stack sm">
               {p
                 ? 'Check this computer and the phone show the same words'
                 : 'After you type the code, this screen and the phone show the same words. Check they match.'}
@@ -137,17 +122,27 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
                   </div>
                   <div className="words" data-testid="pair-words">
                     {p.words.map((w, i) => (
-                      <span key={w + String(i)} style={{ display: 'contents' }}>
+                      <span key={w + String(i)} className="w">
                         {i > 0 && <i />}
                         {w}
                       </span>
                     ))}
                   </div>
                   <div className="acts">
-                    <button type="button" className="btn pri" disabled={busy} onClick={() => answer(true)}>
+                    <button
+                      type="button"
+                      className="btn pri"
+                      disabled={busy}
+                      onClick={() => void answer(true)}
+                    >
                       Words match · pair
                     </button>
-                    <button type="button" className="btn ghost" disabled={busy} onClick={() => answer(false)}>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={busy}
+                      onClick={() => void answer(false)}
+                    >
                       They don’t match
                     </button>
                   </div>

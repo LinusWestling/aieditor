@@ -1,11 +1,13 @@
 import { APP_NAME, type GitStatus } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusReturn } from '../../design/hooks/useFocusReturn.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { Modal } from '../../design/Modal.tsx';
 import { overlays, runCommand, useOverlays } from '../../shell/overlays.ts';
-import { useFocusReturn } from '../../shell/useFocusReturn.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop, hint } from '../../state/desktop.ts';
 import { fuzzy } from './fuzzy.ts';
+import './palette.css';
 
 export interface Command {
   id: string;
@@ -337,73 +339,56 @@ export function CommandPalette({ status }: { status: GitStatus | undefined }) {
   };
   if (!palette) return null;
   return (
-    <div
-      className="veil"
-      style={{ alignItems: 'flex-start', paddingTop: 96 }}
-      onMouseDown={(e) => e.target === e.currentTarget && close()}
-      data-testid="palette"
-    >
-      <div className="modal" style={{ width: 620 }}>
-        <div
-          className="row"
-          style={{
-            padding: 'var(--s4) var(--s5)',
-            borderBottom: '1px solid var(--line)',
-            fontSize: 'var(--t-lg)',
+    <Modal title="Command palette" bare top width={620} onClose={close} testId="palette">
+      <div className="row pal-q">
+        <Icon name="search" />
+        <input
+          ref={input}
+          value={q}
+          placeholder="Type a command…"
+          aria-label="Command"
+          className="bare grow"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSel((s) => Math.min(results.length - 1, s + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSel((s) => Math.max(0, s - 1));
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              run(results[sel]);
+            }
           }}
-        >
-          <Icon name="search" />
-          <input
-            ref={input}
-            value={q}
-            placeholder="Type a command…"
-            aria-label="Command"
-            style={{ all: 'unset', flex: 1, minWidth: 0 }}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSel((s) => Math.min(results.length - 1, s + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSel((s) => Math.max(0, s - 1));
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                run(results[sel]);
-              } else if (e.key === 'Escape') close();
-            }}
-          />
-          <span className="kbd">esc</span>
-        </div>
-        <div className="stack" style={{ padding: 'var(--s2)', gap: 2, maxHeight: 420, overflow: 'auto' }}>
-          {results.length === 0 && <div className="it t3">No command matches “{q}”</div>}
-          {results.map((c, i) => (
-            <button
-              type="button"
-              key={c.id}
-              className={`it${i === sel ? ' on' : ''}`}
-              onMouseEnter={() => setSel(i)}
-              onClick={() => run(c)}
-              data-cmd={c.id}
-            >
-              <Icon name={c.icon} size="s" />
-              <span>{c.title}</span>
-              <span className="sp" />
-              <span className="t3 xs">{c.hint}</span>
-            </button>
-          ))}
-        </div>
-        <div
-          className="row t3 xs"
-          style={{ padding: 'var(--s2) var(--s5) var(--s3)', borderTop: '1px solid var(--line)' }}
-        >
-          <span className="kbd">↑↓</span>select<span className="kbd">⏎</span>run
-          <span className="sp" />
-          <button type="button" className="btn ghost sm" onClick={close}>
-            Close
-          </button>
-        </div>
+        />
+        <span className="kbd">esc</span>
       </div>
-    </div>
+      <div className="stack pal-list">
+        {results.length === 0 && <div className="it t3">No command matches “{q}”</div>}
+        {results.map((c, i) => (
+          <button
+            type="button"
+            key={c.id}
+            className={`it${i === sel ? ' on' : ''}`}
+            onMouseEnter={() => setSel(i)}
+            onClick={() => run(c)}
+            data-cmd={c.id}
+          >
+            <Icon name={c.icon} size="s" />
+            <span>{c.title}</span>
+            <span className="sp" />
+            <span className="t3 xs">{c.hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="row t3 xs pal-ft">
+        <span className="kbd">↑↓</span>select<span className="kbd">⏎</span>run
+        <span className="sp" />
+        <button type="button" className="btn ghost sm" onClick={close}>
+          Close
+        </button>
+      </div>
+    </Modal>
   );
 }

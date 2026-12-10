@@ -527,6 +527,7 @@ html[data-theme=dark] .devbar{background:#0d1015}
 /* Kit utilities (design/README.md). Inline style is for dynamic values only. */
 .bare{all:unset;box-sizing:border-box;cursor:pointer}
 .bare:focus-visible{outline:2px solid var(--ac-line)}
+input.bare{cursor:text}
 .rel{position:relative}
 .min0{min-width:0}
 .gap-1{gap:var(--s1)}
@@ -542,6 +543,7 @@ html[data-theme=dark] .devbar{background:#0d1015}
 .modal.m{width:520px}
 .modal.l{width:580px}
 .modal.xl{width:640px}
+.veil.top{align-items:flex-start;padding-top:96px}
 /* Kit component variants: Toggle size s, Segmented as <fieldset>, Sheet backdrop, Popover, Menu. */
 .tog.s{width:24px;height:14px}
 .tog.s::after{width:10px;height:10px}
