@@ -31,62 +31,77 @@ Phase 2a, 2026-12-08. The code lives in `aieditor/app` (git, branch `main`); sin
 
 ## 2. Module map
 
+Per-folder detail: [daemon modules](../packages/daemon/src/modules/README.md), [UI domains](../packages/ui/src/domains/README.md), [UI kit](../packages/ui/src/design/README.md). Rules for working in the code: [AGENTS.md](../AGENTS.md).
+
 ```
-packages/shared/src/            (no runtime deps besides zod; imported by every other package)
+packages/shared/src/            (no runtime deps besides zod; imports nothing from the workspace)
   app.ts            APP_NAME, APP_ID, APP_ENV_PREFIX, REPO_CONFIG_DIR, HUB_MCP_NAME  (D20)
-  domain/git.ts     RepoInfo, GitStatus, GitDiffFile, GitOpResult, WorktreeInfo, FileContent …
-  domain/agents.ts  ProviderId, BackendId, PROVIDERS, ApprovalMode, ModeMapping, SessionSummary,
-                    ToolCall, ChatItem (incl. hub TASK/REPORT items marked untrusted)
-  domain/approvals.ts PermissionRequest/Resolution, SpawnRequest/Resolution, HubMessage, HUB_LIMITS
-  domain/usage.ts   ProviderUsage, UsageWindow (null = n/a, never estimated)
-  domain/system.ts  Preview, DevServer, Terminal, Remote/Pairing/Device, Push, Skills, Settings, AppInfo
-  methods.ts        METHODS: every RPC method → zod params + access ('device'|'desktop') + result type
+  domain/           git, agents (providers/backends/modes as readonly tuples), approvals, usage, system,
+                    knowledge, harnesses, desktop (DesktopBridge, UpdateEvent: preload ↔ UI contract)
+  methods/<domain>.ts  one RPC table per domain: zod params + result + access ('device'|'desktop');
+                    def.ts (helpers), schemas.ts (shared zod pieces)
+  methods.ts        METHODS: composes the domain tables once (wire names unchanged)
   events.ts         EventMap (topic → payload), DESKTOP_ONLY_TOPICS
   protocol.ts       frames (hello/welcome/req/res/event), close codes, HTTP routes, PROTOCOL_VERSION
+  hubTools.ts       hub MCP tool names + input schemas (shared by hub and mock agent)
 
 packages/daemon/src/
   main.ts           entry (Electron utility process or CLI)
-  daemon.ts         wires config → services → router → HTTP + WS
-  core/             config, router (access + validation), events bus, errors, log, paths (confinement), jsonFile
+  daemon.ts         composition root: config, bus, SettingsStore, RepoRegistry, LiveSessionRegistry,
+                    ServerAuth, RemoteLink → DaemonContext; router; HTTP + WS
+  core/             config (isPackaged), context (DaemonContext), router (access + validation), events (bus),
+                    errors, log, paths (resolveInside, homeDir, claudeConfigDir), jsonFile (atomic serialized
+                    writes), signing (Signer, secretEquals), remoteLink
   server/           http.ts (static UI + CSP + host check), ws.ts (hello/auth/RPC/fan-out), auth.ts (OriginPolicy, DeviceAuthority)
-  modules/index.ts  registers every module once (workstreams never edit it)
-  modules/repos     repo registry (ids, recent list)                         scaffold, done
-  modules/git       runner (argv only, no prompts, no optional locks), status  W1
-  modules/fs        light-editor file access                                W1
-  modules/worktrees worktree create/list/remove                             W4
-  modules/sessions  session registry, chat items, approval queue            W2
-  modules/agents    backend.ts contract; launch.ts resolveLaunch, real vs mock (W0); acp/ (W2); claude-native/ (W3)
-  modules/hub       hub MCP server + stdio shim, spawn approval             W4
-  modules/usage     per-provider usage readers                              W7
-  modules/preview   outputs + signed file URLs                              W6
-  modules/devserver run configs, processes, isolated preview proxy        W6
-  modules/terminal  node-pty drawer (desktop only)                          W3
-  modules/remote    tailscale/cloudflare, pairing, device tokens, web push  W5
-  modules/skills    shared skills                                           W7
-  modules/settings  settings.json                                           scaffold → W7
+  modules/index.ts  registers every module once, in order; builds the cross-module instances (one WorktreeService,
+                    the TerminalService from registerTerminal) and passes them explicitly
+  modules/<domain>/index.ts   entry point register<Domain>(router, ctx, opts?) + the module's public exports
+    repos           repo registry, recent list, repoIdFor
+    git             runner.ts (argv only, no prompts, no optional locks) · status, diff, refs, history, merge, watcher
+    fs              light-editor file access (confined)
+    worktrees       WorktreeService (create/list/remove), checkouts.ts (the one `git worktree list` read)
+    sessions        LiveSessionRegistry (registry.ts contract; sole publisher of session.*): store, timeline,
+                    approvals, prompt delivery, backend catalog, revert edit, subagent backfill
+    agents          backend.ts (AgentBackend contract), launch.ts (resolveLaunch, real vs mock), env.ts (agentEnv),
+                    editPatch.ts · acp/ (generic ACP client + per-CLI profiles) · claude-native/ (PTY, hooks, gate)
+    hub             hub MCP server + stdio shim, spawn approval (policy.ts pure), queries, transcript, reports
+    usage           per-provider usage readers + UsageStore, Claude status-line shim
+    preview         outputs feed + signed file URLs
+    devserver       run configs, processes, detected servers, isolated preview proxy
+    terminal        node-pty terminals (desktop only), TerminalHost for claude-native
+    remote          tailscale/cloudflared, pairing, device tokens, web push
+    skills          shared skills, instructions, Claude plugins
+    knowledge       agent knowledge view: skills, instructions, memory
+    settings        SettingsStore (settings.json, validated, one writer)
 
-packages/ui/src/
+packages/ui/src/                (imports @aieditor/shared only)
   main.tsx, state/  AppProvider (api client, repo, tab, theme), theme.ts (D29), desktop.ts (preload bridge)
-  api/              ApiClient (typed call/on, reconnect, token sourcing), hooks (useRpc, useEvent)
-  design/           tokens.css + components.css + icons.ts copied verbatim from wireframes v2.1; Icon/Avatar; app.css (app frame + phone)
-  shell/            TopBar (repo/branch, 3 tabs, palette, terminal, remote, profile), RepoSwitcher, ProfileMenu
-  tabs/agent        W2   tabs/review  W1 (incl. BranchPill)   tabs/preview  W6
-  features/         terminal (W3) · remote, phone (W5) · palette, usage, settings, onboarding (W7)
-                    mount points already exist in TopBar/Shell, so workstreams don't edit the shell
+  design/           component kit: tokens.css, components.css, app.css; Icon/Avatar, Modal/ConfirmModal,
+                    Popover/Menu, Sheet, controls, layout, Meter, Dot; hooks/. Imports nothing from the app
+  api/              client.ts (ApiClient: typed call/on, reconnect, tokens), live.ts (live stores: snapshot +
+                    events), action.ts (useAction: busy + error toast), hooks.ts (useRpc, useEvent)
+  domains/          sessions, agents (+ knowledge), settings, git, usage: data.ts hooks, logic.ts (pure, tested),
+                    components shared by desktop and phone
+  tabs/             screens: agent (sidebar, timeline, native, hub), review, preview
+  features/         screens and panels: palette, settings, usage, remote, terminal, worktrees, onboarding, agents,
+                    phone/ (the phone app)
+  shell/            Shell, TopBar, RepoSwitcher, ProfileMenu, overlays: mounts the screens
 
-packages/mock-agent/ (W0) mock ACP agent + fake Claude TUI + scenarios + QA fixtures (dev/QA only, §7)
-apps/desktop/src/   main.ts (window, daemon, IPC: pickFolder, quit), preload.cts (sandboxed bridge)
-apps/desktop/electron-builder.yml   packaging placeholder (W7)
+packages/mock-agent/src/  mock ACP agent (acp/), fake Claude TUI (tui/), transport-neutral scenarios (scenario/),
+                    hub client (hub/), QA fixtures (dev/QA only, §7)
+apps/desktop/src/   main.ts (thin composition root) · daemon.ts (daemon lifecycle) · window.ts, navigation.ts ·
+                    ipc.ts, menu.ts, quit.ts, shutdown.ts, updater.ts, updateReplay.ts · preload.cts (sandboxed bridge)
+apps/desktop/electron-builder.yml   packaging config
 ```
 
 **Boundary rules.**
-- Modules talk through `DaemonContext` (config, bus, log, repos, settings) and the event bus. A module never imports another module's internals. The exceptions are the declared contracts: `agents/backend.ts`, the git runner (`modules/git/runner.ts`), and `core/paths.ts`.
-- New shared services go on `DaemonContext` in a small PR to `core/context.ts`. Only W2 (session registry) and W5 (device authority) are expected to add one.
-- Every client-visible type lives in `packages/shared`. The UI never imports from the daemon.
+- Modules talk through `DaemonContext` (config, bus, log, repos, settings, sessions, auth, remote) and the event bus. A module never imports another module's internals, only its `index.ts` and the declared contract files: `agents/backend.ts`, `agents/launch.ts`, `agents/env.ts`, `agents/editPatch.ts`, `sessions/registry.ts`, `git/runner.ts`. One known exception: `sessions/subagentBackfill.ts → agents/claude-native/subagent.ts`.
+- `daemon.ts` and `modules/index.ts` are the only places that construct module services; cross-module services are passed as arguments, never looked up. Run-time edges that are not imports: hub → `sessions.setHubLauncher`, usage → `sessions.setUsageListener`, remote → `auth.devices`, remote and devserver share `ctx.remote`.
+- Every client-visible type lives in `packages/shared`. The UI never imports from the daemon. In the UI: `design` ← `api` ← `domains` ← screens (`tabs/`, `features/`) ← `shell/`.
 
 ## 3. Daemon API contract
 
-The whole API is typed in [`packages/shared/src/methods.ts`](../app/packages/shared/src/methods.ts) and [`events.ts`](../app/packages/shared/src/events.ts).
+The whole API is typed in [`packages/shared/src/methods/`](../packages/shared/src/methods/) (one table per domain, composed in `methods.ts`) and [`events.ts`](../packages/shared/src/events.ts).
 
 **Transport.** There is one WebSocket at `/ws`, the same for the desktop and the phone (D8).
 1. The client sends `{type:'hello', protocol:1, token}` within 5 s. The token is never in the URL. A phone can send `pairing:{code, deviceName, kind}` instead.
@@ -104,7 +119,7 @@ A method without a handler answers `not_implemented`, so the UI can ship ahead o
 
 **Errors** are `{code, message, data?}` with these codes: `unauthorized`, `forbidden`, `bad_request`, `not_found`, `not_implemented`, `conflict`, `unsupported`, `git_failed`, `agent_failed`, `rate_limited` and `internal`. A handler throws `RpcFailure`. Any other exception becomes `internal`, and its details are only logged.
 
-**Method groups** (each method's access is in `methods.ts`):
+**Method groups** (each method's access is in `methods/<domain>.ts`):
 
 | Group | Methods | Phone (device) |
 |---|---|---|
