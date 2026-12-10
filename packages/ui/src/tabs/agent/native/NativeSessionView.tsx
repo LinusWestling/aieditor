@@ -4,7 +4,6 @@ import {
   type ApprovalMode,
   type ChatItem,
   type PermissionRequest,
-  type SessionState,
   type SessionSummary,
   type TerminalInfo,
   type ToolCall,
@@ -13,6 +12,12 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useEvent } from '../../../api/hooks.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
+import {
+  failedPrompt,
+  sessionChangedFiles,
+  stateDot,
+  worktreeLabel,
+} from '../../../domains/sessions/logic.ts';
 import { XtermView } from '../../../features/terminal/XtermView.tsx';
 import { UsageStrip } from '../../../features/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
@@ -304,7 +309,7 @@ function ActivityRail({
   const { api, toast } = useApp();
   const now = tools.filter((t) => t.status === 'running' || t.status === 'pending');
   const recent = tools.slice(-40).reverse();
-  const files = changedFiles(tools);
+  const files = sessionChangedFiles(tools);
   const lastRevertible = [...tools].reverse().find((t) => t.changes?.some((c) => c.revertible && c.patch));
 
   const revert = async () => {
@@ -564,81 +569,4 @@ function useSessionTerminal(s: SessionSummary | null): TerminalInfo | null {
     if (id && t.sessionId === id) setTerm(t);
   });
   return term;
-}
-
-interface ChangedFile {
-  path: string;
-  additions: number;
-  deletions: number;
-  /** Created by Claude in this session (first change came from /dev/null). */
-  added: boolean;
-  /** Every change to it was reverted from here. */
-  reverted: boolean;
-}
-
-function changedFiles(tools: ToolCall[]): ChangedFile[] {
-  const by = new Map<string, ChangedFile>();
-  for (const t of tools) {
-    // Only edits that happened: a pending call's changes are a proposal awaiting approval.
-    if (t.status !== 'completed') continue;
-    for (const c of t.changes ?? []) {
-      const cur = by.get(c.path);
-      // A change with a patch that is no longer revertible was reverted (session.revertEdit).
-      const reverted = Boolean(c.patch) && !c.revertible;
-      by.set(c.path, {
-        path: c.path,
-        additions: (cur?.additions ?? 0) + (reverted ? 0 : c.additions),
-        deletions: (cur?.deletions ?? 0) + (reverted ? 0 : c.deletions),
-        added: cur ? cur.added : /^--- \/dev\/null$/m.test(c.patch ?? ''),
-        reverted: (cur ? cur.reverted : true) && reverted,
-      });
-    }
-  }
-  return [...by.values()];
-}
-
-function worktreeLabel(p: string): string {
-  const parts = p.split(/[\\/]/).filter(Boolean);
-  const i = parts.findIndex((x) => x.endsWith('.wt'));
-  return i >= 0 ? `wt/${parts.slice(i + 1).join('/')}` : 'main checkout';
-}
-
-function stateDot(s: SessionState): string {
-  return {
-    starting: 'run',
-    running: 'run',
-    waiting: 'wait',
-    idle: 'idle',
-    done: 'done',
-    error: 'err',
-    stopped: 'done',
-  }[s];
-}
-
-/**
- * A prompt the gate did not deliver (ARCHITECTURE §4.3): the registry records it as a system error
- * right after its user item. Nothing else shows it in native mode, where the terminal is the chat.
- * Other errors since the last prompt show too, without Send again.
- */
-function failedPrompt(items: ChatItem[]): { id: string; text: string; prompt?: string } | null {
-  let u = -1;
-  for (let i = items.length - 1; i >= 0; i--)
-    if (items[i]?.kind === 'user') {
-      u = i;
-      break;
-    }
-  const after = items[u + 1];
-  if (u >= 0 && after?.kind === 'system' && after.code === 'prompt-not-sent') {
-    const user = items[u] as Extract<ChatItem, { kind: 'user' }>;
-    return {
-      id: after.id,
-      text: after.text,
-      ...(user.delivery === 'not-sent' || user.images?.length ? {} : { prompt: user.text }),
-    };
-  }
-  for (let i = items.length - 1; i > u; i--) {
-    const it = items[i];
-    if (it?.kind === 'system' && it.level === 'error') return { id: it.id, text: it.text };
-  }
-  return null;
 }
