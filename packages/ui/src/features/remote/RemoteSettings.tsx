@@ -1,4 +1,4 @@
-import { APP_NAME, type PairedDevice } from '@aieditor/shared';
+import { APP_NAME, type PairedDevice, type RemoteProviderId } from '@aieditor/shared';
 import { useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { Dot } from '../../design/Dot.tsx';
@@ -12,7 +12,13 @@ import './remote.css';
  * st-remote + st-revoke: provider, reachability, the device list with revoke. Exported for W7's
  * Settings page ("Remote access & devices").
  */
-export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetup: () => void }) {
+export function RemoteSettings({
+  onPair,
+  onSetup,
+}: {
+  onPair: () => void;
+  onSetup: (provider?: RemoteProviderId) => void;
+}) {
   const { api, toast } = useApp();
   const s = useRemoteStatus();
   const devices = useDevices();
@@ -21,6 +27,7 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
 
   const [toggle] = useAction(async () => {
     if (on) await api.call('remote.disable', {});
+    else if (s.provider === 'tailscale' && s.state === 'error') onSetup('tailscale');
     else if (s.provider) await api.call('remote.enable', { provider: s.provider });
     else onSetup();
   });
@@ -72,13 +79,13 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
       {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
       <div
         className={`opt${s.provider === 'tailscale' ? ' on' : ''}`}
-        onClick={onSetup}
+        onClick={() => onSetup('tailscale')}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
           e.preventDefault();
-          onSetup();
+          onSetup('tailscale');
         }}
       >
         <span className={`radio${s.provider === 'tailscale' ? ' on' : ''}`} />
@@ -93,13 +100,13 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
       {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
       <div
         className={`opt${s.provider === 'cloudflare' ? ' on' : ''}`}
-        onClick={onSetup}
+        onClick={() => onSetup('cloudflare')}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
           e.preventDefault();
-          onSetup();
+          onSetup('cloudflare');
         }}
       >
         <span className={`radio${s.provider === 'cloudflare' ? ' on' : ''}`} />

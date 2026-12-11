@@ -1,3 +1,4 @@
+import type { RemoteProviderId } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
 import { IconButton } from '../../design/controls.tsx';
 import { Modal } from '../../design/Modal.tsx';
@@ -20,8 +21,16 @@ export function openRemote(view: RemoteView = 'settings'): void {
  */
 export function RemoteOverlay() {
   const [view, setView] = useState<RemoteView | null>(null);
+  const [setupProvider, setSetupProvider] = useState<RemoteProviderId>();
+  const setup = (provider?: RemoteProviderId) => {
+    setSetupProvider(provider);
+    setView('setup');
+  };
   useEffect(() => {
-    const on = (e: Event) => setView((e as CustomEvent<RemoteView>).detail);
+    const on = (e: Event) => {
+      setSetupProvider(undefined);
+      setView((e as CustomEvent<RemoteView>).detail);
+    };
     window.addEventListener(EVT, on);
     return () => window.removeEventListener(EVT, on);
   }, []);
@@ -44,11 +53,14 @@ export function RemoteOverlay() {
       onClose={() => setView(null)}
       testId="remote-overlay"
     >
-      {view === 'settings' && (
-        <RemoteSettings onPair={() => setView('pair')} onSetup={() => setView('setup')} />
-      )}
+      {view === 'settings' && <RemoteSettings onPair={() => setView('pair')} onSetup={setup} />}
       {view === 'setup' && (
-        <RemoteSetup onDone={() => setView('settings')} onSkip={() => setView('settings')} />
+        <RemoteSetup
+          initialProvider={setupProvider}
+          onDone={() => setView('settings')}
+          onSkip={() => setView('settings')}
+          onPair={() => setView('pair')}
+        />
       )}
       {view === 'pair' && <PairPanel />}
     </Modal>

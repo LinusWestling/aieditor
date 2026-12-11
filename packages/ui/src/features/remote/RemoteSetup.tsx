@@ -1,12 +1,19 @@
 import { APP_NAME, type RemoteProviderId, type RemoteSetupStep } from '@aieditor/shared';
 import { useState } from 'react';
 import { useAction } from '../../api/action.ts';
+import { ChoiceRow } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { useProviders, useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
+import {
+  type RemoteChoice,
+  TAILSCALE_DNS_URL,
+  TAILSCALE_DOWNLOAD_URL,
+  TAILSCALE_PHONE_SETUP,
+  tailscaleConsentUrl,
+  tailscaleSetupCheck,
+} from './logic.ts';
 import './remote.css';
-
-type Choice = RemoteProviderId | 'none';
 
 function Ck({ state, children }: { state: 'ok' | 'run' | 'todo' | 'bad'; children: React.ReactNode }) {
   return (
@@ -37,20 +44,20 @@ const CF_STEPS: Array<[RemoteSetupStep, string]> = [
 ];
 
 /**
- * ob-remote + ob-remote-cf: pick a provider; shows what was found on this computer. Never
- * installs anything: missing CLIs get a link-free, plain instruction. W7's onboarding mounts it.
- */
-/**
  * ob-remote / ob-remote-cf. `bare`: body only, for a host that renders its own title and
  * Back/Continue footer (onboarding); the provider actions (Turn on, Set up) stay in the body.
  */
 export function RemoteSetup({
   onDone,
   onSkip,
+  onPair,
+  initialProvider,
   bare = false,
 }: {
   onDone: () => void;
   onSkip?: () => void;
+  onPair?: () => void;
+  initialProvider?: RemoteProviderId;
   bare?: boolean;
 }) {
   const { api } = useApp();
@@ -58,14 +65,14 @@ export function RemoteSetup({
   const providers = useProviders();
   const ts = providers.info.tailscale;
   const cf = providers.info.cloudflare;
-  // Until the person picks, follow what is on this computer: a ready Tailscale, else "Not now".
-  const [picked, setChoice] = useState<Choice | null>(null);
-  const choice: Choice = picked ?? status.provider ?? (ts?.ready && ts.httpsReady ? 'tailscale' : 'none');
+  const [picked, setChoice] = useState<RemoteChoice | undefined>(initialProvider);
+  const choice = picked ?? status.provider ?? (ts?.installed ? 'tailscale' : 'none');
+  const tsCheck = tailscaleSetupCheck(ts, providers.loading, !!providers.error);
   const [cfView, setCfView] = useState(false);
   const [host, setHost] = useState('');
   const [email, setEmail] = useState('');
 
-  const [enable] = useAction(async (provider: RemoteProviderId) => {
+  const [enable, enabling] = useAction(async (provider: RemoteProviderId) => {
     await api.call('remote.enable', {
       provider,
       ...(provider === 'cloudflare'
@@ -74,6 +81,7 @@ export function RemoteSetup({
     });
   });
 
+  const tsConsentUrl = status.provider === 'tailscale' ? tailscaleConsentUrl(status.actionUrl) : undefined;
   const tsOn = status.provider === 'tailscale' && status.state === 'on';
   const cfOn = status.provider === 'cloudflare' && status.state === 'on';
   const starting = status.state === 'starting';
@@ -185,171 +193,123 @@ export function RemoteSetup({
         </div>
       )}
       <div className="stack rsetup" role="radiogroup" aria-label="How your phone reaches this computer">
-        {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
-        <div
-          className={`opt${choice === 'tailscale' ? ' on' : ''}`}
+        <ChoiceRow
+          on={choice === 'tailscale'}
           onClick={() => setChoice('tailscale')}
-          role="radio"
-          aria-checked={choice === 'tailscale'}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            setChoice('tailscale');
-          }}
-        >
-          <span className={`radio${choice === 'tailscale' ? ' on' : ''}`} />
-          <div className="grow stack">
-            <div className="row">
-              <b>Tailscale</b>
-              <span className="chip">no domain needed</span>
-            </div>
-            <div className="t3 sm">
-              Private network. Install Tailscale on this computer and on your phone.
-            </div>
-            {providers.loading && !ts ? (
-              <Ck state="run">Looking for Tailscale…</Ck>
-            ) : !ts?.installed ? (
-              <>
-                <Ck state="bad">Tailscale is not installed on this computer</Ck>
-                <div className="t3 xs">
-                  Install it from tailscale.com (the standalone app is recommended on macOS), sign in, then{' '}
-                  <button type="button" className="btn sm ghost" onClick={providers.reload}>
-                    check again
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Ck state={ts.ready ? 'ok' : 'bad'}>
-                  {ts.ready ? (
-                    <>
-                      Tailscale running · <span className="mono">{ts.hostname}</span>
-                    </>
-                  ) : (
-                    (ts.problem ?? 'Tailscale is not running')
-                  )}
-                </Ck>
-                <Ck state={ts.httpsReady ? 'ok' : 'todo'}>
-                  HTTPS certificate {ts.httpsReady ? 'ready' : 'not enabled'} (needed for the installed app
-                  and push)
-                </Ck>
-              </>
-            )}
-            <div className="t3 xs">
-              HTTPS certificates publish this machine and tailnet name in public Certificate Transparency
-              logs.
-            </div>
-            {status.provider === 'tailscale' && status.state === 'error' && (
-              <div className="chip bad">{status.error}</div>
-            )}
-            {status.provider === 'tailscale' && status.actionUrl && (
-              <div className="chip warn">
-                Allow Serve in the Tailscale admin console:{' '}
-                <span className="mono xs ell">{status.actionUrl}</span>
-              </div>
-            )}
-          </div>
-        </div>
-        {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
-        <div
-          className={`opt${choice === 'cloudflare' ? ' on' : ''}`}
+          label="Tailscale"
+          description="Private network · no domain needed"
+        />
+        <ChoiceRow
+          on={choice === 'cloudflare'}
           onClick={() => setChoice('cloudflare')}
-          role="radio"
-          aria-checked={choice === 'cloudflare'}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            setChoice('cloudflare');
-          }}
-        >
-          <span className={`radio${choice === 'cloudflare' ? ' on' : ''}`} />
-          <div className="grow">
-            <div className="row">
-              <b>Cloudflare Tunnel + Access</b>
-              <span className="chip">your own domain</span>
-            </div>
-            <div className="t3 sm">
-              Any browser, no VPN app. Internet-facing, protected by an Access policy for your email.
-            </div>
-          </div>
-        </div>
-        {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
-        <div
-          className={`opt${choice === 'none' ? ' on' : ''}`}
-          onClick={() => setChoice('none')}
-          role="radio"
-          aria-checked={choice === 'none'}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            setChoice('none');
-          }}
-        >
-          <span className={`radio${choice === 'none' ? ' on' : ''}`} />
-          <div className="grow">
-            <b>Not now</b>
-            <div className="t3 sm">Desktop only. Turn it on later in Settings.</div>
-          </div>
-        </div>
+          label="Cloudflare Tunnel + Access"
+          description="Needs a Cloudflare domain and an Access policy for your email."
+        />
+        <ChoiceRow on={choice === 'none'} onClick={() => setChoice('none')} label="Not now" />
       </div>
-      {bare ? (
-        <div className="row end">
-          {choice === 'tailscale' && tsOn ? (
-            <span className="chip ok">Remote access is on</span>
-          ) : choice === 'tailscale' ? (
-            // Nothing to turn on until Tailscale is there; the card above says what to install.
-            ts?.installed && (
-              <button
-                type="button"
-                className="btn pri"
-                disabled={!ts.ready || !ts.httpsReady || starting}
-                onClick={() => void enable('tailscale')}
-                data-testid="remote-enable-ts"
-              >
-                {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
-              </button>
-            )
-          ) : choice === 'cloudflare' ? (
-            <button type="button" className="btn pri" onClick={() => setCfView(true)}>
-              Set up Cloudflare…
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="ft">
-          {onSkip && (
-            <button type="button" className="btn lg ghost" onClick={onSkip}>
-              Back
-            </button>
+      {choice === 'tailscale' && (
+        <div className="card pad stack">
+          {ts?.ready && ts.hostname && (
+            <Ck state="ok">
+              Tailscale running · <span className="mono">{ts.hostname}</span>
+            </Ck>
           )}
-          {choice === 'tailscale' && tsOn ? (
-            <button type="button" className="btn pri lg" onClick={onDone}>
-              Continue
-            </button>
-          ) : choice === 'tailscale' ? (
-            <button
-              type="button"
-              className="btn pri lg"
-              disabled={!ts?.ready || !ts.httpsReady || starting}
-              onClick={() => void enable('tailscale')}
-              data-testid="remote-enable-ts"
-            >
-              {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on'}
-            </button>
-          ) : choice === 'cloudflare' ? (
-            <button type="button" className="btn pri lg" onClick={() => setCfView(true)}>
-              Continue
-            </button>
-          ) : (
-            <button type="button" className="btn pri lg" onClick={onSkip ?? onDone}>
-              Continue
-            </button>
+          {tsCheck === 'checking' && <Ck state="run">Checking Tailscale…</Ck>}
+          {tsCheck === 'error' && <Ck state="bad">Could not check Tailscale</Ck>}
+          {tsCheck === 'install' && (
+            <>
+              <Ck state="bad">Tailscale is not installed on this computer</Ck>
+              <div className="t2 sm">Install Tailscale on this computer, then open it and sign in.</div>
+            </>
+          )}
+          {tsCheck === 'connect' && (
+            <Ck state="bad">{ts?.problem ?? 'Open Tailscale on this computer and connect.'}</Ck>
+          )}
+          {tsCheck === 'https' && (
+            <>
+              <Ck state="todo">HTTPS certificates are off</Ck>
+              <div className="t2 sm">
+                In Tailscale DNS settings, turn on MagicDNS if needed. Under <b>HTTPS Certificates</b>, choose{' '}
+                <b>Enable HTTPS</b> and acknowledge that the computer and Tailscale network names will appear
+                in public certificate logs.
+              </div>
+            </>
+          )}
+          {tsCheck === 'ready' && <Ck state="ok">HTTPS certificates enabled</Ck>}
+          {tsOn && <div className="t2 sm">{TAILSCALE_PHONE_SETUP}</div>}
+          {status.provider === 'tailscale' &&
+            status.state === 'error' &&
+            !['https', 'connect', 'install'].includes(tsCheck) && (
+              <div className="chip bad wrap">{status.error}</div>
+            )}
+          {tsConsentUrl && (
+            <div>
+              <a className="btn pri sm" href={tsConsentUrl} target="_blank" rel="noopener noreferrer">
+                Allow Serve in Tailscale
+              </a>
+            </div>
+          )}
+          {tsCheck !== 'ready' && (
+            <div className="row gap-2">
+              {(tsCheck === 'install' || tsCheck === 'https') && (
+                <a
+                  className="btn pri sm"
+                  href={tsCheck === 'install' ? TAILSCALE_DOWNLOAD_URL : TAILSCALE_DNS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {tsCheck === 'install' ? 'Download Tailscale' : 'Open Tailscale DNS settings'}
+                </a>
+              )}
+              {tsCheck !== 'checking' && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={providers.reload}
+                  disabled={providers.loading}
+                >
+                  {providers.loading ? 'Checking…' : 'Check again'}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
+      <div className={bare ? 'row end' : 'ft'}>
+        {!bare && onSkip && (
+          <button type="button" className="btn lg ghost" onClick={onSkip}>
+            Back
+          </button>
+        )}
+        {choice === 'tailscale' && tsOn ? (
+          onPair || !bare ? (
+            <button type="button" className="btn pri lg" onClick={onPair ?? onDone}>
+              {onPair ? 'Pair your phone' : 'Continue'}
+            </button>
+          ) : (
+            <span className="chip ok">Remote access is on</span>
+          )
+        ) : choice === 'tailscale' &&
+          (tsCheck === 'ready' || (starting && status.provider === 'tailscale')) ? (
+          <button
+            type="button"
+            className={bare ? 'btn pri' : 'btn pri lg'}
+            disabled={starting || enabling}
+            onClick={() => void enable('tailscale')}
+            data-testid="remote-enable-ts"
+          >
+            {starting && status.provider === 'tailscale' ? 'Starting…' : 'Turn on Tailscale'}
+          </button>
+        ) : choice === 'cloudflare' ? (
+          <button type="button" className={bare ? 'btn pri' : 'btn pri lg'} onClick={() => setCfView(true)}>
+            Set up Cloudflare…
+          </button>
+        ) : choice === 'none' && !bare ? (
+          <button type="button" className="btn pri lg" onClick={onSkip ?? onDone}>
+            Continue
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

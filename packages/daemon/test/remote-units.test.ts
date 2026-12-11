@@ -21,6 +21,7 @@ import { CT_WARNING, TailscaleProvider } from '../src/modules/remote/tailscale.t
 import { encryptPayload, loadOrCreateVapid, vapidJwt, WebPushSender } from '../src/modules/remote/webpush.ts';
 import { WORDS } from '../src/modules/remote/words.ts';
 import { HelloLimiter } from '../src/server/auth.ts';
+import { eventually } from './support/eventually.ts';
 import { tempDir } from './support/tmp.ts';
 
 const log = createLogger('test', true);
@@ -388,13 +389,14 @@ describe('tailscale provider (fake CLI)', () => {
 
   it('surfaces the consent URL and a crash after start', async () => {
     const script = tailscaleScript();
-    script.onSpawn = (c) =>
+    script.onSpawn = (c) => {
       c.emit(
         'Serve is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/serve?node=abc',
       );
+      c.emit('Available within your tailnet');
+    };
     const run = new FakeRunner(script);
     const p = new TailscaleProvider(run);
-    p.readyTimeoutMs = 20;
     const urls: Array<string | undefined> = [];
     let failure = '';
     await p.start({
@@ -411,21 +413,69 @@ describe('tailscale provider (fake CLI)', () => {
     expect(failure).toMatch(/backend stopped/);
   });
 
-  it('refuses to start when HTTPS is off', async () => {
+  it('explains how to retry when another Serve session already owns the app port', async () => {
     const script = tailscaleScript();
+    script.onSpawn = (child) => {
+      child.emit('sending serve config: updating config: listener already exists for port 443');
+      child.exit(1);
+    };
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner);
+    await expect(
+      provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
+    ).rejects.toThrow('Stop the existing Serve session, then try turning on remote access again');
+    expect(runner.alive()).toEqual([]);
+  });
+
+  it('stops the foreground Serve process even before it reports readiness', async () => {
+    const script = tailscaleScript();
+    script.onSpawn = noop;
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner);
+    const started = provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop });
+    const rejected = expect(started).rejects.toThrow();
+    await eventually(() => runner.alive().length > 0);
+    await provider.stop();
+    await rejected;
+    expect(runner.alive()).toEqual([]);
+  });
+
+  it('keeps the admin link when Serve is still waiting for consent at timeout', async () => {
+    const url = 'https://login.tailscale.com/f/serve?node=abc';
+    const script = tailscaleScript();
+    script.onSpawn = (c) => c.emit(`Serve is not enabled on your tailnet. To enable, visit: ${url}`);
+    const run = new FakeRunner(script);
+    const p = new TailscaleProvider(run);
+    p.readyTimeoutMs = 20;
+    await expect(
+      p.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
+    ).rejects.toMatchObject({ actionUrl: url });
+    expect(run.alive()).toEqual([]);
+  });
+
+  it('waits for HTTPS to be enabled in the admin console before starting Serve', async () => {
+    const script = tailscaleScript();
+    let httpsEnabled = false;
     script.exec = () => ({
       code: 0,
       stdout: JSON.stringify({
         BackendState: 'Running',
         Self: { DNSName: 'a.b.ts.net.' },
-        CertDomains: null,
+        CertDomains: httpsEnabled ? ['a.b.ts.net'] : null,
       }),
       stderr: '',
     });
-    const p = new TailscaleProvider(new FakeRunner(script));
-    const info = await p.detect();
-    expect(info).toMatchObject({ ready: true, httpsReady: false });
-    expect(info.problem).toMatch(/HTTPS/);
+    const run = new FakeRunner(script);
+    const p = new TailscaleProvider(run);
+    const opts = { appPort: 4871, previewPort: null, onStep: noop, onFailure: noop };
+    expect(await p.detect()).toMatchObject({ ready: true, httpsReady: false });
+    await expect(p.start(opts)).rejects.toThrow(/HTTPS certificates in the Tailscale admin console/);
+    expect(run.children).toHaveLength(0);
+
+    httpsEnabled = true;
+    expect(await p.detect()).toMatchObject({ ready: true, httpsReady: true });
+    await expect(p.start(opts)).resolves.toMatchObject({ appUrl: 'https://a.b.ts.net' });
+    await p.stop();
   });
 });
 

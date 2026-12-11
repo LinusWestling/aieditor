@@ -39,6 +39,8 @@ export class TailscaleProvider implements RemoteProvider {
   #bin: string | null = null;
   #app: ChildHandle | null = null;
   #preview: ChildHandle | null = null;
+  #starting = new Set<ChildHandle>();
+  #generation = 0;
   #hostname: string | null = null;
   #stopping = false;
   #onFailure: (e: string) => void = () => {};
@@ -91,13 +93,17 @@ export class TailscaleProvider implements RemoteProvider {
   }
 
   async start(opts: StartOptions): Promise<Started> {
+    const generation = this.#generation;
     this.#stopping = false;
     this.#onFailure = opts.onFailure;
     opts.onStep('detect');
     const info = await this.detect();
+    if (generation !== this.#generation) throw new ProviderError('Tailscale setup was stopped');
     if (!info.installed || !info.command)
       throw new ProviderError('Tailscale is not installed on this computer');
-    if (!info.ready || !info.hostname) throw new ProviderError(info.problem ?? 'Tailscale is not running');
+    if (!info.ready) throw new ProviderError(info.problem ?? 'Tailscale is not running');
+    if (!info.httpsReady) throw new ProviderError(info.problem ?? 'Enable HTTPS in Tailscale DNS settings');
+    if (!info.hostname) throw new ProviderError('Tailscale did not report a DNS name. Check MagicDNS.');
     this.#hostname = info.hostname;
     opts.onStep('serve');
     this.#app = await this.#serve(info.command, APP_HTTPS_PORT, opts.appPort, opts.onStep);
@@ -108,21 +114,23 @@ export class TailscaleProvider implements RemoteProvider {
   }
 
   async setPreviewPort(port: number | null): Promise<string | null> {
+    const generation = this.#generation;
     const prev = this.#preview;
     this.#preview = null;
     await prev?.stop();
     const bin = await this.#binary();
-    if (!port || !bin || !this.#hostname || !this.#app) return null;
+    if (generation !== this.#generation || !port || !bin || !this.#hostname || !this.#app) return null;
     this.#preview = await this.#serve(bin, PREVIEW_HTTPS_PORT, port, () => {});
     return `https://${this.#hostname}:${PREVIEW_HTTPS_PORT}`;
   }
 
   async stop(): Promise<void> {
+    this.#generation += 1;
     this.#stopping = true;
-    const kids = [this.#app, this.#preview];
+    const kids = new Set([this.#app, this.#preview, ...this.#starting]);
     this.#app = null;
     this.#preview = null;
-    await Promise.all(kids.map((k) => k?.stop()));
+    await Promise.all(Array.from(kids, (child) => child?.stop()));
   }
 
   /** `tailscale serve --https=<port> http://127.0.0.1:<target>`: foreground, ends with the process. */
@@ -133,25 +141,43 @@ export class TailscaleProvider implements RemoteProvider {
     onStep: StartOptions['onStep'],
   ): Promise<ChildHandle> {
     const child = this.#run.spawn(bin, ['serve', `--https=${httpsPort}`, `http://127.0.0.1:${target}`]);
+    this.#starting.add(child);
     const tail: string[] = [];
     return new Promise((resolve, reject) => {
       let settled = false;
+      let consentUrl: string | undefined;
       const done = (err?: ProviderError) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        this.#starting.delete(child);
         if (err) {
           void child.stop();
           reject(err);
         } else resolve(child);
       };
-      // No "ready" line within the timeout but still alive: serve is up (output differs by version).
-      const timer = setTimeout(() => done(), this.readyTimeoutMs);
+      // Older versions may be quiet when ready, but a consent prompt still requires an admin.
+      const timer = setTimeout(() => {
+        done(
+          consentUrl ? new ProviderError('Allow Serve in Tailscale, then try again.', consentUrl) : undefined,
+        );
+      }, this.readyTimeoutMs);
       child.onLine((line) => {
         tail.push(line);
         if (tail.length > 20) tail.shift();
+        if (/listener already exists for port 443\b/i.test(line)) {
+          done(
+            new ProviderError(
+              'Tailscale Serve is already using HTTPS port 443. Stop the existing Serve session, then try turning on remote access again.',
+            ),
+          );
+          return;
+        }
         const consent = firstUrl(line, /(^|\.)tailscale\.com$/);
-        if (consent) onStep('serve', consent); // "Serve is not enabled on your tailnet. To enable, visit: …"
+        if (consent) {
+          consentUrl = consent;
+          onStep('serve', consent);
+        }
         if (/available (within|on) your tailnet|proxy http/i.test(line)) done();
         if (/operator|access denied|permission denied/i.test(line))
           done(
@@ -160,7 +186,9 @@ export class TailscaleProvider implements RemoteProvider {
       });
       child.onExit((code) => {
         if (!settled)
-          return done(new ProviderError(plain(tail.join('\n')) || `tailscale serve exited (${code})`));
+          return done(
+            new ProviderError(plain(tail.join('\n')) || `tailscale serve exited (${code})`, consentUrl),
+          );
         if (!this.#stopping && (child === this.#app || child === this.#preview))
           this.#onFailure(plain(tail.slice(-3).join(' ')) || 'tailscale serve stopped');
       });
