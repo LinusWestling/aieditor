@@ -2,6 +2,7 @@
 
 exports[`electron-builder config > matches the snapshot for each platform (fixed fake name, no env) 1`] = `
 {
+  "afterSign": "../../scripts/package/after-sign.mjs",
   "appId": "test.snapshot.desktop",
   "appImage": {
     "artifactName": "\${productName}-\${version}-\${arch}.\${ext}",

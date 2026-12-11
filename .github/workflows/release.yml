@@ -108,5 +108,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag "${prerelease[@]}"
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag --latest=false "${prerelease[@]}"
           fi
+          # "Latest" is what the in-app updater reads: always the highest version, whichever build finished last.
+          highest="$(gh release list --exclude-pre-releases --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          [ -n "$highest" ] && gh release edit "$highest" --latest
