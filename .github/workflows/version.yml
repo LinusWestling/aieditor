@@ -41,8 +41,12 @@ jobs:
             echo "Already tagged: $(git tag --points-at "$GITHUB_SHA" | tr '\n' ' ')"
             exit 0
           fi
-          export PR_BODY="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""')"
-          echo "version=$(node scripts/release/next-version.mjs)" >> "$GITHUB_OUTPUT"
+          # Separate steps so a failure fails the job (a failing $(…) inside echo would not).
+          PR_BODY="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""')"
+          export PR_BODY
+          version="$(node scripts/version/next-version.mjs)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: '$version'"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Tag and release
         if: steps.pick.outputs.version != ''
