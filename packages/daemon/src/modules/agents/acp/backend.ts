@@ -99,6 +99,9 @@ export class AcpBackend implements AgentBackend {
   readonly profile: AcpProfile;
   readonly modelSwitch = true;
   readonly effortSwitch = true;
+  get modes() {
+    return this.profile.modes;
+  }
   #deps: AcpDeps;
   /** Effort levels the agent advertised in its last session/new (probe or live session). */
   #effortInfo: EffortInfo | undefined;

@@ -47,6 +47,33 @@ afterEach(() => {
 });
 
 describe('session lifecycle: starts racing shutdown, archive and close', () => {
+  it('creates a selected-backend session and records its prompt without waiting for a CLI probe', async () => {
+    const { reg, fb, create } = await rig();
+    const originalProbe = fb.backend.probe.bind(fb.backend);
+    let unblockProbe!: () => void;
+    const probeGate = new Promise<void>((resolve) => {
+      unblockProbe = resolve;
+    });
+    const probe = vi.spyOn(fb.backend, 'probe').mockImplementation(async () => {
+      await probeGate;
+      return originalProbe();
+    });
+
+    const creating = create('hello');
+    const outcome = await Promise.race([
+      creating,
+      new Promise<'waiting for probe'>((resolve) => setTimeout(() => resolve('waiting for probe'), 100)),
+    ]);
+    unblockProbe();
+    const s = await creating;
+
+    expect(outcome).not.toBe('waiting for probe');
+    expect(probe).not.toHaveBeenCalled();
+    expect(reg.items(s.id)[0]).toMatchObject({ kind: 'user', text: 'hello' });
+    await eventually(() => fb.lives[0]?.prompts.length === 1);
+    await reg.stopAll();
+  });
+
   it('stopAll waits for a start under way, closes its CLI once and refuses new sessions', async () => {
     const { reg, fb, create } = await rig();
     const start = fb.hold();

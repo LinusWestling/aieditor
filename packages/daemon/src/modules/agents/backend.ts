@@ -5,6 +5,7 @@ import type {
   ChatItem,
   ExternalSession,
   ModelOption,
+  ModeMapping,
   PendingRelaunch,
   PermissionRequest,
   SessionState,
@@ -21,6 +22,8 @@ import type {
  */
 export interface AgentBackend {
   readonly id: BackendId;
+  /** App-mode mappings known without launching the CLI (used to validate session.create synchronously). */
+  readonly modes: ModeMapping[];
   /** Detect the CLI, its version and login state. Must not trigger a login. */
   probe(): Promise<AgentBackendInfo>;
   start(opts: BackendStartOptions, sink: BackendSink): Promise<BackendSession>;

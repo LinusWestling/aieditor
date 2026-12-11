@@ -1063,6 +1063,7 @@ function stubBackend(
   const effort: EffortInfo | undefined = o.efforts ? { efforts: o.efforts } : undefined;
   return {
     id,
+    modes: [],
     probe: async () => ({
       backend: id,
       provider,

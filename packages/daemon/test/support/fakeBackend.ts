@@ -35,6 +35,7 @@ export function fakeBackend(reply?: Reply) {
   let gate: { release: () => void; fail: (e: Error) => void } | undefined;
   const backend: AgentBackend = {
     id: 'codex-acp',
+    modes: [],
     probe: async () => ({
       backend: 'codex-acp',
       provider: 'codex',

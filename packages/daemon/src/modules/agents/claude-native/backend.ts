@@ -62,6 +62,7 @@ export class ClaudeNativeBackend implements AgentBackend {
   /** Restart with `--resume --effort <level>` (NativeSession.setEffort). */
   readonly effortSwitch = true;
   readonly id = 'claude-native' as const;
+  readonly modes = CLAUDE_NATIVE_MODES;
   readonly #o: ClaudeNativeOptions;
   readonly #sessions = new Map<string, NativeSession>();
   #relay: Promise<string> | null = null;

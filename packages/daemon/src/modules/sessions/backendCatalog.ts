@@ -184,11 +184,10 @@ export class BackendCatalog {
     const backendId = req.backend ?? (await this.#pickBackend(req.provider));
     if (BACKEND_PROVIDER[backendId] !== req.provider)
       fail('bad_request', 'backend does not belong to provider');
-    if (!this.#backends.get(backendId))
-      return fail('unsupported', `backend ${backendId} is not available yet`);
+    const backend = this.#backends.get(backendId);
+    if (!backend) return fail('unsupported', `backend ${backendId} is not available yet`);
     const mode = req.mode ?? resolveDefaultMode(settings, backendId);
-    const info = await this.info(backendId);
-    const row = info?.modes.find((m) => m.mode === mode);
+    const row = backend.modes.find((m) => m.mode === mode);
     if (row && row.native === null) fail('unsupported', row.note ?? `${backendId} has no ${mode} mode`);
     // An effort the agent never offered is refused up front; the settings default is only a preference.
     const levels = await this.effortLevels(backendId);

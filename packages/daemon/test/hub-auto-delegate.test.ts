@@ -29,6 +29,7 @@ describe('hub.autoDelegate.set', () => {
     cleanups.push(() => sessions.stopAll());
     sessions.registerBackend({
       id: 'codex-acp',
+      modes: [],
       probe: async () => ({
         backend: 'codex-acp',
         provider: 'codex',
