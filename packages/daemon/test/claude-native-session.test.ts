@@ -547,29 +547,54 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
     });
   });
 
-  it('AskUserQuestion is left to the terminal and blocks the gate until PostToolUse', async () => {
+  it('AskUserQuestion: a question card answered with updatedInput.answers; the gate waits for PostToolUse', async () => {
     const r = await rig();
     await start(r.session);
+    const input = {
+      questions: [
+        {
+          question: 'Which station?',
+          header: 'Station',
+          options: [
+            { label: 'Boston', description: 'The city gauge' },
+            { label: 'Light', description: 'Offshore' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    };
     await r.session.onHook(
       {
         hook_event_name: 'PreToolUse',
         tool_name: 'AskUserQuestion',
-        tool_input: { q: 1 },
+        tool_input: input,
         tool_use_id: 'toolu_q',
       },
       signal(),
     );
-    expect(
-      await r.session.onHook(
-        { hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { q: 1 } },
-        signal(),
-      ),
-    ).toEqual({});
-    expect(r.sinkLog.permissions).toEqual([]);
+    const reply = r.session.onHook(
+      { hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: input },
+      signal(),
+    );
+    await until(() => r.sinkLog.permissions.length === 1);
+    const card = r.sinkLog.permissions[0] as { id: string };
+    expect(card).toMatchObject({
+      kind: 'question',
+      title: 'Which station?',
+      toolCallId: 'toolu_q',
+      questions: [{ question: 'Which station?', header: 'Station', multiSelect: false }],
+    });
     // Mid-turn the prompt waits for the turn to end; nothing is typed over the question.
     let settled = false;
     const sent = r.session.prompt('hi', 'device').finally(() => {
       settled = true;
+    });
+    await r.session.respond(card.id, 'allow_once', { 'Which station?': 'Light' });
+    expect(await reply).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'allow', updatedInput: { ...input, answers: { 'Which station?': 'Light' } } },
+      },
     });
     await new Promise((res) => setTimeout(res, 400));
     expect(settled).toBe(false);
@@ -578,11 +603,17 @@ describe('approvals go through the hook reply, never keystrokes (rule 8)', () =>
       {
         hook_event_name: 'PostToolUse',
         tool_name: 'AskUserQuestion',
-        tool_input: { q: 1 },
+        tool_input: { ...input, answers: { 'Which station?': 'Light' } },
         tool_use_id: 'toolu_q',
+        tool_response: { ...input, answers: { 'Which station?': 'Light' } },
       },
       signal(),
     );
+    expect(r.sinkLog.tools.at(-1)).toMatchObject({
+      id: 'toolu_q',
+      status: 'completed',
+      output: 'Station → Light',
+    });
     await r.session.onHook({ hook_event_name: 'Stop' }, signal());
     await sent;
   });

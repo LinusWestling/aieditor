@@ -1,13 +1,46 @@
 import type { BackendId, ProviderId } from './agents.ts';
 
 /** Permission requests from ACP `session/request_permission`, Claude `PermissionRequest` hooks, or hub spawns. */
-export type PermissionKind = 'shell' | 'network' | 'outside-repo' | 'edit' | 'mcp' | 'spawn' | 'other';
+export type PermissionKind =
+  | 'shell'
+  | 'network'
+  | 'outside-repo'
+  | 'edit'
+  | 'mcp'
+  | 'spawn'
+  /** Claude's AskUserQuestion: `questions` is set, answered with `permission.answer`. */
+  | 'question'
+  | 'other';
 
 export interface PermissionOption {
   id: string;
   kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
   label: string;
 }
+
+/** One choice of an AskUserQuestion question. */
+export interface AskQuestionOption {
+  label: string;
+  description?: string;
+}
+
+/**
+ * One question of Claude Code's AskUserQuestion tool (1-4 per call). The CLI adds a free-text
+ * "Other" choice itself; it is not in `options`.
+ */
+export interface AskQuestion {
+  question: string;
+  /** Short chip label (max ~12 chars), e.g. "Auth method". */
+  header?: string;
+  options: AskQuestionOption[];
+  multiSelect: boolean;
+}
+
+/**
+ * Answers to an AskUserQuestion request, keyed by the full question text. Single select: the chosen
+ * label or the user's own text; multi-select: the labels (and own text) joined with ", " (Claude Code's format).
+ */
+export type QuestionAnswers = Record<string, string>;
 
 export interface PermissionRequest {
   id: string;
@@ -19,6 +52,8 @@ export interface PermissionRequest {
   kind: PermissionKind;
   detail: { command?: string; cwd?: string; url?: string; paths?: string[]; tool?: string };
   options: PermissionOption[];
+  /** AskUserQuestion (kind `question`): the questions to answer. Submit with `permission.answer`; a reject option skips them. */
+  questions?: AskQuestion[];
   source: 'acp' | 'claude-hook' | 'hub';
   createdAt: string;
 }

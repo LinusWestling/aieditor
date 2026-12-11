@@ -9,6 +9,7 @@ import {
   type ModelOption,
   type PermissionRequest,
   PROVIDERS,
+  type QuestionAnswers,
   type SessionState,
   type SessionSummary,
   type ToolCall,
@@ -697,6 +698,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     optionId: string,
     by: PromptSource | 'agent',
     note = false,
+    answers?: QuestionAnswers,
   ): Promise<void> {
     const p = this.#approvals.open(requestId, optionId);
     // Answer goes to the backend that owns the session (sub-agents: their root's backend).
@@ -706,13 +708,20 @@ export class LiveSessionRegistry implements SessionRegistry {
       this.#approvals.drop(requestId);
       return fail('conflict', 'the agent is no longer running');
     }
-    await owner.live.respond(requestId, optionId);
+    await owner.live.respond(requestId, optionId, answers);
     this.#approvals.answered(p, optionId, by);
     const opt = p.options.find((o) => o.id === optionId);
     const asker = this.#entry(p.sessionId);
-    if (opt?.kind.startsWith('reject')) {
+    const who = PROVIDERS[asker.summary.provider].label;
+    if (p.questions && opt?.kind.startsWith('reject')) {
+      this.#system(
+        asker,
+        'info',
+        `You skipped ${who}’s ${p.questions.length > 1 ? 'questions' : 'question'}`,
+        'denied',
+      );
+    } else if (opt?.kind.startsWith('reject')) {
       // The denial is part of the conversation: say what was denied and whether a note is expected.
-      const who = PROVIDERS[asker.summary.provider].label;
       this.#system(
         asker,
         'info',
@@ -732,6 +741,14 @@ export class LiveSessionRegistry implements SessionRegistry {
         statusLine: opt.kind.startsWith('reject') ? 'denied · continuing' : 'working',
       });
     }
+  }
+
+  async answerQuestion(requestId: string, answers: QuestionAnswers, by: PromptSource): Promise<void> {
+    const p = this.#approvals.list().find((r) => r.id === requestId);
+    if (!p) return fail('not_found', 'this request was already answered');
+    const submit = p.questions ? p.options.find((o) => o.kind === 'allow_once') : undefined;
+    if (!submit) return fail('bad_request', 'not a question');
+    await this.respondPermission(requestId, submit.id, by, false, answers);
   }
 
   /* ---------------- revert (ag-revert) ---------------- */

@@ -119,6 +119,8 @@ async function rig(): Promise<Rig> {
     if (topic !== 'permission.requested') return;
     const p = data as PermissionRequest;
     r.asked.push(p);
+    // Questions need answers (permission.answer): the test answers them itself.
+    if (p.questions) return;
     const how = r.answer(p);
     if (how === 'hold') return;
     const opt = p.options.find((o) => o.kind === (how === 'allow' ? 'allow_once' : 'reject_once'));
@@ -188,6 +190,39 @@ describe('W3 × W0 claude-tui (real PTY)', () => {
     await r.reg.prompt(id, 'and the legend too', 'desktop');
     await turn(r, id, 2);
     expect(r.reg.items(id).filter((i) => i.kind === 'user')).toHaveLength(2);
+    expect(violations(r)).toEqual([]);
+  }, 60_000);
+
+  it('AskUserQuestion: a question card, answered from the app, completes the tool with that answer', async () => {
+    const r = await rig();
+    const id = await start(r, '#scenario:question', 'accept-edits');
+    await eventually(() => r.asked.some((p) => p.questions), { timeoutMs: 20_000, what: 'question card' });
+    const q = r.asked.find((p) => p.questions) as PermissionRequest;
+    expect(q).toMatchObject({
+      kind: 'question',
+      title: 'Which station should the chart use?',
+      questions: [
+        {
+          question: 'Which station should the chart use?',
+          header: 'Station',
+          options: [
+            { label: 'Boston, MA (8443970)', description: 'The harbor gauge in the city.' },
+            { label: 'Boston Light (8443725)', description: 'The lighthouse gauge offshore.' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    });
+    await r.reg.answerQuestion(
+      q.id,
+      { 'Which station should the chart use?': 'Boston Light (8443725)' },
+      'desktop',
+    );
+    await turn(r, id, 1);
+    const asked = tools(r.reg.items(id)).find((t) => t.title.startsWith('AskUserQuestion'));
+    expect(asked).toMatchObject({ status: 'completed', output: 'Station → Boston Light (8443725)' });
+    expect(r.reg.permissions(id)).toEqual([]);
+    expect(r.reg.items(id).at(-1)).toMatchObject({ kind: 'agent' });
     expect(violations(r)).toEqual([]);
   }, 60_000);
 

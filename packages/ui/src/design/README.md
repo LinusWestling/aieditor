@@ -27,6 +27,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `Sheet` | Sheet.tsx | Phone bottom sheet | `onClose`, `gap?`, `testId?` |
 | `Toggle` | controls.tsx | On/off switch (`role=switch`) | `on`, `onChange`, `label`, `size?: 's'`, `disabled?` |
 | `Checkbox` | controls.tsx | Wireframe checkbox (`.chk`) | `on`, `onChange`, `label`, `disabled?` |
+| `ChoiceRow` | controls.tsx | Selectable option row (`.choice`): radio or checkbox mark, label, description; the row is the button | `on`, `onClick`, `multi?`, `label`, `description?`, `trailing?`, `disabled?`, `testId?` |
 | `Segmented` | controls.tsx | One-of-n switch (`.seg`) | `value`, `options: {value, label, icon?, title?, testid?}[]`, `onChange`, `ariaLabel`, `size?` |
 | `IconButton` | controls.tsx | Icon-only button; `label` is required (aria-label + tooltip) | `icon`, `label`, `ghost?`, `size?: 's'`, `ref?`, button props |
 | `PanelHeader` | layout.tsx | Panel title row (`.ph`) with optional back button | `title`, `onBack?`, `backLabel?`, `actions?` |

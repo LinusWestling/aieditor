@@ -14,6 +14,7 @@ const HEAD: Record<PermissionRequest['kind'], string> = {
   edit: 'wants to edit files',
   mcp: 'wants to use a tool',
   spawn: 'wants to start a new session',
+  question: 'has a question',
   other: 'needs your permission',
 };
 

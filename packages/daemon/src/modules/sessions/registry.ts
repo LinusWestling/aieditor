@@ -8,6 +8,7 @@ import type {
   ModelOption,
   PermissionRequest,
   ProviderId,
+  QuestionAnswers,
   SessionOrigin,
   SessionState,
   SessionSummary,
@@ -90,7 +91,11 @@ export interface SessionRegistry {
     optionId: string,
     by: PromptSource | 'agent',
     note?: boolean,
+    /** A `questions` request's answers (permission.answer). */
+    answers?: QuestionAnswers,
   ): Promise<void>;
+  /** Submit the answers of a `questions` request (AskUserQuestion, permission.answer). */
+  answerQuestion(requestId: string, answers: QuestionAnswers, by: PromptSource): Promise<void>;
   /** Send or drop a message that never reached the agent (the turn was stopped first). */
   unsent(sessionId: string, itemId: string, action: 'send' | 'discard'): Promise<void>;
 

@@ -1,5 +1,13 @@
 import path from 'node:path';
-import type { FileChange, PermissionKind, PermissionOption, PlanEntry, ToolKind } from '@aieditor/shared';
+import type {
+  AskQuestion,
+  FileChange,
+  PermissionKind,
+  PermissionOption,
+  PlanEntry,
+  QuestionAnswers,
+  ToolKind,
+} from '@aieditor/shared';
 import { HUB_MCP_NAME } from '@aieditor/shared';
 import { isWithin } from '../../../core/paths.ts';
 
@@ -66,7 +74,9 @@ export function toolPath(input: Input): string | undefined {
  */
 export function toolTitle(name: string, input: Input, cwd: string, bare = false): string {
   const rel = (p: string) => (path.isAbsolute(p) && isWithin(cwd, p) ? path.relative(cwd, p) : p);
+  const asked = name === 'AskUserQuestion' ? askQuestions(input) : undefined;
   const arg =
+    (asked ? asked.map((q) => q.header ?? q.question).join(', ') : undefined) ??
     str(input.command) ??
     str(input.description) ??
     (toolPath(input) ? rel(toolPath(input) as string) : undefined) ??
@@ -187,6 +197,62 @@ export function permissionOptions(hasSuggestions: boolean): PermissionOption[] {
   if (hasSuggestions) opts.push({ id: OPT_ALWAYS, kind: 'allow_always', label: 'Allow for this session' });
   opts.push({ id: OPT_DENY, kind: 'reject_once', label: 'Deny' });
   return opts;
+}
+
+/** The question card's options: submit (with `answers`, permission.answer) or skip them. */
+export const QUESTION_OPTIONS: PermissionOption[] = [
+  { id: OPT_ALLOW, kind: 'allow_once', label: 'Submit answers' },
+  { id: OPT_DENY, kind: 'reject_once', label: 'Skip' },
+];
+
+/**
+ * AskUserQuestion's `questions` (Claude Code `AskUserQuestionInput`), checked field by field; undefined
+ * when the input does not look like that, and the question is left to the terminal.
+ */
+export function askQuestions(input: Input): AskQuestion[] | undefined {
+  if (!Array.isArray(input.questions) || input.questions.length === 0) return undefined;
+  const out: AskQuestion[] = [];
+  for (const q of input.questions as unknown[]) {
+    if (!q || typeof q !== 'object') return undefined;
+    const r = q as Input;
+    const question = str(r.question);
+    if (!question || !Array.isArray(r.options)) return undefined;
+    const options: AskQuestion['options'] = [];
+    for (const o of r.options as unknown[]) {
+      const label = o && typeof o === 'object' ? str((o as Input).label) : undefined;
+      if (!label) return undefined;
+      const description = str((o as Input).description);
+      options.push(description ? { label, description } : { label });
+    }
+    const header = str(r.header);
+    out.push({ question, ...(header ? { header } : {}), options, multiSelect: r.multiSelect === true });
+  }
+  return out;
+}
+
+/** Only answers to the asked questions, as non-empty strings; undefined when none is left. */
+export function cleanAnswers(
+  questions: AskQuestion[],
+  answers: QuestionAnswers,
+): QuestionAnswers | undefined {
+  const out: QuestionAnswers = {};
+  for (const q of questions) {
+    const a = answers[q.question];
+    if (typeof a === 'string' && a.trim()) out[q.question] = a.trim();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `Color → Blue` lines for the finished tool call, from the answered input or the tool response. */
+export function answersText(input: Input, response: unknown): string | undefined {
+  const pick = (v: unknown) => (v && typeof v === 'object' ? ((v as Input).answers as unknown) : undefined);
+  const answers = pick(input) ?? pick(response);
+  if (!answers || typeof answers !== 'object') return undefined;
+  const qs = askQuestions(input) ?? [];
+  const lines = Object.entries(answers as Input)
+    .filter((e): e is [string, string] => typeof e[1] === 'string')
+    .map(([q, a]) => `${qs.find((x) => x.question === q)?.header ?? q} → ${a}`);
+  return lines.length ? lines.join('\n') : undefined;
 }
 
 /** Stable key used to match a PermissionRequest to its PreToolUse / PostToolUse (no tool_use_id there). */

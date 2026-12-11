@@ -1,17 +1,29 @@
 import { randomUUID } from 'node:crypto';
-import { APP_NAME, type SessionState, type ToolCall } from '@aieditor/shared';
+import {
+  APP_NAME,
+  type AskQuestion,
+  type PermissionKind,
+  type PermissionOption,
+  type QuestionAnswers,
+  type SessionState,
+  type ToolCall,
+} from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { BackendSink } from '../backend.ts';
 import { DIALOG_TOOLS, type GateState } from './gate.ts';
 import type { HookPayload } from './hooks.ts';
 import {
+  answersText,
+  askQuestions,
   changesFromResponse,
+  cleanAnswers,
   OPT_ALLOW,
   OPT_ALWAYS,
   OPT_DENY,
   permissionKind,
   permissionOptions,
   planFromTodos,
+  QUESTION_OPTIONS,
   responseText,
   toolChanges,
   toolKey,
@@ -25,6 +37,10 @@ interface PendingPermission {
   toolName: string;
   toolInput: Record<string, unknown>;
   suggestions: unknown[];
+  /** The PreToolUse it belongs to: its PostToolUse withdraws the card even when the input changed (answers). */
+  toolCallId: string | undefined;
+  /** AskUserQuestion: answered with `answers` (permission.answer). */
+  questions: AskQuestion[] | undefined;
   sink: BackendSink;
   resolve: (answer: unknown) => void;
 }
@@ -75,8 +91,9 @@ export class ToolHooks {
     return this.#perms.size;
   }
 
+  /** Open approval cards; not AskUserQuestion, whose answers only the user can give. */
   permissionIds(): string[] {
-    return [...this.#perms.keys()];
+    return [...this.#perms].filter(([, p]) => !p.questions).map(([id]) => id);
   }
 
   /** The Agent / Task call a starting sub-agent of this type came from (its input), or `{}`. */
@@ -127,10 +144,12 @@ export class ToolHooks {
     const name = str(p.tool_name) ?? 'tool';
     const input = obj(p.tool_input);
     const agentId = str(p.agent_id);
-    // AskUserQuestion needs the user's answers, which only the terminal can give.
-    if (name === 'AskUserQuestion') return {};
+    // AskUserQuestion: a question card whose answers go back as `updatedInput.answers`. Input we can't
+    // read stays with the terminal dialog. Never auto-allowed: only the user has the answers.
+    const questions = name === 'AskUserQuestion' ? askQuestions(input) : undefined;
+    if (name === 'AskUserQuestion' && !questions) return {};
     // Answer for the user until the restart.
-    if (autoAllow) {
+    if (autoAllow && !questions) {
       const decision: Record<string, unknown> = { behavior: 'allow' };
       if (DIALOG_TOOLS.has(name)) decision.updatedInput = input;
       return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
@@ -141,9 +160,12 @@ export class ToolHooks {
     const id = randomUUID();
     const cwd = str(p.cwd) ?? host.cwd;
     const fp = toolPath(input);
-    const kind = permissionKind(name, input, host.cwd);
-    const title =
-      name === 'ExitPlanMode'
+    const kind: PermissionKind = questions ? 'question' : permissionKind(name, input, host.cwd);
+    const title = questions
+      ? questions.length === 1
+        ? (questions[0] as AskQuestion).question
+        : `Claude has ${questions.length} questions`
+      : name === 'ExitPlanMode'
         ? 'Approve Claude’s plan?'
         : kind === 'shell'
           ? 'Allow this command?'
@@ -164,6 +186,8 @@ export class ToolHooks {
         toolName: name,
         toolInput: input,
         suggestions,
+        toolCallId,
+        questions,
         sink: target.sink,
         resolve,
       };
@@ -176,6 +200,9 @@ export class ToolHooks {
         resolve({});
         host.watchInterrupt();
       });
+      const options: PermissionOption[] = questions
+        ? QUESTION_OPTIONS
+        : permissionOptions(suggestions.length > 0);
       host.sink.permission({
         id,
         toolCallId,
@@ -189,7 +216,8 @@ export class ToolHooks {
           paths: fp ? [fp] : undefined,
           tool: name,
         },
-        options: permissionOptions(suggestions.length > 0),
+        options,
+        ...(questions ? { questions } : {}),
         source: 'claude-hook',
         createdAt: now(),
       });
@@ -203,9 +231,11 @@ export class ToolHooks {
     const input = obj(p.tool_input);
     const agentId = str(p.agent_id);
     const key = toolKey(agentId, name, input);
+    const useId = str(p.tool_use_id);
     // Terminal said Yes: the hook is not cancelled and its late answer is ignored (research §1).
+    // The id matters for AskUserQuestion: its PostToolUse input carries the answers too.
     for (const [id, perm] of this.#perms) {
-      if (perm.key === key) {
+      if (perm.key === key || (useId && perm.toolCallId === useId)) {
         this.#gone(id, 'answered-elsewhere');
         perm.resolve({});
         break;
@@ -221,7 +251,11 @@ export class ToolHooks {
       const done: ToolCall = {
         ...call,
         status: failed ? (p.is_interrupt === true ? 'cancelled' : 'failed') : 'completed',
-        output: failed ? (str(p.error) ?? call.output) : (responseText(p.tool_response) ?? call.output),
+        output: failed
+          ? (str(p.error) ?? call.output)
+          : ((name === 'AskUserQuestion' ? answersText(input, p.tool_response) : undefined) ??
+            responseText(p.tool_response) ??
+            call.output),
         endedAt: now(),
       };
       const changes = failed ? undefined : changesFromResponse(name, input, p.tool_response, host.cwd);
@@ -233,12 +267,27 @@ export class ToolHooks {
     return {};
   }
 
-  /** An answer from the app or phone, sent back as the PermissionRequest hook's reply. */
-  respond(requestId: string, optionId: string): void {
+  /**
+   * An answer from the app or phone, sent back as the PermissionRequest hook's reply. An
+   * AskUserQuestion allow needs `answers`: they go to Claude as `updatedInput.answers` (question
+   * text → label(s) or own text; Claude Code's own format, checked against claude 2.1).
+   */
+  respond(requestId: string, optionId: string, answers?: QuestionAnswers): void {
     const p = this.#perms.get(requestId);
     if (!p) throw new RpcFailure('conflict', 'Already answered in Claude’s terminal');
     let decision: Record<string, unknown>;
-    if (optionId === OPT_ALLOW || optionId === OPT_ALWAYS) {
+    if (p.questions && optionId === OPT_ALLOW) {
+      const clean = answers && cleanAnswers(p.questions, answers);
+      if (!clean) throw new RpcFailure('bad_request', 'Answer the questions first');
+      decision = { behavior: 'allow', updatedInput: { ...p.toolInput, answers: clean } };
+    } else if (p.questions && optionId === OPT_DENY) {
+      decision = {
+        behavior: 'deny',
+        message: `The user skipped these questions in ${APP_NAME} without answering. Go on with your best judgement, or ask in plain text if you are blocked.`,
+      };
+    } else if (p.questions) {
+      throw new RpcFailure('bad_request', 'Unknown option');
+    } else if (optionId === OPT_ALLOW || optionId === OPT_ALWAYS) {
       decision = { behavior: 'allow' };
       // ExitPlanMode / AskUserQuestion only count as allowed with updatedInput (research §1).
       if (DIALOG_TOOLS.has(p.toolName)) decision.updatedInput = p.toolInput;

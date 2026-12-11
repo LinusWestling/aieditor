@@ -13,6 +13,7 @@ import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
 import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
+import { QuestionCard } from '../../../domains/sessions/components/QuestionCard.tsx';
 import { usePermissions, useSessionActions, useTranscript } from '../../../domains/sessions/data.ts';
 import { failedPrompt, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
 import { XtermView } from '../../../domains/terminal/XtermView.tsx';
@@ -129,6 +130,14 @@ export function NativeSessionView({
           onCancelQueued={stop}
           afterChoose={focusTerminal}
         />
+        {/* Claude's AskUserQuestion: answered here, delivered through the hook (the terminal dialog stays live too). */}
+        {perms
+          .filter((p) => p.questions)
+          .map((p, i) => (
+            <div key={p.id} className="native-question">
+              <QuestionCard req={p} keys={i === 0} />
+            </div>
+          ))}
         <div className="fill native-term" ref={termHost}>
           {!desktop ? (
             <Empty>

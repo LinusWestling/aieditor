@@ -85,7 +85,7 @@ backend, so `antigravity-acp` and `gemini-cli-acp` are both Gemini with differen
 | `hub-message` | `list_sessions`, then `send_message` to another session | ag-report |
 | `hub-deep` | Spawns a child that spawns a grandchild; the grandchild's spawn is refused (depth 2) | ag-spawn |
 | `hub-deep-child` | Depth 1 of `hub-deep`: spawn, wait, report | ag-child |
-| `question` | AskUserQuestion: a dialog in claude-tui; over ACP plain text with the first option | ag-native-perm |
+| `question` | AskUserQuestion: a dialog in claude-tui racing the PermissionRequest hook (an allow with `updatedInput.answers` answers it, a deny skips it); over ACP plain text with the first option | ag-native-perm |
 | `hub-deep-grandchild` | Depth 2 of `hub-deep`: refused spawn, does the work, reports | ag-child |
 
 Native Claude mode is `mock-agent claude-tui` (see "Fake Claude TUI" below), not a scenario file.

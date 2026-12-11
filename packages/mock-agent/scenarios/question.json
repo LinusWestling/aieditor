@@ -11,7 +11,9 @@
     {
       "type": "question",
       "question": "Which station should the chart use?",
-      "options": ["Boston, MA (8443970)", "Boston Light (8443725)"]
+      "header": "Station",
+      "options": ["Boston, MA (8443970)", "Boston Light (8443725)"],
+      "descriptions": ["The harbor gauge in the city.", "The lighthouse gauge offshore."]
     },
     {
       "type": "read",

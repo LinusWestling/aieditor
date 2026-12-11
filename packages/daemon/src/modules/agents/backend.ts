@@ -7,6 +7,7 @@ import type {
   ModelOption,
   PendingRelaunch,
   PermissionRequest,
+  QuestionAnswers,
   SessionState,
   ToolCall,
 } from '@aieditor/shared';
@@ -132,8 +133,8 @@ export interface BackendSession {
   setModel?(model: string, opts?: RelaunchOpts): Promise<void>;
   /** Switch reasoning effort mid-session (session.setEffort). Absent: fixed for the session. */
   setEffort?(effort: string, opts?: RelaunchOpts): Promise<void>;
-  /** Answer a permission request this backend raised. */
-  respond(requestId: string, optionId: string): Promise<void>;
+  /** Answer a permission request this backend raised; `answers` for a `questions` request (AskUserQuestion). */
+  respond(requestId: string, optionId: string, answers?: QuestionAnswers): Promise<void>;
   /** Cancel one of the CLI's own sub-agents, if the CLI allows it (ACP subagent `cancel`). */
   cancelChild?(childExternalId: string): boolean;
   /** The CLI answers this prompt beside the running turn, without notes or a queue (Claude native `/btw`). */

@@ -44,6 +44,51 @@ export function Checkbox({ on, onChange, label, disabled, testId }: ChoiceProps)
   );
 }
 
+/**
+ * A selectable row (`.choice`): radio or checkbox mark, a label, an optional description and trailing
+ * content (a chip). The whole row is the button; for a list of options to pick from.
+ */
+export function ChoiceRow({
+  on,
+  onClick,
+  multi,
+  label,
+  description,
+  trailing,
+  disabled,
+  testId,
+}: {
+  on: boolean;
+  onClick: () => void;
+  /** Checkbox mark (any number); otherwise a radio mark (one of them). */
+  multi?: boolean;
+  label: ReactNode;
+  description?: ReactNode;
+  trailing?: ReactNode;
+  disabled?: boolean;
+  testId?: string;
+}) {
+  return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the role is radio or checkbox, both take aria-checked
+    <button
+      type="button"
+      role={multi ? 'checkbox' : 'radio'}
+      aria-checked={on}
+      className={`choice${on ? ' on' : ''}`}
+      disabled={disabled}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      <span className={`${multi ? 'chk' : 'radio'}${on ? ' on' : ''}`} aria-hidden="true" />
+      <span className="choice-txt">
+        <span className="choice-lbl">{label}</span>
+        {description ? <span className="choice-desc">{description}</span> : null}
+      </span>
+      {trailing}
+    </button>
+  );
+}
+
 export interface SegmentOption<T extends string> {
   value: T;
   label: ReactNode;

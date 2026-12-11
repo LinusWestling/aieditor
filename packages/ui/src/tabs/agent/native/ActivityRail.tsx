@@ -48,9 +48,11 @@ export function ActivityRail({
       </div>
       <div className="fill">
         <div className="list gap-1">
-          {perms.map((p) => (
-            <ApprovalCard key={p.id} p={p} />
-          ))}
+          {perms
+            .filter((p) => !p.questions)
+            .map((p) => (
+              <ApprovalCard key={p.id} p={p} />
+            ))}
           {now.length > 0 && (
             <>
               <div className="cap native-cap">Now</div>
