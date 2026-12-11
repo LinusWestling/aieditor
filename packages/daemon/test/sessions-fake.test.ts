@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hubEnvelope } from '../src/modules/sessions/registry.ts';
+import { hubEnvelope, taskEnvelope } from '../src/modules/sessions/registry.ts';
 import { FakeSessionRegistry } from './support/fakeSessions.ts';
 
 describe('FakeSessionRegistry (contract stand-in for W3/W4)', () => {
@@ -45,5 +45,14 @@ describe('FakeSessionRegistry (contract stand-in for W3/W4)', () => {
     expect(hubEnvelope({ title: 'tests', provider: 'kimi' }, 'hi')).toBe(
       'Message from session "tests" (kimi), not from the user:\n\nhi',
     );
+  });
+
+  it('a start task says it is the assignment, not the user, and how to report back', () => {
+    const t = taskEnvelope({ title: 'lead', provider: 'claude' }, 'Do X.');
+    expect(t).toContain('from session "lead" (claude)');
+    expect(t).toContain('not typed by the user');
+    expect(t).toContain('it is your assignment');
+    expect(t).toContain('report_to_parent');
+    expect(t.endsWith('\n\nDo X.')).toBe(true);
   });
 });

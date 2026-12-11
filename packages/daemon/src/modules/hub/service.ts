@@ -17,6 +17,7 @@ import { fail } from '../../core/errors.ts';
 import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { SessionRegistry } from '../sessions/registry.ts';
+import { HubConnections } from './connections.ts';
 import { HubToolError } from './error.ts';
 import type { HubLimits } from './policy.ts';
 import { childPermissions, listAgents, listSessions, readSession } from './queries.ts';
@@ -51,6 +52,8 @@ export interface HubDeps {
   autoArchive?: () => boolean;
   /** Owner override of D33 (settings `hub.kimiAgentApproval`). Default false. */
   kimiAgentApproval?: () => boolean;
+  /** Tests: how long a Claude Code child's task waits for its hub connection (default 30 s). */
+  nativeHubWaitMs?: number;
   /** The usage module's snapshot: plan windows per provider, shown in list_agents. */
   usage?: () => ProviderUsage[];
 }
@@ -70,6 +73,7 @@ export class HubService {
   readonly #d: HubDeps;
   readonly #reports: HubReports;
   readonly #spawns: HubSpawns;
+  readonly #connections = new HubConnections();
   #offBus: () => void;
 
   constructor(deps: HubDeps) {
@@ -79,7 +83,7 @@ export class HubService {
       (parentId) => this.#spawns.runningChildren(parentId),
       (parentId) => this.#spawns.slotsChanged(parentId),
     );
-    this.#spawns = new HubSpawns(deps, this.#reports.finished);
+    this.#spawns = new HubSpawns(deps, this.#reports.finished, this.#connections);
     this.#offBus = deps.bus.onAny((topic, data) => {
       if (topic === 'session.updated' || topic === 'session.created') {
         this.#reports.sessionChanged(data as SessionSummary);
@@ -87,6 +91,11 @@ export class HubService {
         this.sessionGone((data as { sessionId: string }).sessionId);
       }
     });
+  }
+
+  /** A session's MCP client listed the hub tools: its agent can now call them. */
+  connected(sessionId: string): void {
+    this.#connections.mark(sessionId);
   }
 
   dispose(): void {
@@ -321,6 +330,7 @@ export class HubService {
   /** A session was closed: withdraw its spawn requests and forget its state. */
   sessionGone(sessionId: string) {
     this.#spawns.sessionGone(sessionId);
+    this.#connections.forget(sessionId);
     this.#reports.sessionGone(sessionId);
     this.#spawns.slotsChanged();
   }

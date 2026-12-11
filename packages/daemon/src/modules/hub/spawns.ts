@@ -12,6 +12,7 @@ import {
   type SpawnResult,
 } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
+import type { HubConnections } from './connections.ts';
 import { HubToolError } from './error.ts';
 import { autoQueueable, checkApproval, checkSpawn, countRunningChildren, isRunningChild } from './policy.ts';
 import { checkTarget } from './queries.ts';
@@ -42,6 +43,8 @@ interface PendingSpawn {
 }
 
 const QUEUE_RECHECK_MS = 3000;
+/** Longest a Claude Code child's task waits for its hub connection before it goes out anyway. */
+const NATIVE_HUB_WAIT_MS = 30_000;
 /** Decided spawn results kept so a later `wait({request_id})` still gets the answer. */
 const MAX_DECIDED = 200;
 
@@ -70,10 +73,12 @@ export class HubSpawns {
   readonly #starting = new Map<string, number>();
   #queueTimer: NodeJS.Timeout | null = null;
   readonly #finished: ReadonlySet<string>;
+  readonly #connections: HubConnections;
 
-  constructor(deps: HubDeps, finished: ReadonlySet<string>) {
+  constructor(deps: HubDeps, finished: ReadonlySet<string>, connections: HubConnections) {
     this.#d = deps;
     this.#finished = finished;
+    this.#connections = connections;
   }
 
   dispose(): void {
@@ -314,12 +319,23 @@ export class HubSpawns {
           .tag(cwd, { sessionId: child.id, sessionTitle: child.title })
           .catch(() => undefined);
       }
-      await this.#d.sessions.deliverHubMessage({
-        fromSessionId: parentId,
-        toSessionId: child.id,
-        direction: 'task',
-        text: p.input.task,
-      });
+      const deliver = () =>
+        this.#d.sessions.deliverHubMessage({
+          fromSessionId: parentId,
+          toSessionId: child.id,
+          direction: 'task',
+          text: p.input.task,
+        });
+      if (child.backend === 'claude-native') {
+        // Claude Code loads its MCP servers after it starts: a task handed over at once can find no
+        // report_to_parent yet. Wait (bounded) for the child's hub connection, without holding the parent.
+        void this.#connections
+          .ready(child.id, this.#d.nativeHubWaitMs ?? NATIVE_HUB_WAIT_MS)
+          .then(deliver)
+          .catch((e: unknown) =>
+            this.#d.log.warn('task not delivered', { child: child.id, error: String(e) }),
+          );
+      } else await deliver();
       const result: SpawnResult = { status: 'started', request_id: p.req.id, session_id: child.id };
       p.resolve(result);
       this.#d.bus.emit('hub.spawnResolved', {

@@ -35,7 +35,11 @@ export const HUB_TOKEN_ENV = envVar('HUB_TOKEN');
 export function registerHub(
   router: Router,
   ctx: DaemonContext,
-  { worktrees, usage }: { worktrees: HubWorktrees; usage?: () => ProviderUsage[] },
+  {
+    worktrees,
+    usage,
+    nativeHubWaitMs,
+  }: { worktrees: HubWorktrees; usage?: () => ProviderUsage[]; nativeHubWaitMs?: number },
 ): HubRuntime {
   const log = ctx.log.child('hub');
   const tokens = new HubTokens();
@@ -48,6 +52,7 @@ export function registerHub(
     kimiAgentApproval: () => ctx.settings.get().hub.kimiAgentApproval === true,
     worktrees,
     ...(usage ? { usage } : {}),
+    ...(nativeHubWaitMs ? { nativeHubWaitMs } : {}),
   });
   const route = createHubRoute({ hub: service, tokens, log });
   let port: number | null = ctx.config.port || null;
