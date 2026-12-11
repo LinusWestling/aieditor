@@ -425,7 +425,11 @@ describe('tailscale provider (fake CLI)', () => {
       provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
     ).rejects.toThrow('Stop the existing Serve session, then try turning on remote access again');
     expect(runner.alive()).toEqual([]);
-    expect(runner.calls.every(({ args }) => args[0] === 'status' || args[1] === 'status' || args[1] === '--https=443')).toBe(true);
+    expect(
+      runner.calls.every(
+        ({ args }) => args[0] === 'status' || args[1] === 'status' || args[1] === '--https=443',
+      ),
+    ).toBe(true);
   });
 
   it('reopens the same URL after the previous daemon’s foreground sessions release their ports', async () => {
