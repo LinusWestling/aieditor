@@ -11,11 +11,22 @@ import { ApprovalsSettings } from './ApprovalsSettings.tsx';
 import { RemoteSettings } from './remoteSlot.tsx';
 import { SkillsSettings } from './SkillsSettings.tsx';
 
+/** [page, icon, label, what the page is for]. */
 const NAV: Array<[Page, string, string, string]> = [
-  ['agents', 'agent', 'Agents', 'Agents'],
-  ['approvals', 'shield', 'Approvals', 'Approvals'],
-  ['skills', 'skill', 'Skills & instructions', 'Skills & instructions'],
-  ['remote', 'phone', 'Remote access & devices', 'Remote access & devices'],
+  [
+    'agents',
+    'agent',
+    'Agents',
+    'The coding agents you can start, how they sign in, and how they hand off work.',
+  ],
+  ['approvals', 'shield', 'Approvals', 'What agents may do without asking you first.'],
+  [
+    'skills',
+    'skill',
+    'Skills & instructions',
+    'Skills and instruction files your agents read, in one place for all of them.',
+  ],
+  ['remote', 'phone', 'Remote access & devices', 'Follow and approve sessions from your phone.'],
 ];
 
 /** The settings pages (st-*): a side list and the page body. Replaces the tab body while open. */
@@ -38,6 +49,7 @@ export function SettingsPage() {
     return () => window.removeEventListener('keydown', on);
   }, [open]);
   if (!settings) return null;
+  const page = NAV.find(([id]) => id === settings);
   const body =
     settings === 'agents' ? (
       <AgentsSettings />
@@ -86,11 +98,12 @@ export function SettingsPage() {
         </div>
       </aside>
       <section className="panel grow" data-testid="settings-page">
-        <div className="fill">
+        <div className="fill settings-scroll" data-testid="settings-scroll">
           <div className="settings-body">
-            <div className="sh3" style={{ marginTop: 0 }}>
-              {NAV.find(([id]) => id === settings)?.[3]}
-            </div>
+            <header className="settings-hd">
+              <h2>{page?.[2]}</h2>
+              <span className="t3 xs">{page?.[3]}</span>
+            </header>
             {body}
           </div>
         </div>
