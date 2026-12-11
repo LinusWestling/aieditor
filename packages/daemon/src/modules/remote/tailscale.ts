@@ -37,6 +37,40 @@ interface TsStatus {
 class ServeConflict extends ProviderError {}
 
 /**
+ * Local ports that foreground Serve sessions on `httpsPort` proxy to, from `tailscale serve status --json`.
+ * A session whose port no longer answers was left behind by an app that died (it serves nothing).
+ */
+export function serveTargets(statusJson: string, httpsPort: number): number[] {
+  type Web = Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+  let st: { Foreground?: Record<string, { Web?: Web }> };
+  try {
+    st = JSON.parse(statusJson);
+  } catch {
+    return [];
+  }
+  const ports = new Set<number>();
+  for (const session of Object.values(st?.Foreground ?? {}))
+    for (const [host, web] of Object.entries(session?.Web ?? {})) {
+      if (!host.endsWith(`:${httpsPort}`)) continue;
+      for (const h of Object.values(web?.Handlers ?? {})) {
+        const m = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/?$/.exec(h?.Proxy ?? '');
+        if (m) ports.add(Number(m[1]));
+      }
+    }
+  return [...ports];
+}
+
+/** Pids of `tailscale serve --https=<httpsPort> http://127.0.0.1:<target>` in `ps -axo pid=,command=` output. */
+export function servePids(psOut: string, httpsPort: number, target: number): number[] {
+  const tail = ` serve --https=${httpsPort} http://127.0.0.1:${target}`;
+  return psOut
+    .split('\n')
+    .map((l) => /^\s*(\d+)\s+(.*?)\s*$/.exec(l))
+    .filter((m): m is RegExpExecArray => !!m && /tailscale/i.test(m[2] ?? '') && (m[2] ?? '').endsWith(tail))
+    .map((m) => Number(m[1]));
+}
+
+/**
  * Foreground `tailscale serve` lives only while the daemon does (D14).
  * Port 443 serves the app and 8443 serves the isolated preview proxy.
  */
@@ -151,7 +185,8 @@ export class TailscaleProvider implements RemoteProvider {
   ): Promise<void> {
     // On a fast relaunch, the previous supervisor may still be closing its foreground session.
     // Retry the same foreground request briefly and let Tailscale enforce ownership of the port.
-    const deadline = performance.now() + 2500;
+    let deadline = performance.now() + 2500;
+    let reclaimed = false;
     while (generation === this.#generation) {
       try {
         const child = await this.#startServe(bin, httpsPort, target, onStep);
@@ -164,11 +199,36 @@ export class TailscaleProvider implements RemoteProvider {
         await child.stop();
         break;
       } catch (e) {
-        if (!(e instanceof ServeConflict) || performance.now() >= deadline) throw e;
+        if (!(e instanceof ServeConflict)) throw e;
+        // A session left by a Cadre that died (its target port is dead) never goes away by itself.
+        if (!reclaimed) {
+          reclaimed = true;
+          if (await this.#reclaimStale(bin, httpsPort, target)) deadline = performance.now() + 2500;
+        }
+        if (performance.now() >= deadline) throw e;
         await sleep(250);
       }
     }
     throw new ProviderError('Tailscale setup was stopped');
+  }
+
+  /**
+   * Stop foreground Serve sessions on `httpsPort` whose local target no longer answers: left by an
+   * app that was killed before it could stop them. Live sessions (another app's, or a running Cadre's)
+   * are never touched. Not on Windows (no `ps`). Returns whether one was stopped.
+   */
+  async #reclaimStale(bin: string, httpsPort: number, target: number): Promise<boolean> {
+    if (this.#platform === 'win32') return false;
+    const st = await this.#run.exec(bin, ['serve', 'status', '--json'], { timeoutMs: 8000 });
+    const stale: number[] = [];
+    for (const port of serveTargets(st.stdout, httpsPort))
+      if (port !== target && !(await this.#run.listening(port))) stale.push(port);
+    if (stale.length === 0) return false;
+    const ps = await this.#run.exec('ps', ['-axo', 'pid=,command='], { timeoutMs: 8000 });
+    let killed = false;
+    for (const port of stale)
+      for (const pid of servePids(ps.stdout, httpsPort, port)) killed = this.#run.kill(pid) || killed;
+    return killed;
   }
 
   #startServe(

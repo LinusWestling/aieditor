@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { access, constants } from 'node:fs/promises';
+import { connect } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +32,10 @@ export interface ProcessRunner {
   /** First executable found on PATH or in `extra` (absolute paths). */
   which(name: string, extra?: string[]): Promise<string | null>;
   fileExists(file: string): Promise<boolean>;
+  /** Whether something on this machine accepts TCP connections on 127.0.0.1:`port`. */
+  listening(port: number): Promise<boolean>;
+  /** SIGTERM a process this daemon did not start (a stale `tailscale serve`). False if it is gone or not ours. */
+  kill(pid: number): boolean;
 }
 
 export const realRunner: ProcessRunner = {
@@ -128,6 +133,28 @@ export const realRunner: ProcessRunner = {
   async fileExists(file) {
     try {
       await access(file, constants.F_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  listening(port) {
+    return new Promise((resolve) => {
+      const sock = connect({ host: '127.0.0.1', port });
+      const done = (ok: boolean) => {
+        sock.destroy();
+        resolve(ok);
+      };
+      sock.setTimeout(1000, () => done(false));
+      sock.once('connect', () => done(true));
+      sock.once('error', () => done(false));
+    });
+  },
+
+  kill(pid) {
+    try {
+      process.kill(pid, 'SIGTERM');
       return true;
     } catch {
       return false;
