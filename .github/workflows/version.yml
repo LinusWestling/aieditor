@@ -1,0 +1,56 @@
+# Every push to main (a merged PR, or the owner's own push) becomes a release (D43):
+#   1. pick the version: "Version: X.Y.Z" in the merged PR's description, else the next patch
+#   2. tag the commit vX.Y.Z
+#   3. start release.yml on that tag (a tag pushed with GITHUB_TOKEN does not start workflows by itself)
+# Skipped when the commit already has a v* tag, or its message contains [skip release].
+name: version
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.head_commit.message, '[skip release]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Pick the version
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch --tags --force
+          if git tag --points-at "$GITHUB_SHA" | grep -q '^v'; then
+            echo "Already tagged: $(git tag --points-at "$GITHUB_SHA" | tr '\n' ' ')"
+            exit 0
+          fi
+          export PR_BODY="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""')"
+          echo "version=$(node scripts/release/next-version.mjs)" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and release
+        if: steps.pick.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.pick.outputs.version }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh workflow run release.yml --ref "$TAG"
+          echo "Released $TAG" >> "$GITHUB_STEP_SUMMARY"

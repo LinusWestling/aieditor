@@ -33,6 +33,7 @@ import {
   type PromptImage,
   type PromptSource,
   type SessionRegistry,
+  taskEnvelope,
 } from './registry.ts';
 import { revertToolCall } from './revertEdit.ts';
 import { type Entry, SessionStore } from './store.ts';
@@ -678,7 +679,8 @@ export class LiveSessionRegistry implements SessionRegistry {
       at: item.at,
     });
     if (msg.deliver === false) return;
-    await this.#delivery.hub(to, hubEnvelope(from.summary, msg.text), msg.fromSessionId);
+    const wrap = msg.direction === 'task' ? taskEnvelope : hubEnvelope;
+    await this.#delivery.hub(to, wrap(from.summary, msg.text), msg.fromSessionId);
   }
 
   setHubLauncher(fn: (session: SessionSummary) => HubLaunch | null): void {

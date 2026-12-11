@@ -50,7 +50,7 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-async function rig(): Promise<Rig> {
+async function rig(o: { nativeHubWaitMs?: number } = {}): Promise<Rig> {
   const repo = await emptyRepo();
   cleanups.push(async () => {
     await repo.cleanup();
@@ -64,7 +64,7 @@ async function rig(): Promise<Rig> {
   const { ctx, router, repos, sessions, events } = await testContext();
   const worktrees = createWorktreeService(ctx);
   registerWorktrees(router, ctx, worktrees);
-  const rt = registerHub(router, ctx, { worktrees, usage: () => usageNow });
+  const rt = registerHub(router, ctx, { worktrees, usage: () => usageNow, ...o });
   cleanups.push(() => rt.service.dispose());
 
   const server: Server = createServer(async (req, res) => {
@@ -285,6 +285,42 @@ describe('hub MCP server through the stdio shim', () => {
       autoDelegate: false,
       worktreePath: r.repoPath,
     });
+  });
+
+  it('a Claude Code child gets its task only once its hub tools are listed, so it can report back', async () => {
+    const r = await rig();
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const res = await p.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'claude-native',
+      title: 'Review',
+      task: 'Review the onboarding.',
+      worktree: 'parent',
+    });
+    const childId = res.data.session_id as string;
+    expect(res.data.status).toBe('started');
+    // Claude Code has not loaded its MCP servers yet: the task is held.
+    await new Promise((ok) => setTimeout(ok, 150));
+    expect(r.sessions.delivered.filter((d) => d.toSessionId === childId)).toHaveLength(0);
+    const c = connect(r.rt.launchFor(r.sessions.get(childId)!));
+    await c.req('tools/list');
+    const task = await eventually(() => r.sessions.delivered.find((d) => d.toSessionId === childId));
+    expect(task).toMatchObject({ direction: 'task', text: 'Review the onboarding.' });
+  });
+
+  it('a Claude Code child whose hub never connects still gets its task after the wait', async () => {
+    const r = await rig({ nativeHubWaitMs: 100 });
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const res = await p.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'claude-native',
+      title: 'Review',
+      task: 'x',
+      worktree: 'parent',
+    });
+    await eventually(() => r.sessions.delivered.find((d) => d.toSessionId === res.data.session_id));
   });
 
   it('Kimi always asks, even with auto-delegate on (D33)', async () => {

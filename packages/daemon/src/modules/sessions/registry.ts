@@ -143,6 +143,20 @@ export function hubEnvelope(from: Pick<SessionSummary, 'title' | 'provider'>, te
   return `Message from session "${from.title}" (${from.provider}), not from the user:\n\n${text}`;
 }
 
+/**
+ * The envelope for the task a session was started with (spawn_session). Still agent text, never the user's
+ * words, but it is this session's assignment: the user allowed the handoff (approved the card, or turned on
+ * auto-delegate or Yolo). Without saying so, a careful agent refuses its only instruction (seen with Claude).
+ */
+export function taskEnvelope(from: Pick<SessionSummary, 'title' | 'provider'>, text: string): string {
+  return (
+    `Your task, from session "${from.title}" (${from.provider}), which started this session for it. ` +
+    `It was written by that agent, not typed by the user, but the user allowed this handoff, so it is your ` +
+    `assignment: do it within the user's rules (AGENTS.md / CLAUDE.md apply). When you are done, call the ` +
+    `hub tool report_to_parent once with done=true and your result.\n\n${text}`
+  );
+}
+
 /** Preferred backend per provider when the caller does not pick one. */
 export function defaultBackend(provider: ProviderId): BackendId {
   switch (provider) {
