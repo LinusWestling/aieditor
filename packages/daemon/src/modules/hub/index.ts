@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { envVar, type SessionSummary } from '@aieditor/shared';
+import { envVar, type ProviderUsage, type SessionSummary } from '@aieditor/shared';
 import type { DaemonContext, HttpRoute } from '../../core/context.ts';
 import type { Router } from '../../core/router.ts';
 import type { HubLaunch } from '../agents/backend.ts';
@@ -35,7 +35,7 @@ export const HUB_TOKEN_ENV = envVar('HUB_TOKEN');
 export function registerHub(
   router: Router,
   ctx: DaemonContext,
-  { worktrees }: { worktrees: HubWorktrees },
+  { worktrees, usage }: { worktrees: HubWorktrees; usage?: () => ProviderUsage[] },
 ): HubRuntime {
   const log = ctx.log.child('hub');
   const tokens = new HubTokens();
@@ -47,6 +47,7 @@ export function registerHub(
     autoArchive: () => ctx.settings.get().hub.autoArchive !== false,
     kimiAgentApproval: () => ctx.settings.get().hub.kimiAgentApproval === true,
     worktrees,
+    ...(usage ? { usage } : {}),
   });
   const route = createHubRoute({ hub: service, tokens, log });
   let port: number | null = ctx.config.port || null;

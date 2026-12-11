@@ -46,7 +46,7 @@ export const HUB_TOOLS = {
   },
   list_agents: {
     description:
-      'List the coding agents you can spawn_session: installed providers and backends with sign-in state, models and effort levels. Call it before choosing provider, model or effort.',
+      "List the coding agents you can spawn_session: installed providers and backends with sign-in state, models, effort levels and each account's plan usage (5-hour, weekly or monthly windows). Call it before choosing provider, model or effort.",
     input: z.object({}).strict(),
   },
   spawn_session: {
@@ -174,6 +174,15 @@ export interface AgentProviderRow {
   /** Backend a spawn without `backend` uses. */
   default_backend?: BackendId;
   backends: AgentBackendRow[];
+  /** The account's plan limits as the CLI reports them, for spreading work (absent: nothing reported yet). */
+  usage?: AgentUsageRow;
+}
+
+export interface AgentUsageRow {
+  /** e.g. 5-hour session, weekly, monthly. `used_pct` null: the CLI did not report this one. */
+  windows: Array<{ id: string; label: string; used_pct: number | null; resets_at?: string }>;
+  /** Set while a limit is hit: spawns on this provider stall until `resets_at`. */
+  limit_hit?: { window: string; resets_at?: string };
 }
 
 export interface ListAgentsResult {

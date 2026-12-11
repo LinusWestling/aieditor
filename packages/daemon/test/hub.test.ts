@@ -9,6 +9,7 @@ import {
   type EventTopic,
   HUB_MCP_NAME,
   type MethodName,
+  type ProviderUsage,
   type SessionSummary,
   type SpawnRequest,
 } from '@aieditor/shared';
@@ -41,8 +42,11 @@ interface Rig {
   session: (o: Partial<Parameters<FakeSessionRegistry['create']>[0]>) => Promise<SessionSummary>;
 }
 
+/** What the usage module reports for list_agents; a test sets it. */
+let usageNow: ProviderUsage[] = [];
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
+  usageNow = [];
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
@@ -60,7 +64,7 @@ async function rig(): Promise<Rig> {
   const { ctx, router, repos, sessions, events } = await testContext();
   const worktrees = createWorktreeService(ctx);
   registerWorktrees(router, ctx, worktrees);
-  const rt = registerHub(router, ctx, { worktrees });
+  const rt = registerHub(router, ctx, { worktrees, usage: () => usageNow });
   cleanups.push(() => rt.service.dispose());
 
   const server: Server = createServer(async (req, res) => {
@@ -1138,6 +1142,35 @@ describe('hub: delegating to a chosen provider, backend, model and effort', () =
     const codex = res.data.providers.find((p: { provider: string }) => p.provider === 'codex');
     expect(codex).toMatchObject({ available: false });
     expect(codex.backends[0].note).toBe('not installed');
+  });
+
+  it("list_agents carries each account's plan windows and a hit limit, so work can be spread", async () => {
+    const { mcp } = await agentRig();
+    usageNow = [
+      {
+        provider: 'claude',
+        backend: 'claude-native',
+        source: 'claude-statusline',
+        available: true,
+        login: { status: 'signed-in', method: null },
+        windows: [
+          { id: 'session', label: '5-hour', usedPct: 82, resetsAt: '2026-12-11T14:00:00Z' },
+          { id: 'weekly', label: 'Weekly', usedPct: null },
+        ],
+        limitHit: { windowId: 'session', resetsAt: '2026-12-11T14:00:00Z' },
+        updatedAt: '2026-12-11T10:00:00Z',
+      },
+    ];
+    const res = await mcp.tool('list_agents', {});
+    const row = (p: string) => res.data.providers.find((x: { provider: string }) => x.provider === p);
+    expect(row('claude').usage).toEqual({
+      windows: [
+        { id: 'session', label: '5-hour', used_pct: 82, resets_at: '2026-12-11T14:00:00Z' },
+        { id: 'weekly', label: 'Weekly', used_pct: null },
+      ],
+      limit_hit: { window: 'session', resets_at: '2026-12-11T14:00:00Z' },
+    });
+    expect(row('codex').usage).toBeUndefined();
   });
 
   it('a spawn with backend, model and effort reaches the card, an edited answer wins, and the child carries it', async () => {

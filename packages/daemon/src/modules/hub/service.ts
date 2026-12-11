@@ -8,6 +8,7 @@ import {
   type HubToolResultMap,
   PROVIDERS,
   type ProviderId,
+  type ProviderUsage,
   type SessionState,
   type SessionSummary,
   type SpawnRequest,
@@ -50,6 +51,8 @@ export interface HubDeps {
   autoArchive?: () => boolean;
   /** Owner override of D33 (settings `hub.kimiAgentApproval`). Default false. */
   kimiAgentApproval?: () => boolean;
+  /** The usage module's snapshot: plan windows per provider, shown in list_agents. */
+  usage?: () => ProviderUsage[];
 }
 
 /** States in which `archive_session` (and the auto-archive of sub-agents) may put a session away. */
@@ -115,7 +118,7 @@ export class HubService {
       case 'list_sessions':
         return listSessions(this.#d, caller);
       case 'list_agents':
-        return listAgents(this.#d.sessions);
+        return listAgents(this.#d.sessions, this.#d.usage);
       case 'read_session': {
         const read = input as HubToolInput<'read_session'>;
         return readSession(this.#d.sessions, this.#sameRepo(caller, read.session_id), read);

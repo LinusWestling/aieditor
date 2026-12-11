@@ -2,6 +2,7 @@ import {
   type AgentBackendInfo,
   type AgentBackendRow,
   type AgentProviderRow,
+  type AgentUsageRow,
   type BackendId,
   type ChildPermission,
   type HubSessionRow,
@@ -9,6 +10,7 @@ import {
   type ListAgentsResult,
   PROVIDERS,
   type ProviderId,
+  type ProviderUsage,
   type SessionSummary,
 } from '@aieditor/shared';
 import type { SessionRegistry } from '../sessions/registry.ts';
@@ -128,7 +130,31 @@ export async function checkTarget(
   return input.backend;
 }
 
-export async function listAgents(sessions: SessionRegistry): Promise<ListAgentsResult> {
+/** Pure: a provider's plan windows for list_agents, or nothing when the CLI reported none. */
+export function usageRow(u: ProviderUsage | undefined): AgentUsageRow | undefined {
+  if (!u || (u.windows.length === 0 && !u.limitHit)) return undefined;
+  return {
+    windows: u.windows.map((w) => ({
+      id: w.id,
+      label: w.label,
+      used_pct: w.usedPct,
+      ...(w.resetsAt ? { resets_at: w.resetsAt } : {}),
+    })),
+    ...(u.limitHit
+      ? {
+          limit_hit: {
+            window: u.limitHit.windowId,
+            ...(u.limitHit.resetsAt ? { resets_at: u.limitHit.resetsAt } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export async function listAgents(
+  sessions: SessionRegistry,
+  usage: () => ProviderUsage[] = () => [],
+): Promise<ListAgentsResult> {
   const infos = await sessions.probeAll();
   // Models (and, for ACP agents, effort levels) come from a probe that can take a few seconds.
   await Promise.all(
@@ -142,6 +168,7 @@ export async function listAgents(sessions: SessionRegistry): Promise<ListAgentsR
       ),
   );
   const fresh = await sessions.probeAll();
+  const limits = usage();
   const providers: AgentProviderRow[] = (Object.keys(PROVIDERS) as ProviderId[]).map((provider) => {
     const backends: AgentBackendRow[] = PROVIDERS[provider].backends.map((backend) => {
       const i = fresh.find((x) => x.backend === backend);
@@ -162,12 +189,14 @@ export async function listAgents(sessions: SessionRegistry): Promise<ListAgentsR
     });
     const def =
       backends.find((b) => b.available && b.login === 'signed-in') ?? backends.find((b) => b.available);
+    const plan = usageRow(limits.find((u) => u.provider === provider));
     return {
       provider,
       label: PROVIDERS[provider].label,
       available: backends.some((b) => b.available),
       ...(def ? { default_backend: def.backend } : {}),
       backends,
+      ...(plan ? { usage: plan } : {}),
     };
   });
   return { providers };
