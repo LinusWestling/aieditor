@@ -1,11 +1,5 @@
-import {
-  type ApprovalMode,
-  PROVIDERS,
-  type ProviderId,
-  type ProviderUsage,
-  type SessionSummary,
-} from '@aieditor/shared';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ApprovalMode, ProviderId, ProviderUsage } from '@aieditor/shared';
+import { useMemo, useState } from 'react';
 import { useAction } from '../../../api/action.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
@@ -21,6 +15,7 @@ import {
   useSpawnRequests,
   useTranscript,
 } from '../../../domains/sessions/data.ts';
+import { statusText } from '../../../domains/sessions/list.ts';
 import { isBusy, MODES } from '../../../domains/sessions/logic.ts';
 import { orderItems } from '../../../domains/sessions/timeline.ts';
 import { useUsage } from '../../../domains/usage/data.ts';
@@ -32,6 +27,8 @@ import type { PhoneNav } from '../PhoneMain.tsx';
 import { ModeSheet, UsageSheet, YoloSheet } from '../sheets.tsx';
 import { AskCard, Item, StaleCard } from './items.tsx';
 import { PreviewSheet } from './PreviewSheet.tsx';
+import { useTranscriptScroll } from './useTranscriptScroll.ts';
+import './chat.css';
 
 /* One session's chat (ph-chat): header, transcript, prompts, usage strip, composer and its sheets. */
 
@@ -64,7 +61,9 @@ export function PhoneChat({
   });
   // Same order as the desktop: queued / not-sent messages after the live turn, discarded hidden.
   const { main, pending } = useMemo(() => orderItems(items), [items]);
-  const streamRef = useRef<HTMLDivElement>(null);
+  const { streamRef, contentRef, onScroll, onExpand, jumpToLatest, following } = useTranscriptScroll(
+    s !== null && !error,
+  );
   const mine = perms.filter((p) => p.sessionId === sessionId);
   const stale = !!staleReq && !perms.some((p) => p.id === staleReq);
   const u = s
@@ -74,14 +73,19 @@ export function PhoneChat({
   const limited = !!u?.limitHit;
   const native = s?.backend === 'claude-native';
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll to the end when items or prompts change
-  useEffect(() => {
-    const el = streamRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [items.length, mine.length, spawns.length, !!attention?.dialog]);
-
-  if (error) return <Empty tone="t2">{error.message}</Empty>;
-  if (!s) return <Empty>Loading…</Empty>;
+  if (error || !s) {
+    return (
+      <>
+        <div className="phd">
+          <BackButton onBack={nav.back} />
+          <h1 className="ttl">Session</h1>
+        </div>
+        <div className="pbody">
+          <Empty tone="t2">{error?.message ?? 'Loading…'}</Empty>
+        </div>
+      </>
+    );
+  }
   const providerOf = (id: string) => sessions.find((x) => x.id === id)?.provider ?? s.provider;
   const parent = s.parentId ? sessions.find((x) => x.id === s.parentId) : undefined;
   const yolo = s.mode === 'yolo';
@@ -91,6 +95,7 @@ export function PhoneChat({
   const send = async () => {
     const t = text.trim();
     if (!t) return;
+    jumpToLatest();
     setText('');
     if (!(await actions.prompt(t))) setText(t);
   };
@@ -104,82 +109,80 @@ export function PhoneChat({
         <BackButton onBack={nav.back} />
         <Avatar provider={s.provider} size="l" />
         <div className="grow">
-          <div className="ttl">{s.title}</div>
-          <div className="t3 xs ell">
-            {native
-              ? 'native · terminal on desktop'
-              : parent
-                ? `child of ${parent.title}`
-                : `${PROVIDERS[s.provider].label} · ${s.statusLine ?? s.state}${yolo ? ' · no prompts' : ''}`}
-            {inWorktree(s.worktreePath) ? ' · worktree' : ''}
+          <h1 className="ttl">{s.title}</h1>
+          <div className="pchat-state">
+            <span className={`dot ${limited ? 'err' : phoneStateDot(s.state, mine.length > 0)}`} />
+            <span className="ell">{limited ? 'Paused' : statusText(s, mine.length > 0, parent).text}</span>
+            {native && <span className="pchat-native">· Native</span>}
+            {inWorktree(s.worktreePath) && <span className="pchat-native">· Worktree</span>}
           </div>
         </div>
-        {yolo && (
-          <span className="yolo-tag" title="Yolo: this session runs without approval prompts">
-            <Icon name="bolt" />
-            YOLO
-          </span>
-        )}
       </div>
       <div className="pbody">
-        <div className="pstream scroll fade-top" ref={streamRef} data-testid="ph-chat">
-          {[...main, ...pending].map((it) => (
-            <Item key={it.id} it={it} nav={nav} providerOf={providerOf} sessionId={sessionId} />
-          ))}
-          {stale && <StaleCard />}
-          {mine.map((p) =>
-            p.questions ? (
-              <QuestionCard key={p.id} req={p} provider={s?.provider ?? 'claude'} layout="stack" />
-            ) : (
-              <AskCard key={p.id} p={p} />
-            ),
-          )}
-          {spawns.length > 0 && <SpawnCards requests={spawns} phone />}
-          {native && <NativeAsk attention={attention} onTerminal={() => {}} onCancelQueued={stop} />}
-          {limited && u && <LimitCard s={s} usage={u} onHandoff={(p) => void handoff(p)} />}
-          {native && (
-            <div className="t3 xs pnote">
-              Native session: prompts and approvals you send here are typed into the desktop terminal for you.
-            </div>
-          )}
+        <div className="pstream scroll" ref={streamRef} onScroll={onScroll} data-testid="ph-chat">
+          <div className="ptranscript" ref={contentRef} onClickCapture={onExpand}>
+            {[...main, ...pending].map((it) => (
+              <Item key={it.id} it={it} nav={nav} providerOf={providerOf} sessionId={sessionId} />
+            ))}
+            {stale && <StaleCard />}
+            {mine.map((p) =>
+              p.questions ? (
+                <QuestionCard key={p.id} req={p} provider={s.provider} layout="stack" />
+              ) : (
+                <AskCard key={p.id} p={p} />
+              ),
+            )}
+            {spawns.length > 0 && <SpawnCards requests={spawns} phone />}
+            {native && <NativeAsk attention={attention} onTerminal={() => {}} onCancelQueued={stop} />}
+            {limited && u && <LimitCard s={s} usage={u} onHandoff={(p) => void handoff(p)} />}
+          </div>
         </div>
-      </div>
-      <UsageStrip s={s} u={u} limited={limited} onOpen={() => setSheet('usage')} />
-      <div className="pcmp">
-        <button
-          type="button"
-          className={`pmode${yolo ? ' yolo' : ''}`}
-          title="Approval mode"
-          onClick={() => setSheet('mode')}
-          data-testid="ph-mode-chip"
-        >
-          <Icon name={MODES[s.mode].icon} size="s" />
-          {MODES[s.mode].short}
-        </button>
-        <textarea
-          rows={1}
-          value={text}
-          disabled={limited}
-          placeholder={
-            native ? 'Message Claude… /btw for a side question' : `Message ${PROVIDERS[s.provider].label}…`
-          }
-          onChange={(e) => setText(e.target.value)}
-        />
-        {busy && !text.trim() ? (
-          // Nothing typed while it works: the button stops the turn (one Esc for a native session).
-          <button type="button" className="send" onClick={stop} aria-label="Stop" data-testid="ph-stop">
-            <Icon name="stop" size="s" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`send${text.trim() && !limited ? '' : ' off'}`}
-            onClick={send}
-            aria-label="Send"
-          >
-            <Icon name="send" size="s" />
+        {!following && (
+          <button type="button" className="btn pjump" onClick={jumpToLatest}>
+            <Icon name="cd" size="s" />
+            Jump to latest
           </button>
         )}
+      </div>
+      <div className="pcmp">
+        <textarea
+          rows={2}
+          value={text}
+          disabled={limited}
+          aria-label="Message"
+          placeholder="Write a message…"
+          onChange={(e) => setText(e.target.value)}
+        />
+        <div className="pcmp-actions">
+          <button
+            type="button"
+            className={`pmode${yolo ? ' yolo' : ''}`}
+            aria-label={`Approval mode: ${MODES[s.mode].label}`}
+            onClick={() => setSheet('mode')}
+            data-testid="ph-mode-chip"
+          >
+            <Icon name={MODES[s.mode].icon} size="s" />
+            {MODES[s.mode].short}
+            <Icon name="cd" size="s" />
+          </button>
+          <UsageButton u={u} limited={limited} onOpen={() => setSheet('usage')} />
+          <span className="sp" />
+          {busy && !text.trim() ? (
+            <button type="button" className="send" onClick={stop} aria-label="Stop" data-testid="ph-stop">
+              <Icon name="stop" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`send${text.trim() && !limited ? '' : ' off'}`}
+              disabled={!text.trim() || limited}
+              onClick={send}
+              aria-label="Send"
+            >
+              <Icon name="send" />
+            </button>
+          )}
+        </div>
       </div>
       {sheet === 'mode' && (
         <ModeSheet
@@ -198,50 +201,20 @@ export function PhoneChat({
   );
 }
 
-/** ph-usage-strip: state, the session window's percentage, context and cache; opens the usage sheet. */
-function UsageStrip({
-  s,
+function UsageButton({
   u,
   limited,
   onOpen,
 }: {
-  s: SessionSummary;
   u?: ProviderUsage | undefined;
   limited: boolean;
   onOpen: () => void;
 }) {
-  const w = u?.windows.find((x) => x.id === 'session') ?? u?.windows[0];
-  const pct = w?.usedPct;
-  const ctx = u?.context ? `${Math.round(u.context.usedTokens / 1000)}k` : null;
+  const pct = (u?.windows.find((w) => w.id === 'session') ?? u?.windows[0])?.usedPct;
   return (
-    <button
-      type="button"
-      className={`pus${s.mode === 'yolo' ? ' yolo' : ''}`}
-      onClick={onOpen}
-      data-testid="ph-usage-strip"
-    >
-      <span className={`dot ${limited ? 'err' : phoneStateDot(s.state, false)}`} />
-      <b>{limited ? 'Paused' : s.state}</b>
-      <span className="div" />
-      <Avatar provider={s.provider} size="s" />
-      <b className={limited ? 'bad-t' : ''}>
-        {pct === null || pct === undefined ? 'n/a' : `${Math.round(pct)}%`}
-      </b>
-      {ctx && (
-        <>
-          <span className="div" />
-          <span className="t2">{ctx}</span>
-        </>
-      )}
-      {u?.cache && (
-        <>
-          <span className="div" />
-          <span className={`dot ${u.cache === 'warm' ? 'ok' : 'cold'}`} />
-          <span className="t2">{u.cache}</span>
-        </>
-      )}
-      <span className="sp" />
-      <Icon name="cu" size="s" />
+    <button type="button" className="pus" onClick={onOpen} data-testid="ph-usage-strip">
+      <Icon name="bolt" size="s" />
+      <span className={limited ? 'bad-t' : ''}>{pct == null ? 'Usage' : `Usage ${Math.round(pct)}%`}</span>
     </button>
   );
 }

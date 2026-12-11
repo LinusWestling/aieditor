@@ -1,10 +1,78 @@
 /* W5: the companion PWA (D6). The wireframe .phone frame becomes the whole screen. */
 html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
-.phone.app{width:100%;height:100dvh;border-radius:0;box-shadow:none!important;padding-top:env(safe-area-inset-top)}
-.phone.app .ptabs{padding-bottom:max(10px,env(safe-area-inset-bottom))}
-.phone.app .ptabs>button{all:unset;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;font-weight:600;color:var(--text-3);width:76px;cursor:pointer;position:relative}
-.phone.app .ptabs>button.on{color:var(--ac-text)}
-.phone.app .ptabs>button .badge{position:absolute;top:-4px;right:18px;height:15px;min-width:15px;font-size:9px}
+html.phone-ui,
+html.phone-ui body {
+  background: var(--pop-solid);
+}
+
+.phone.app {
+  --phone-canvas: color-mix(in srgb, var(--pop-solid) 96%, var(--text));
+  --phone-inset-bottom: env(safe-area-inset-bottom, 0px);
+  width: 100%;
+  height: var(--phone-height, 100dvh);
+  top: var(--phone-top, 0px);
+  border-radius: 0;
+  box-shadow: none !important;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  background: var(--pop-solid);
+}
+
+.phone.app:not(:has(> .ptabs)) {
+  padding-bottom: var(--phone-inset-bottom);
+}
+
+.phone.app[data-keyboard] {
+  --phone-inset-bottom: 0px;
+}
+.phone.app[data-keyboard] .ptabs {
+  display: none;
+}
+
+.phone.app .ptabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: var(--s1) var(--s3) var(--phone-inset-bottom);
+  background: var(--pop-solid);
+  backdrop-filter: none;
+}
+
+.phone.app .ptabs > button {
+  appearance: none;
+  border: 0;
+  background: none;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 52px;
+  color: var(--text-2);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  position: relative;
+  cursor: pointer;
+}
+.phone.app .ptabs > button.on {
+  color: var(--ac-text);
+}
+.ptab-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 26px;
+  border-radius: var(--r2);
+}
+.ptabs > button.on .ptab-icon {
+  background: var(--ac-soft);
+}
+.phone.app .ptabs > button .badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 13px);
+}
+.phone.app :is(button, select, textarea):focus-visible {
+  outline: 2px solid var(--ac-text);
+  outline-offset: -2px;
+}
 .phone.app button.btn,.phone.app button.opt,.phone.app button.prow,.phone.app button.mi,.phone.app button.pus,.phone.app button.pmode,.phone.app button.card{font:inherit;color:inherit;text-align:left;border:0}
 /* the mode chip is a <button>: without this it keeps the browser's grey button face (4.45:1, looks disabled) */
 .phone.app button.pmode{background:var(--btn);border:var(--btn-bd);color:var(--text-2)}
@@ -22,16 +90,12 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .pcenter{position:absolute;inset:0;padding:var(--s6) var(--s5);display:flex;flex-direction:column;justify-content:center;gap:var(--s4);text-align:center;overflow:auto}
 .pscroll{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
 .pscroll.pad{padding:var(--s2) var(--s4) var(--s4);display:flex;flex-direction:column;gap:var(--s3)}
-.pstream.scroll{justify-content:flex-start;overflow:auto}
-.pstream.scroll>:first-child{margin-top:auto}
 .codein{font:600 22px var(--mono);letter-spacing:.08em;height:52px;justify-content:center;text-align:center}
 .codein input{text-align:center;letter-spacing:.08em}
-.pcmp textarea{all:unset;flex:1;min-width:0;min-height:20px;max-height:120px;padding:9px 14px;border-radius:19px;background:var(--sunk);border:var(--sunk-bd);font-size:var(--t-md);color:var(--text);white-space:pre-wrap;overflow:auto}
-.pcmp textarea::placeholder{color:var(--text-3)}
 .pdiff .ln>span{white-space:pre-wrap;word-break:break-word}
 .pdiff{font-size:12px}
-.ptoast{position:absolute;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));width:auto;z-index:25}
-.phone .sheet{background:var(--pop-solid);padding-bottom:max(var(--s6),env(safe-area-inset-bottom))}
+.ptoast{position:absolute;left:12px;right:12px;bottom:calc(60px + var(--phone-inset-bottom));width:auto;z-index:25}
+.phone .sheet{background:var(--pop-solid);padding-bottom:max(var(--s4),var(--phone-inset-bottom));max-height:calc(100% - env(safe-area-inset-top));overflow:auto}
 .phone .veil{z-index:19}
 .pdev{flex:1;min-height:0;border-radius:var(--r3);overflow:hidden;background:#fff;border:1px solid var(--line)}
 .pdev iframe{width:100%;height:100%;border:0;display:block}
@@ -60,7 +124,6 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .pgutter{padding:0 var(--s3)}
 .phone.app button.tc{text-align:left;width:100%}
 .phone.app .prow .sx-kind{margin-right:6px}
-.prow .st.acc{color:var(--ac-text)}
 .phone.app button.parch{margin:var(--s2) var(--s4)}
 .pgrid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
 .phone.app button.opt.pc{align-items:center;padding:var(--s2) var(--s3)}
@@ -70,13 +133,9 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .psheet-hd{padding:0 var(--s1) var(--s2)}
 .psheet-ft{padding:var(--s2) var(--s1) 0}
 .pctx{padding:0 var(--s1)}
-.pnote{text-align:center}
-.phone.app button.pusage{display:flex;gap:8px;align-items:center;padding:var(--s2) var(--s1)}
-.pask-cmd{white-space:pre-wrap;word-break:break-all}
 .tc.ask>.bd.pask{border-top:0}
 .phone.app button.pfile{margin:0 var(--s2) var(--s2)}
 .pquote{margin:0}
-.phone.app button.me-btn{border:0}
 .me-btn.l{width:40px;height:40px}
 .poverlay{position:absolute;inset:0;opacity:0}
 .phone.app button.punpair{margin-bottom:var(--s3)}
@@ -98,3 +157,132 @@ html.phone-ui,html.phone-ui body{height:100%;overscroll-behavior:none}
 .pjc{display:flex;justify-content:center}
 .words>.pw{display:contents}
 .pgap-top{margin-top:var(--s4)}
+
+/* Phone page headers */
+.phone.app .phd {
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+
+.phone.app .phd :is(.btn.icon, .me-btn) {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.psessions-header h1 {
+  font-size: var(--t-2xl);
+  line-height: 1.2;
+}
+.prepo {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+}
+.psessions-header .prepo .ttl {
+  font-size: var(--t-md);
+}
+.phone.app button.paccount {
+  background: var(--btn);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.prepo:focus-within {
+  outline: 2px solid var(--ac-text);
+  border-radius: var(--r1);
+}
+.psessions-branch,
+.pchat-state {
+  color: var(--text-2);
+  font-size: var(--t-sm);
+}
+.pchat-state {
+  display: flex;
+  align-items: center;
+  gap: var(--s1h);
+}
+.pchat-native {
+  flex: none;
+}
+
+/* Sessions and approvals */
+.psessions {
+  background: var(--phone-canvas);
+  padding: var(--s3) var(--s3) var(--s4);
+  overscroll-behavior-y: contain;
+}
+.psessions-empty {
+  position: relative;
+  min-height: 168px;
+  margin-top: var(--s4);
+}
+.phone.app button.pusage {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 44px;
+  padding: 0 var(--s3);
+  font-size: var(--t-md);
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--pop-solid);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  cursor: pointer;
+}
+.psession-list:not(:empty) {
+  margin-top: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--pop-solid);
+}
+.phone.app button.psession-row {
+  grid-template-columns: 8px 32px minmax(0, 1fr) 16px;
+  min-height: 66px;
+  border-radius: 0;
+}
+.phone.app button.psession-row:first-child {
+  border-radius: var(--r2) var(--r2) 0 0;
+}
+.phone.app button.psession-row:last-child {
+  border-radius: 0 0 var(--r2) var(--r2);
+}
+.phone.app button.psession-row:only-child {
+  border-radius: var(--r2);
+}
+.phone.app button.psession-row + button {
+  border-top: 1px solid var(--line);
+}
+.phone.app button.psession-row:active,
+.phone.app button.pusage:active {
+  background: var(--hover);
+}
+.psession-row .tt {
+  font-size: var(--t-lg);
+}
+.psession-row .st {
+  font-size: var(--t-sm);
+  color: var(--text-2);
+}
+.psession-row .st.acc {
+  color: var(--ac-text);
+}
+.psession-row .st.bad-t {
+  color: var(--bad);
+}
+.phone.app button.parch {
+  min-height: 44px;
+  margin-inline: 0;
+}
+.pinbox-title {
+  color: var(--text);
+  font-size: var(--t-lg);
+  margin: 0 var(--s1) var(--s2);
+}
+.pinbox {
+  display: grid;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}

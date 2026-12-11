@@ -39,14 +39,19 @@ export function UsageSheet({
           </span>
         )}
       </div>
-      {current?.context && (
+      {(current?.context || current?.cache) && (
         <div className="row xs t2 pctx">
           {current.cache && <span className={`dot ${current.cache === 'warm' ? 'ok' : 'cold'}`} />}
-          {current.cache ? `cache ${current.cache} · ` : ''}
-          <b>{Math.round(current.context.usedTokens / 1000)}k</b>
-          {current.context.limitTokens
-            ? ` of ${Math.round(current.context.limitTokens / 1000)}k context`
-            : ' context'}
+          {current.cache && `Cache ${current.cache}`}
+          {current.context && (
+            <span>
+              {current.cache && '· '}
+              <b>{Math.round(current.context.usedTokens / 1000)}k</b>
+              {current.context.limitTokens
+                ? ` of ${Math.round(current.context.limitTokens / 1000)}k context`
+                : ' context'}
+            </span>
+          )}
         </div>
       )}
       <ProviderUsageRows usage={usage} />
@@ -100,6 +105,11 @@ export function ModeSheet({
           </button>
         );
       })}
+      {s.backend === 'claude-native' && (
+        <p className="t2 sm psheet-ft">
+          Messages and approvals from this native session go to the desktop terminal.
+        </p>
+      )}
       <div className="t3 xs psheet-ft">
         Default for new sessions is set on your computer, in Settings → Approvals.
       </div>
