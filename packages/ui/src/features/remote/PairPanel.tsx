@@ -6,6 +6,7 @@ import { useNow } from '../../design/hooks/useNow.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { usePendingPairings, useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
+import { TAILSCALE_PHONE_SETUP } from './logic.ts';
 import { QrCode } from './QrCode.tsx';
 import './remote.css';
 
@@ -75,6 +76,9 @@ export function PairPanel({ onPaired }: { onPaired?: (name: string) => void }) {
           <Icon name="warn" size="s" />
           Remote access is off: only a browser on this computer can reach {APP_NAME}.
         </div>
+      )}
+      {remote.provider === 'tailscale' && remote.state === 'on' && (
+        <div className="t2 sm">{TAILSCALE_PHONE_SETUP}</div>
       )}
       <div className="row rpair-main">
         <div className="qrbox">{code ? <QrCode text={code.installUrl} /> : <div className="qr-ph" />}</div>

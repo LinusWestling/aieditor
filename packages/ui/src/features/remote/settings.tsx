@@ -1,3 +1,4 @@
+import type { RemoteProviderId } from '@aieditor/shared';
 import { useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { PairPanel } from './PairPanel.tsx';
@@ -11,8 +12,12 @@ import './remote.css';
  */
 export function RemoteSettings() {
   const [view, setView] = useState<'settings' | 'setup' | 'pair'>('settings');
-  if (view === 'settings')
-    return <RemoteSettingsBody onPair={() => setView('pair')} onSetup={() => setView('setup')} />;
+  const [setupProvider, setSetupProvider] = useState<RemoteProviderId>();
+  const setup = (provider?: RemoteProviderId) => {
+    setSetupProvider(provider);
+    setView('setup');
+  };
+  if (view === 'settings') return <RemoteSettingsBody onPair={() => setView('pair')} onSetup={setup} />;
   const back = () => setView('settings');
   return (
     <div className="stack rsub">
@@ -20,7 +25,16 @@ export function RemoteSettings() {
         <Icon name="cl" size="s" />
         {view === 'pair' ? 'Pair your phone' : 'Remote access'}
       </button>
-      {view === 'pair' ? <PairPanel /> : <RemoteSetup onDone={back} onSkip={back} />}
+      {view === 'pair' ? (
+        <PairPanel />
+      ) : (
+        <RemoteSetup
+          initialProvider={setupProvider}
+          onDone={back}
+          onSkip={back}
+          onPair={() => setView('pair')}
+        />
+      )}
     </div>
   );
 }

@@ -30,12 +30,17 @@ export function useDevices(): { list: PairedDevice[]; reload: () => void } {
 export function useProviders(): {
   info: Partial<Record<'tailscale' | 'cloudflare', RemoteProviderInfo>>;
   loading: boolean;
+  error: Error | undefined;
   reload: () => void;
 } {
-  const rpc = useRpc('remote.providers', {});
+  const { data, error, loading, reload } = useRpc('remote.providers', {});
+  useEffect(() => {
+    window.addEventListener('focus', reload);
+    return () => window.removeEventListener('focus', reload);
+  }, [reload]);
   const info: Partial<Record<'tailscale' | 'cloudflare', RemoteProviderInfo>> = {};
-  for (const p of rpc.data ?? []) info[p.id] = p;
-  return { info, loading: rpc.loading, reload: rpc.reload };
+  for (const p of data ?? []) info[p.id] = p;
+  return { info, error, loading, reload };
 }
 
 /** Phones waiting for the word check on this computer. */
