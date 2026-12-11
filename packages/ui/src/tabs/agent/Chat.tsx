@@ -39,6 +39,7 @@ import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { RelaunchNotice } from './RelaunchNotice.tsx';
 import { RevertModal } from './RevertModal.tsx';
+import { SessionBranch } from './SessionBranch.tsx';
 import { YoloTag } from './SessionTree.tsx';
 import { Timeline } from './timeline/Timeline.tsx';
 import { useStickToBottom } from './useStickToBottom.ts';
@@ -246,6 +247,7 @@ export function Chat({
         )}
         <div className="ag-ph-act">
           {!isChild && <AutoDelegateControl session={s} sessions={sessions} reported={reported} />}
+          {!inFolder && <SessionBranch s={s} />}
           {files.n > 0 && (
             <button
               type="button"

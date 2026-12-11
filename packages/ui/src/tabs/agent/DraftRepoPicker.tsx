@@ -1,0 +1,54 @@
+import type { RecentRepo } from '@aieditor/shared';
+import { useState } from 'react';
+import { Icon } from '../../design/Icon.tsx';
+import { Menu } from '../../design/Popover.tsx';
+import { useApp } from '../../state/app.tsx';
+import { draftRepoItems } from './draftRepo.ts';
+
+/**
+ * The new session's repository, in its composer: the Agent tab spans every repository, so a new chat says
+ * (and lets the user change) where it will work. The checkout toggle sits next to it.
+ */
+export function DraftRepoPicker({
+  repoId,
+  onPick,
+}: {
+  repoId: string | undefined;
+  onPick: (repoId: string) => void;
+}) {
+  const { repos, labelOf } = useApp();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const cur = repos.find((r) => r.id === repoId);
+  const icon = (r: RecentRepo | undefined) => (r?.kind === 'folder' ? 'folder' : 'branch');
+  return (
+    <>
+      <button
+        type="button"
+        className="mode ag-wt"
+        aria-haspopup="menu"
+        aria-expanded={!!anchor}
+        title={cur ? `New session in ${cur.path}` : 'Choose a repository'}
+        onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
+        data-testid="draft-repo"
+      >
+        <Icon name={icon(cur)} size="s" />
+        <span className="ell ag-draft-repo">{cur ? labelOf(cur) : 'Choose a repository'}</span>
+        <Icon name="cd" size="s" />
+      </button>
+      {anchor && (
+        <Menu
+          anchor={anchor}
+          width={260}
+          testId="draft-repo-menu"
+          onClose={() => setAnchor(null)}
+          items={draftRepoItems(repos).map((r) => ({
+            label: labelOf(r),
+            icon: r.id === repoId ? 'check' : icon(r),
+            run: () => onPick(r.id),
+            testid: `draft-repo-${r.id}`,
+          }))}
+        />
+      )}
+    </>
+  );
+}

@@ -23,6 +23,7 @@ import { Composer, type ComposerHandle, type ComposerImage } from '../Composer.t
 import { YoloConfirm } from '../Modes.tsx';
 import { ActivityRail } from './ActivityRail.tsx';
 import './native.css';
+import { SessionBranch } from '../SessionBranch.tsx';
 
 /**
  * Claude native mode (ag-native, ag-native-perm, ag-native-hide; D22). The real `claude` runs in
@@ -91,6 +92,7 @@ export function NativeSessionView({
           <span className="t3 sm ell">{meta}</span>
           <span className="sp" />
           {headerExtra}
+          <SessionBranch s={s} />
           {modeControl}
           {desktop && (
             <IconButton

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseName, dirName } from './logic.ts';
+import { baseName, branchRows, checkoutBranch, dirName } from './logic.ts';
 
 describe('baseName', () => {
   it('takes the last segment', () => {
@@ -20,5 +20,56 @@ describe('dirName', () => {
     expect(dirName('src/app/main.ts')).toBe('src/app');
     expect(dirName('README.md')).toBe('.');
     expect(dirName('packages/app/')).toBe('packages');
+  });
+});
+
+describe('checkoutBranch', () => {
+  const wts = [
+    { path: '/dev/app', branch: 'main' },
+    { path: '/dev/app.wt/fix-x', branch: 'wt/fix-x' },
+    { path: '/dev/app.wt/detached', branch: null },
+  ];
+  it('finds the branch of the checkout a session works in, main checkout included', () => {
+    expect(checkoutBranch(wts, '/dev/app')).toBe('main');
+    expect(checkoutBranch(wts, '/dev/app.wt/fix-x/')).toBe('wt/fix-x');
+  });
+  it('is null for a detached HEAD and undefined for an unknown checkout', () => {
+    expect(checkoutBranch(wts, '/dev/app.wt/detached')).toBeNull();
+    expect(checkoutBranch(wts, '/elsewhere')).toBeUndefined();
+  });
+});
+
+describe('branchRows', () => {
+  const b = (name: string, date?: string, extra: { remote?: boolean; worktreePath?: string } = {}) => ({
+    name,
+    remote: extra.remote ?? false,
+    ...(extra.worktreePath ? { worktreePath: extra.worktreePath } : {}),
+    ...(date ? { lastCommit: { date } } : {}),
+  });
+  it('puts the session branch first, then the most recent commits, then by name; no remotes', () => {
+    const rows = branchRows(
+      [
+        b('main', '2026-12-01'),
+        b('feat/a', '2026-12-10'),
+        b('origin/main', '2026-12-11', { remote: true }),
+        b('wt/x', '2026-12-05', { worktreePath: '/dev/app.wt/x' }),
+        b('old'),
+        b('aaa'),
+      ],
+      'wt/x',
+    );
+    expect(rows.map((r) => r.name)).toEqual(['wt/x', 'feat/a', 'main', 'aaa', 'old']);
+    expect(rows[0]).toEqual({ name: 'wt/x', current: true, inWorktree: false });
+    expect(rows.filter((r) => r.current)).toHaveLength(1);
+  });
+  it('marks branches held by another worktree', () => {
+    const rows = branchRows(
+      [b('main', '2026-12-01'), b('wt/y', '2026-12-02', { worktreePath: '/w/y' })],
+      'main',
+    );
+    expect(rows.find((r) => r.name === 'wt/y')?.inWorktree).toBe(true);
+  });
+  it('marks nothing current for a detached HEAD', () => {
+    expect(branchRows([b('main')], null).some((r) => r.current)).toBe(false);
   });
 });

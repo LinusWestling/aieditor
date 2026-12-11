@@ -7,7 +7,9 @@ import { RemotePill } from '../features/remote/RemotePill.tsx';
 import { TerminalButton } from '../features/terminal/Terminal.tsx';
 import { type TabId, useApp } from '../state/app.tsx';
 import { overlays, useOverlays } from '../state/overlays.ts';
+import { repoPill } from '../state/repoPill.ts';
 import { BranchPill } from '../tabs/review/BranchPill.tsx';
+import { GitToasts } from '../tabs/review/gitToast.tsx';
 import { ProfileMenu } from './ProfileMenu.tsx';
 import { UpdateChip } from './Prompts.tsx';
 import { RepoSwitcher } from './RepoSwitcher.tsx';
@@ -21,6 +23,13 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
   const profile = usePopover();
   const head = status?.branch ?? repo?.head;
   const changed = status ? status.entries.length : 0;
+  // The Agent tab spans every repository: the pill is locked and the branch moves to the session's chat header.
+  const onAgent = !settings && tab === 'agent';
+  const pill = repoPill(
+    onAgent ? 'agent' : tab,
+    repo && { label: labelOf(repo), path: repo.path },
+    restoring,
+  );
   const tabs: Array<[TabId, string, string, number]> = [
     ['agent', 'Agent', 'agent', 0],
     ['review', 'Code review', 'commit', changed],
@@ -34,17 +43,19 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             type="button"
             className="pill"
             onClick={switcher.toggle}
+            disabled={pill.locked}
             data-testid="repo-pill"
-            title={repo?.path}
+            title={pill.title}
           >
             <b className="ell" style={{ maxWidth: 160 }}>
-              {(repo && labelOf(repo)) ?? (restoring ? '\u00a0' : 'Open a repository')}
+              {pill.text}
             </b>
-            <Icon name="cd" size="s" />
+            {!pill.locked && <Icon name="cd" size="s" />}
           </button>
-          {switcher.open && <RepoSwitcher onClose={() => switcher.setOpen(false)} />}
+          {switcher.open && !pill.locked && <RepoSwitcher onClose={() => switcher.setOpen(false)} />}
         </div>
-        {repo && repo.kind !== 'folder' && <BranchPill head={head} />}
+        {/* BranchPill hosts the git toasts; on the Agent tab they are mounted on their own. */}
+        {onAgent ? <GitToasts /> : repo && repo.kind !== 'folder' && <BranchPill head={head} />}
       </div>
       <div className="tabs" role="tablist">
         {tabs.map(([id, label, icon, badge]) => (

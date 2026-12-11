@@ -69,7 +69,7 @@ export function SessionTree({
   selected: string | null;
   perms: PermissionRequest[];
   /** A new-session draft (no session exists until the user sends). */
-  draft?: { provider: ProviderId; selected: boolean } | undefined;
+  draft?: { provider: ProviderId; repoId?: string | undefined; selected: boolean } | undefined;
   onSelect: (id: string) => void;
   onNew: () => void;
   /** "Resume a CLI session": opens the resume list. */
@@ -181,8 +181,9 @@ export function SessionTree({
   const roots = tree.roots.filter((s) => !q || keeps(tree, s, q));
   const archRoots = archTree.roots.filter((s) => !q || keeps(archTree, s, q));
 
-  /* The unsent new-session row. It belongs to the repository the window is in: inside that group in All scope. */
-  const draftGroup = groups.some(({ g }) => g.repoId === repo?.id);
+  /* The unsent new-session row. It belongs to the repository it will start in: inside that group in All scope. */
+  const draftRepo = draft?.repoId ?? repo?.id;
+  const draftGroup = groups.some(({ g }) => g.repoId === draftRepo);
   const draftRow = draft && (
     <div className={`sx-row${draft.selected ? ' on' : ''}`} role="none">
       <button
@@ -259,7 +260,7 @@ export function SessionTree({
                             </span>
                           )}
                         </button>
-                        {g.repoId === repo?.id && draft && draftRow}
+                        {g.repoId === draftRepo && draft && draftRow}
                         {!folded && shown.map((s) => row(t, s))}
                       </div>
                     );

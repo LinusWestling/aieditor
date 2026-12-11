@@ -1732,3 +1732,19 @@ button.sx {
 .sx-rgh .c .need {
   color: var(--warn);
 }
+
+/* The new session's repository (DraftRepoPicker), before the checkout toggle. */
+.ag-draft-repo {
+  max-width: 180px;
+}
+
+/* The session's branch in its chat header (SessionBranch) and its read-only branch list. */
+.ag-branch {
+  max-width: 160px;
+}
+.ag-branch-hint {
+  padding: var(--s1) var(--s2);
+}
+.ag-branch-list {
+  max-height: 320px;
+}

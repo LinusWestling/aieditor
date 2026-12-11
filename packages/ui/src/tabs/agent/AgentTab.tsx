@@ -11,6 +11,7 @@ import { liveInSubtree } from '../../domains/sessions/archive.ts';
 import { usePermissions } from '../../domains/sessions/data.ts';
 import { Chat } from './Chat.tsx';
 import { DraftChat } from './DraftChat.tsx';
+import { busyRepoIds } from './draftRepo.ts';
 import { HandoffHost } from './hub/index.ts';
 import { NativeSessionView } from './native/NativeSessionView.tsx';
 import { NativeSwitch } from './native/NativeSwitch.tsx';
@@ -66,6 +67,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const [draftActive, setDraftActive] = useState(false);
   const [draftText, setDraftText] = useState(false);
   const [draftProv, setDraftProv] = useState<ProviderId>('claude');
+  const [draftRepo, setDraftRepo] = useState<string | undefined>(undefined);
   const [draftKey, setDraftKey] = useState(0);
   const openDraft = useCallback(() => {
     setDraftOpen((open) => {
@@ -174,9 +176,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const parent = cur?.parentId ? all.find((s) => s.id === cur.parentId) : undefined;
   const showDraft = draftActive || (loaded && !cur);
   const mountDraft = showDraft || (draftOpen && draftText);
-  const mainBusy = repoSessions.some(
-    (s) => s.origin !== 'subagent' && ['running', 'waiting', 'starting'].includes(s.state) && !s.archived,
-  );
+  const busyRepos = useMemo(() => busyRepoIds(all), [all]);
   const tree = narrow ? (
     <SessionRail sessions={list} selected={selected} perms={perms} onSelect={select} onNew={openDraft} />
   ) : (
@@ -185,7 +185,9 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
       selected={selected}
       perms={perms}
       onSelect={select}
-      draft={draftOpen || showDraft ? { provider: draftProv, selected: showDraft } : undefined}
+      draft={
+        draftOpen || showDraft ? { provider: draftProv, repoId: draftRepo, selected: showDraft } : undefined
+      }
       onNew={openDraft}
       onResume={() => setResume(true)}
       onSelectDraft={() => setDraftActive(true)}
@@ -249,7 +251,8 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
           <DraftChat
             key={draftKey}
             agents={agents}
-            mainBusy={mainBusy}
+            busyRepos={busyRepos}
+            onRepo={setDraftRepo}
             autoFocus={showDraft}
             onProvider={setDraftProv}
             onText={(t) => setDraftText(t.length > 0)}

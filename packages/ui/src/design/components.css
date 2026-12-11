@@ -80,6 +80,7 @@ html[data-theme=light] .tabs>span{border-radius:999px}
 .tabs>span.on .badge.ac{background:var(--ac);color:var(--ac-ink)}
 .pill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 var(--s3);border-radius:var(--r1);background:var(--btn);border:var(--btn-bd);font-size:var(--t-sm);white-space:nowrap;cursor:pointer;min-width:0;flex:none}
 html[data-theme=light] .pill{background:#fff;border-radius:999px;box-shadow:0 1px 2px #1a1f4d14,0 4px 10px -4px #1a1f4d26}
+button.pill:disabled{cursor:default;opacity:1;color:var(--text)}
 .pill.ghost{background:transparent;border-color:transparent;box-shadow:none;color:var(--text-2)}
 .in{display:flex;align-items:center;gap:var(--s2);min-height:var(--ctl);padding:0 var(--s3);border-radius:var(--r1);background:var(--sunk);border:1px solid var(--line-2);font-size:var(--t-md);min-width:0}
 html[data-theme=light] .in{background:#f6f7fc;border-color:#e3e6f1}

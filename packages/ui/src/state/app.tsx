@@ -2,6 +2,7 @@ import { APP_NAME, type RecentRepo, type RepoInfo, type ThemePref } from '@aiedi
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ApiClient, type ConnState, readToken } from '../api/client.ts';
 import { type Labelled, repoLabel } from './repoLabel.ts';
+import { START_SCOPE } from './repoPill.ts';
 import { getThemePref, setThemePref } from './theme.ts';
 
 export type TabId = 'agent' | 'review' | 'preview';
@@ -32,7 +33,6 @@ interface AppState {
 const Ctx = createContext<AppState | null>(null);
 const LAST_REPO = `${APP_NAME}.lastRepo`;
 const LAST_TAB = `${APP_NAME}.tab`;
-const SCOPE_KEY = `${APP_NAME}.sidebar.scope`;
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => new ApiClient(readToken()), []);
@@ -41,9 +41,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [tab, setTabState] = useState<TabId>(() => (localStorage.getItem(LAST_TAB) as TabId) || 'agent');
   const [repos, setRepos] = useState<RecentRepo[]>([]);
-  const [scope, setScopeState] = useState<Scope>(() =>
-    localStorage.getItem(SCOPE_KEY) === 'all' ? 'all' : 'repo',
-  );
+  // Not remembered: every start opens on all repositories (the Agent tab's top-bar pill is locked to it).
+  const [scope, setScope] = useState<Scope>(START_SCOPE);
   const [theme, setThemeState] = useState<ThemePref>(getThemePref);
   const [toastMsg, setToast] = useState<AppState['toastMsg']>(null);
 
@@ -92,10 +91,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setRepo = useCallback((r: RepoInfo | null) => {
     setRepoState(r);
     if (r) localStorage.setItem(LAST_REPO, r.id);
-  }, []);
-  const setScope = useCallback((s: Scope) => {
-    setScopeState(s);
-    localStorage.setItem(SCOPE_KEY, s);
   }, []);
   const setTab = useCallback((t: TabId) => {
     setTabState(t);

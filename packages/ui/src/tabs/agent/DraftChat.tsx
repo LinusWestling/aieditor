@@ -21,6 +21,8 @@ import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { AgentPicker, EffortControl } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
+import { DraftRepoPicker } from './DraftRepoPicker.tsx';
+import { draftRepoId } from './draftRepo.ts';
 import { clampEffort } from './effort.ts';
 import { YoloConfirm } from './Modes.tsx';
 
@@ -33,7 +35,8 @@ const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
  */
 export function DraftChat({
   agents,
-  mainBusy,
+  busyRepos,
+  onRepo,
   onCreated,
   onProvider,
   onText,
@@ -41,8 +44,10 @@ export function DraftChat({
   autoFocus = true,
 }: {
   agents: ReturnType<typeof useAgentList>['agents'];
-  /** Another session is working in the main checkout: start in an own worktree. */
-  mainBusy: boolean;
+  /** Repositories where another session is working: a new session there starts in its own worktree. */
+  busyRepos: ReadonlySet<string>;
+  /** The repository the new session will start in (for the sidebar's draft row). */
+  onRepo?: ((repoId: string | undefined) => void) | undefined;
   onCreated: (s: SessionSummary) => void;
   onProvider: (p: ProviderId) => void;
   onText: (text: string) => void;
@@ -50,7 +55,7 @@ export function DraftChat({
   onDiscard?: (() => void) | undefined;
   autoFocus?: boolean;
 }) {
-  const { api, repo, toast } = useApp();
+  const { api, repo, repos, toast } = useApp();
   const { settings } = useSettings();
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => {
@@ -101,18 +106,25 @@ export function DraftChat({
   };
   const modeRow = (m: ApprovalMode) => info?.modes.find((r) => r.mode === m);
   const [yoloAsk, setYoloAsk] = useState(false);
+  // The repository it starts in: the window's unless picked here (the Agent tab spans every repository).
+  const [pickedRepo, setPickedRepo] = useState<string | null>(null);
+  const repoId = draftRepoId(pickedRepo, repo?.id, repos);
+  useEffect(() => onRepo?.(repoId), [repoId, onRepo]);
+  const target = repos.find((r) => r.id === repoId);
+  const inWindow = !!repo && repo.id === repoId;
+  const mainBusy = !!repoId && busyRepos.has(repoId);
   const [wt, setWt] = useState<boolean | null>(null);
-  const folder = repo?.kind === 'folder';
+  const folder = inWindow ? repo.kind === 'folder' : target?.kind === 'folder';
   const ownWt = !folder && (wt ?? mainBusy);
   const [busy, setBusy] = useState(false);
-  const branch = repo?.head.branch ?? 'main';
+  const branch = (inWindow ? repo.head.branch : null) ?? 'its current branch';
 
   const send = async (text: string, images?: ComposerImage[]) => {
-    if (!repo || !info || busy) return false;
+    if (!repoId || !info || busy) return false;
     setBusy(true);
     try {
       const base = {
-        repoId: repo.id,
+        repoId,
         provider,
         backend: info.backend,
         mode,
@@ -139,7 +151,7 @@ export function DraftChat({
     <section className="panel grow ag-main ag-draft rel" data-testid="agent-tab">
       <div className="ag-draft-hero">
         <div className="ag-draft-h">What should we work on?</div>
-        {!repo && <div className="t3 sm">Open a repository first</div>}
+        {!repoId && <div className="t3 sm">Open a repository first</div>}
       </div>
       <div className="ag-draft-cmp">
         <Composer
@@ -150,7 +162,7 @@ export function DraftChat({
           info={info}
           provider={provider}
           working={false}
-          disabled={!repo || !st.ok}
+          disabled={!repoId || !st.ok}
           attach
           picker={
             <span className="ag-modelbar">
@@ -189,24 +201,33 @@ export function DraftChat({
             </span>
           }
           extra={
-            <button
-              type="button"
-              className={`mode ag-wt${ownWt ? ' on' : ''}`}
-              aria-pressed={ownWt}
-              disabled={folder}
-              onClick={() => setWt(!ownWt)}
-              title={
-                folder
-                  ? 'A folder is not a git repository: the session works in the folder itself'
-                  : ownWt
-                    ? `Works in its own worktree, branched from ${branch}`
-                    : `Works in the main checkout · ${branch}${mainBusy ? ' (another session is busy there)' : ''}`
-              }
-              data-testid="worktree-toggle"
-            >
-              <Icon name="wt" size="s" />
-              {folder ? 'In the folder' : ownWt ? 'Own worktree' : 'Main checkout'}
-            </button>
+            <>
+              <DraftRepoPicker
+                repoId={repoId}
+                onPick={(id) => {
+                  setPickedRepo(id);
+                  setWt(null);
+                }}
+              />
+              <button
+                type="button"
+                className={`mode ag-wt${ownWt ? ' on' : ''}`}
+                aria-pressed={ownWt}
+                disabled={folder}
+                onClick={() => setWt(!ownWt)}
+                title={
+                  folder
+                    ? 'A folder is not a git repository: the session works in the folder itself'
+                    : ownWt
+                      ? `Works in its own worktree, branched from ${branch}`
+                      : `Works in the main checkout · ${branch}${mainBusy ? ' (another session is busy there)' : ''}`
+                }
+                data-testid="worktree-toggle"
+              >
+                <Icon name="wt" size="s" />
+                {folder ? 'In the folder' : ownWt ? 'Own worktree' : 'Main checkout'}
+              </button>
+            </>
           }
           onText={onText}
           {...(onDiscard ? { onEscapeEmpty: onDiscard } : {})}
