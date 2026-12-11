@@ -318,7 +318,7 @@ function AgentsStep({ onBack, onNext, again }: { onBack: () => void; onNext: () 
 
 /**
  * First run (ob-*): shown on the desktop until `settings.onboarded` is true. Never shown on a paired phone.
- * `again`: opened from Settings → Agents → Run onboarding again; starts at the agents step and can be closed.
+ * `again`: opened from Settings → Agents → Run setup again; starts at the agents step and can be closed.
  */
 export function Onboarding({ onDone, again }: { onDone: () => void; again?: boolean }) {
   const [step, setStep] = useState(again ? 1 : 0);

@@ -10,6 +10,15 @@ const PROVIDER_OF = (b: BackendId) =>
     PROVIDERS[p].backends.includes(b),
   ) as keyof typeof PROVIDERS;
 
+/** Where an agent's own "accept edits" mode asks less (or more) than the table above says. The mapping is not changed. */
+const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
+  ['Codex', 'commands inside its sandbox run without asking; network access still asks.'],
+  ['Claude Code', 'also runs mkdir, rm, mv, cp, sed and touch inside the repo without asking.'],
+  ['Gemini CLI', 'web fetches run without asking.'],
+  ['Antigravity', 'sandboxed shell commands run without asking.'],
+  ['Kimi Code', 'fetch, search and read-only shell commands run without asking; on Windows edits ask.'],
+];
+
 /** st-approvals (D9, D34): app-wide default plus a default per agent, mapped to each CLI's own mode. */
 export function ApprovalsSettings() {
   const { settings, patch } = useSettings();
@@ -36,6 +45,40 @@ export function ApprovalsSettings() {
             </button>
           ))}
         </span>
+      </div>
+      <div className="sh3">What “Accept edits” allows</div>
+      <div className="card" style={{ overflow: 'hidden' }}>
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Default mode</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              ['Edit files inside the repo or its worktree', 'Apply · revertible', true],
+              ['Run a shell command', 'Ask', false],
+              ['Network access', 'Ask', false],
+              ['Anything outside the repo', 'Ask', false],
+            ].map(([a, b, ac]) => (
+              <tr key={String(a)}>
+                <td>{a}</td>
+                <td>
+                  <span className={`chip${ac ? ' ac' : ''}`}>{b}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="stack t3 xs" style={{ gap: 2 }} data-testid="accept-edits-exceptions">
+        <div className="t2 sm">Differs per agent</div>
+        {ACCEPT_EDITS_EXCEPTIONS.map(([who, what]) => (
+          <div key={who}>
+            <b>{who}:</b> {what}
+          </div>
+        ))}
       </div>
       <div className="sh3">Per agent</div>
       <div className="card scroll-x">
@@ -132,7 +175,7 @@ export function ApprovalsSettings() {
         mode, so it is greyed out in sessions with that agent.
       </div>
       <div className="sh3">Safeguards</div>
-      <div className="card pad stack gap-2">
+      <div className="card pad stack gap-2" data-testid="safeguards">
         <div className="row sm">
           <Icon name="bolt" size="s" />
           <span className="grow">
@@ -142,13 +185,22 @@ export function ApprovalsSettings() {
         </div>
         <div className="row sm">
           <Icon name="hub" size="s" />
-          <span className="grow">Children start in the default mode, never in their parent’s Yolo</span>
+          <span className="grow">
+            Helper sessions start in their parent’s mode and never inherit auto-delegate, so they can’t start
+            helpers of their own without asking
+          </span>
           <span className="chip">always on</span>
         </div>
         <div className="row sm">
           <Avatar provider="kimi" size="s" />
-          <span className="grow">Spawns of Kimi Code always ask (membership: interactive use only)</span>
-          <span className="chip">always on</span>
+          <span className="grow">
+            {settings?.hub.kimiAgentApproval
+              ? 'Agents may start Kimi Code and answer its requests (Agents → Delegation)'
+              : 'Kimi Code helpers always wait for your approval (Kimi allows interactive use only)'}
+          </span>
+          <span className={`chip${settings?.hub.kimiAgentApproval ? ' warn' : ''}`}>
+            {settings?.hub.kimiAgentApproval ? 'off' : 'on'}
+          </span>
         </div>
       </div>
     </>

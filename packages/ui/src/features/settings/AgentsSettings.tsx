@@ -17,15 +17,6 @@ import { useUsage } from '../../domains/usage/data.ts';
 import { overlays } from '../../state/overlays.ts';
 import { NewSessionDefaults } from './NewSessionDefaults.tsx';
 
-/** Where an agent's own "accept edits" mode asks less (or more) than the table above says. The mapping is not changed. */
-const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
-  ['Codex', 'commands inside its sandbox run without asking; network access still asks.'],
-  ['Claude Code', 'also runs mkdir, rm, mv, cp, sed and touch inside the repo without asking.'],
-  ['Gemini CLI', 'web fetches run without asking.'],
-  ['Antigravity', 'sandboxed shell commands run without asking.'],
-  ['Kimi Code', 'fetch, search and read-only shell commands run without asking; on Windows edits ask.'],
-];
-
 const BACKEND: Record<BackendId, { label: string; cmd: string; usage: string }> = {
   'claude-native': {
     label: 'Native · subscription',
@@ -88,11 +79,11 @@ function BackendRow({
           {BACKEND[id].label}
         </span>
         <span
-          className="mono xs t3 ell"
-          style={{ maxWidth: 420, minWidth: 0, flex: '1 1 140px' }}
-          title={info?.command ?? BACKEND[id].cmd}
+          className="xs t3 ell"
+          style={{ minWidth: 0, flex: '1 1 160px' }}
+          title={`${loginText(info)} · ${BACKEND[id].usage}`}
         >
-          {info?.command ?? BACKEND[id].cmd}
+          {loginText(info)} · {BACKEND[id].usage}
         </span>
         <span className="row" style={{ marginLeft: 'auto', flex: 'none' }}>
           <ConnectButtons info={info} connect={connect} />
@@ -111,11 +102,8 @@ function BackendRow({
           />
         </span>
       </div>
-      <div className="t3 xs" style={{ paddingLeft: 36 }}>
-        {loginText(info)} · {BACKEND[id].usage}
-      </div>
       {open && (
-        <div className="row xs" style={{ paddingLeft: 36 }}>
+        <div className="row xs" style={{ paddingLeft: 36, flexWrap: 'wrap' }}>
           <span className="t2">Launch command</span>
           <label className="in" style={{ flex: 1 }}>
             <input
@@ -132,6 +120,11 @@ function BackendRow({
             />
           </label>
           <span className="t3">Empty = use PATH</span>
+          {info?.command && (
+            <div className="mono t3 ell" style={{ flexBasis: '100%' }} title={info.command}>
+              Runs now: {info.command}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -182,7 +175,7 @@ export function AgentsSettings() {
                 <b className="sm">{PROVIDERS[p].label}</b>
                 <div className="t3 xs">
                   {PROVIDERS[p].backends.length > 1
-                    ? 'One provider, two backends · a session uses the one you’re signed in to'
+                    ? 'Two ways to connect · a session uses the one you’re signed in to'
                     : (u?.login.plan ?? '')}
                 </div>
               </div>
@@ -193,58 +186,17 @@ export function AgentsSettings() {
           </div>
         );
       })}
-      <div className="sh3">What “Accept edits” allows</div>
-      <div className="card" style={{ overflow: 'hidden' }}>
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>Action</th>
-              <th>Default mode</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[
-              ['Edit files inside the repo or its worktree', 'Apply · revertible', true],
-              ['Run a shell command', 'Ask', false],
-              ['Network access', 'Ask', false],
-              ['Anything outside the repo', 'Ask', false],
-            ].map(([a, b, ac]) => (
-              <tr key={String(a)}>
-                <td>{a}</td>
-                <td>
-                  <span className={`chip${ac ? ' ac' : ''}`}>{b}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="stack t3 xs" style={{ gap: 2 }} data-testid="accept-edits-exceptions">
-        <div className="t2 sm">Differs per agent</div>
-        {ACCEPT_EDITS_EXCEPTIONS.map(([who, what]) => (
-          <div key={who}>
-            <b>{who}:</b> {what}
-          </div>
-        ))}
-      </div>
-      <div className="row t3 xs">
-        Rules in each CLI’s own config still apply.
-        <button type="button" className="btn sm ghost" onClick={() => overlays.openSettings('approvals')}>
-          <Icon name="shield" size="s" />
-          Approval modes
-        </button>
-      </div>
       <div className="sh3">Delegation</div>
       <div className="card pad row" data-testid="delegation">
         <div className="grow">
-          <div className="sm">Starting another session</div>
+          <div className="sm">Helper sessions</div>
           <div className="t3 xs">
-            Auto-delegate is switched on per session ·{' '}
-            {settings?.hub.kimiAgentApproval ? 'Kimi follows the same rules' : 'Kimi always asks'}
+            An agent asks you before it starts another session, unless you turned on auto-delegate for that
+            session · {settings?.hub.kimiAgentApproval ? 'Kimi follows the same rules' : 'Kimi always asks'}
           </div>
         </div>
-        <label className="row xs t2 gap-1h">
-          Max depth
+        <label className="row xs t2 gap-1h" title="How many levels of helpers may start helpers of their own">
+          Levels
           <select
             className="pill"
             style={{ height: 26 }}
@@ -258,8 +210,8 @@ export function AgentsSettings() {
             ))}
           </select>
         </label>
-        <label className="row xs t2 gap-1h">
-          Max running children
+        <label className="row xs t2 gap-1h" title="Helpers one session may run at the same time">
+          At once
           <select
             className="pill"
             style={{ height: 26 }}
@@ -273,9 +225,6 @@ export function AgentsSettings() {
             ))}
           </select>
         </label>
-        <span className="pill" style={{ height: 28 }}>
-          <span className="sm">Ask first</span>
-        </span>
       </div>
       <KimiAgentApproval className="card pad row" />
       <div className="sh3">Usage</div>
@@ -303,11 +252,11 @@ export function AgentsSettings() {
       <div className="sh3">Setup</div>
       <div className="card pad row" data-testid="rerun-onboarding">
         <div className="grow">
-          <div className="sm">Welcome tour</div>
-          <div className="t3 xs">Open the first-run screens again: agents, phone access, pairing</div>
+          <div className="sm">First-run setup</div>
+          <div className="t3 xs">Pick a project and connect agents again</div>
         </div>
         <button type="button" className="btn sm" onClick={() => overlays.openOnboarding()}>
-          Run onboarding again
+          Run setup again
         </button>
       </div>
     </>
