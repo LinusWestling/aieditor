@@ -28,7 +28,7 @@ export function ProviderCard({
   chip: ReactNode;
   connect: ReturnType<typeof useConnect>;
   onSignIn: () => void;
-  /** Opens the agent's tools view (desktop only). */
+  /** Opens the agent's detail view (desktop only). */
   onOpen: (() => void) | undefined;
 }) {
   const multi = PROVIDERS[p].backends.length > 1;
@@ -56,8 +56,8 @@ export function ProviderCard({
           {onOpen && (
             <IconButton
               icon="cr"
-              label={`${PROVIDERS[p].label}: tools, MCP servers and skills`}
-              title="Tools, MCP servers and skills"
+              label={`${PROVIDERS[p].label}: models, tools, MCP servers and skills`}
+              title="Models, tools, MCP servers and skills"
               size="s"
               onClick={onOpen}
               data-testid={`prov-open-${p}`}

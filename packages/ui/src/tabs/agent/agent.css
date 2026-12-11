@@ -340,16 +340,17 @@ button.ag-picker {
   margin-top: var(--s1);
   border-top: 1px solid var(--line);
 }
-.ag-ml-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: var(--s2) var(--s2) var(--s1);
-  cursor: default;
-  user-select: none;
+.ag-ml-group .kn-g.open {
+  background: none;
 }
-.ag-ml-head .cap {
+.ag-ml-group .kn-gh:hover {
+  background: var(--hover);
+}
+.ag-ml-group .kn-gb {
+  gap: 0;
+  padding: 0;
+}
+.ag-ml-group .kn-gh .cap {
   padding: 0;
   white-space: nowrap;
 }
@@ -367,6 +368,7 @@ button.ag-picker {
   padding-top: 5px;
   padding-bottom: 5px;
 }
+.ag-ml-group .kn-gh:focus-visible,
 .ag-ml-list .mi:focus-visible,
 .ag-ml-adv:focus-visible {
   background: var(--hover);

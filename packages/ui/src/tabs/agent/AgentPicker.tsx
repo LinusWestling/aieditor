@@ -9,10 +9,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Segmented } from '../../design/controls.tsx';
 import { useEscape } from '../../design/hooks/useEscape.ts';
 import { usePopover } from '../../design/hooks/usePopover.ts';
+import { usePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
+import { Disclosure } from '../../design/layout.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
 import { INSTALL } from '../../domains/agents/AgentConnect.tsx';
 import { useModels } from '../../domains/agents/data.ts';
+import { filterModelGroup } from '../../domains/agents/logic.ts';
+import { useHiddenModels } from '../../domains/agents/modelPrefs.ts';
 import { providerStatus } from '../../domains/agents/providerStatus.ts';
 import { agentParts } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
@@ -132,21 +136,25 @@ export function ModelPicker({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-    const rows = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])];
+    const rows = [
+      ...(list.current?.querySelectorAll<HTMLButtonElement>('[data-nav], button[aria-expanded]') ?? []),
+    ];
     const inSearch = e.target === search.current;
     // The row that Enter / ArrowDown reach from the search box: the first match, else the current model.
-    const lead = (query ? undefined : rows.find((r) => r.getAttribute('aria-checked') === 'true')) ?? rows[0];
+    const lead =
+      (query.trim() ? undefined : rows.find((r) => r.getAttribute('aria-checked') === 'true')) ??
+      rows.find((r) => r.hasAttribute('data-model'));
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (inSearch) {
-        (e.key === 'ArrowDown' ? lead : rows.at(-1))?.focus();
+        (e.key === 'ArrowDown' ? (lead ?? rows[0]) : rows.at(-1))?.focus();
         return;
       }
       const next = rows.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1);
       (rows[next] ?? search.current)?.focus();
     } else if (e.key === 'Enter' && inSearch) {
       e.preventDefault();
-      if (lead?.hasAttribute('data-model')) lead.click();
+      lead?.click();
     } else if (!inSearch && e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey) {
       search.current?.focus();
     }
@@ -208,7 +216,7 @@ export function ModelPicker({
                 p={p}
                 agents={agents}
                 info={infoFor(p)}
-                query={query.trim().toLowerCase()}
+                query={query.trim()}
                 selected={p === provider ? (model ?? null) : undefined}
                 onBackend={onBackend}
                 onPick={(m) => {
@@ -224,7 +232,7 @@ export function ModelPicker({
   );
 }
 
-/** One harness: its name (not clickable), its models, and the backend override when it has several. */
+/** One harness's collapsible models and optional backend override. */
 function ProviderGroup({
   p,
   agents,
@@ -245,15 +253,14 @@ function ProviderGroup({
 }) {
   const { toast } = useApp();
   const [advanced, setAdvanced] = useState(false);
+  const [collapsed, setCollapsed] = usePref(`agent.modelsCollapsed.${p}`, false, (s) => s === 'true');
+  const { hidden } = useHiddenModels(p);
   const st = providerStatus(p, agents);
   const off = agents !== null && !st.ok;
   const models = useModels(off ? undefined : info);
   const { label } = PROVIDERS[p];
-  const named = label.toLowerCase().includes(query);
-  const shown = (models ?? []).filter(
-    (m) => named || m.label.toLowerCase().includes(query) || m.id.toLowerCase().includes(query),
-  );
-  if (query && !named && !shown.length) return null;
+  const shown = filterModelGroup(label, models ?? [], hidden, selected, query);
+  if (!shown) return null;
   const backends = (agents ?? []).filter((a) => a.provider === p && a.installed);
   const overridden = info && st.backend && info.backend !== st.backend;
   const row = (id: string | undefined, name: string, hint?: string) => {
@@ -289,23 +296,33 @@ function ProviderGroup({
   return (
     // biome-ignore lint/a11y/useSemanticElements: a titled group of choices, not a form fieldset
     <div className={`ag-ml-group${off ? ' off' : ''}`} role="group" aria-label={label}>
-      <div className="ag-ml-head" data-testid={`agent-row-${p}`}>
-        <ProviderDot provider={p} />
-        <span className="cap">{label}</span>
-        <span className="t3 xs ell">{off ? 'Not installed' : st.line}</span>
-      </div>
-      {off ? (
-        <div className="ag-ml-note mono ell" title={INSTALL[p]}>
-          {INSTALL[p]}
-        </div>
-      ) : models === null ? (
-        <div className="ag-ml-note">Asking the CLI for its models…</div>
-      ) : models.length === 0 ? (
-        row(undefined, 'CLI default model', 'The CLI did not list its models')
-      ) : (
-        shown.map((m) => row(m.id, m.label, m.description ?? m.id))
-      )}
-      {!off && !query && onBackend && backends.length > 1 && (
+      <Disclosure
+        label={
+          <span className="row gap-1h min0">
+            <ProviderDot provider={p} />
+            <span className="cap ell">{label}</span>
+          </span>
+        }
+        meta={off ? 'Not installed' : st.line}
+        open={!collapsed}
+        onToggle={() => setCollapsed(!collapsed)}
+        testId={`agent-row-${p}`}
+      >
+        {off ? (
+          <div className="ag-ml-note mono ell" title={INSTALL[p]}>
+            {INSTALL[p]}
+          </div>
+        ) : models === null ? (
+          <div className="ag-ml-note">Asking the CLI for its models…</div>
+        ) : models.length === 0 ? (
+          row(undefined, 'CLI default model', 'The CLI did not list its models')
+        ) : shown.length ? (
+          shown.map((m) => row(m.id, m.label, m.description ?? m.id))
+        ) : (
+          <div className="ag-ml-note">{query ? 'No models match' : 'No visible models'}</div>
+        )}
+      </Disclosure>
+      {!collapsed && !off && !query && onBackend && backends.length > 1 && (
         <>
           <button
             type="button"

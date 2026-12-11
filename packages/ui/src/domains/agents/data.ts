@@ -1,8 +1,10 @@
-import type { AgentBackendInfo, BackendId, ModelOption } from '@aieditor/shared';
+import type { AgentBackendInfo, BackendId, ModelOption, ProviderId } from '@aieditor/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ApiClient } from '../../api/client.ts';
 import { createLiveValue, useLiveValue } from '../../api/live.ts';
 import { useApp } from '../../state/app.tsx';
 import { recheckOnFocus } from './agentsSync.ts';
+import { mergeModelLists } from './logic.ts';
 
 /**
  * `agents.list`, one shared store: a re-check anywhere (Settings, profile menu, sign-in polling, window
@@ -80,17 +82,31 @@ export function useAgentStatus(): {
 const modelCache = new Map<BackendId, ModelOption[]>();
 const modelAsks = new Map<BackendId, Promise<ModelOption[]>>();
 
+function askModels(api: ApiClient, backend: BackendId): Promise<ModelOption[]> {
+  const pending = modelAsks.get(backend);
+  if (pending) return pending;
+  const ask = api
+    .call('agents.models', { backend })
+    .then((models) => {
+      if (models.length) modelCache.set(backend, models);
+      return models;
+    })
+    .finally(() => modelAsks.delete(backend));
+  modelAsks.set(backend, ask);
+  return ask;
+}
+
 /** The models a backend offers; `null` while unknown. Pass `enabled: false` to wait (e.g. until hovered). */
 export function useModels(info: AgentBackendInfo | undefined, enabled = true): ModelOption[] | null {
   const { api } = useApp();
   const backend = info?.backend;
   const seeded = info?.models;
   const [list, setList] = useState<ModelOption[] | null>(() =>
-    backend ? (modelCache.get(backend) ?? seeded ?? null) : null,
+    backend ? (seeded ?? modelCache.get(backend) ?? null) : null,
   );
   useEffect(() => {
     if (!backend) return setList(null);
-    const known = modelCache.get(backend) ?? seeded;
+    const known = seeded ?? modelCache.get(backend);
     if (known) {
       modelCache.set(backend, known);
       return setList(known);
@@ -98,16 +114,7 @@ export function useModels(info: AgentBackendInfo | undefined, enabled = true): M
     setList(null);
     if (!enabled || !info?.installed) return;
     let live = true;
-    let ask = modelAsks.get(backend);
-    if (!ask) {
-      ask = api.call('agents.models', { backend }).then((m) => {
-        if (m.length) modelCache.set(backend, m);
-        return m;
-      });
-      ask.finally(() => modelAsks.delete(backend)).catch(() => {});
-      modelAsks.set(backend, ask);
-    }
-    ask.then(
+    askModels(api, backend).then(
       (m) => live && setList(m),
       () => live && setList([]),
     );
@@ -116,4 +123,32 @@ export function useModels(info: AgentBackendInfo | undefined, enabled = true): M
     };
   }, [api, backend, seeded, enabled, info?.installed]);
   return list;
+}
+
+/** The union of the models offered by a provider's installed backends. */
+export function useProviderModels(provider: ProviderId): ModelOption[] | null {
+  const { api } = useApp();
+  const { agents, error } = useAgents();
+  const backends = useMemo(
+    () => agents?.filter((info) => info.provider === provider && info.installed),
+    [agents, provider],
+  );
+  const [result, setResult] = useState<{ backends: AgentBackendInfo[]; models: ModelOption[] }>();
+
+  useEffect(() => {
+    if (!backends) return;
+    let live = true;
+    const lists = backends.map(
+      ({ backend, models }) => models ?? modelCache.get(backend) ?? askModels(api, backend).catch(() => []),
+    );
+    void Promise.all(lists).then((lists) => {
+      if (live) setResult({ backends, models: mergeModelLists(lists) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, backends]);
+
+  if (result && result.backends === backends) return result.models;
+  return error && !backends ? [] : null;
 }

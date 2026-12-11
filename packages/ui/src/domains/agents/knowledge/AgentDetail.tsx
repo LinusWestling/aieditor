@@ -9,6 +9,7 @@ import {
 } from '@aieditor/shared';
 import { type ReactNode, useState } from 'react';
 import { useRpc } from '../../../api/hooks.ts';
+import { Checkbox } from '../../../design/controls.tsx';
 import { Dot } from '../../../design/Dot.tsx';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Disclosure, PanelHeader } from '../../../design/layout.tsx';
@@ -17,6 +18,9 @@ import { useApp } from '../../../state/app.tsx';
 import { desktop } from '../../../state/desktop.ts';
 import { KimiAgentApproval } from '../../settings/KimiAgentApproval.tsx';
 import { fmtReset } from '../../usage/format.ts';
+import { useProviderModels } from '../data.ts';
+import { visibleModels } from '../logic.ts';
+import { useHiddenModels } from '../modelPrefs.ts';
 import { callName, skillKey, useSkills } from './data.ts';
 
 const MCP_GROUPS: Array<[McpServerInfo['scope'][], string]> = [
@@ -121,7 +125,35 @@ function McpServers({ servers }: { servers: McpServerInfo[] }) {
   );
 }
 
-/** An agent's drill-in: its limits, built-in tools, MCP servers and the skills it loads, read from its own config. */
+function Models({ provider, open, onToggle }: { provider: ProviderId; open: boolean; onToggle: () => void }) {
+  const models = useProviderModels(provider);
+  const { hidden, setVisible } = useHiddenModels(provider);
+  return (
+    <Disclosure
+      label="Models"
+      meta={models ? `${visibleModels(models, hidden).length} of ${models.length}` : '…'}
+      open={open}
+      onToggle={onToggle}
+      testId="kn-models"
+    >
+      {models === null ? (
+        <div className="t3 xs">Loading models…</div>
+      ) : models.length === 0 ? (
+        <div className="t3 xs">No models listed by this provider.</div>
+      ) : (
+        models.map(({ id, label, description }) => (
+          // biome-ignore lint/a11y/noLabelWithoutControl: Checkbox renders a labelable button.
+          <label key={id} className="kn-line sm" title={description ?? id}>
+            <Checkbox on={!hidden.has(id)} onChange={(on) => setVisible(id, on)} label={label} />
+            <span className="ell">{label}</span>
+          </label>
+        ))
+      )}
+    </Disclosure>
+  );
+}
+
+/** An agent's drill-in: its limits, models, built-in tools, MCP servers and the skills it loads. */
 export function AgentDetail({
   provider,
   info,
@@ -186,6 +218,7 @@ export function AgentDetail({
       )}
       <div className="acct-sec kn-groups">
         {!info && <div className="t3 sm">{label} is not set up on this computer.</div>}
+        {info && <Models provider={provider} open={open === 'models'} onToggle={tog('models')} />}
         {info && tools.error && <div className="warn-t sm">{tools.error.message}</div>}
         {info && !t && !tools.error && <div className="t3 sm">Reading its config…</div>}
         {t && (
