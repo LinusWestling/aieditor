@@ -26,7 +26,7 @@ async function setup(files?: Record<string, string>) {
         events.find((e) => e.topic === topic && pred(e.data as EventMap[T]))?.data as EventMap[T] | undefined,
       { timeoutMs: 4000, intervalMs: 50, what: `a ${topic} event` },
     );
-  return { repo, call, events, waitFor };
+  return { repo, call, events, waitFor, repos: t.repos };
 }
 
 describe('git over the router', () => {
@@ -90,6 +90,19 @@ describe('git over the router', () => {
     ]);
     for (const result of operations) expect(result).toMatchObject({ ok: true, result: { ok: true } });
     expect(repo.git('diff', '--cached', '--name-only').trim()).toBe('b.txt');
+  });
+
+  it('keeps watching the open checkout while others are only peeked at', async () => {
+    const { repo, call, waitFor, repos } = await setup();
+    await call('git.status');
+    // More checkouts than the watcher holds: the repo switcher asks each for its badge.
+    for (let i = 0; i < 9; i++) {
+      const other = await repos.open((await newRepo()).dir);
+      expect(await call('git.status', { repoId: other.id, peek: true })).toMatchObject({ ok: true });
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    await repo.write('after-peeks.txt', 'new file\n');
+    await waitFor('git.changed', (s) => s.counts.untracked === 1);
   });
 
   it('watcher reports work tree edits and git changes made outside the app', async () => {

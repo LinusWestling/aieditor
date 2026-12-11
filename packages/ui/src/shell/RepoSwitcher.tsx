@@ -3,13 +3,13 @@ import { useAction } from '../api/action.ts';
 import { useRpc } from '../api/hooks.ts';
 import { Icon } from '../design/Icon.tsx';
 import { Popover } from '../design/Popover.tsx';
+import { useOpenRepository } from '../domains/git/open.ts';
 import { WorktreeSection } from '../features/worktrees/WorktreeSection.tsx';
 import { useApp } from '../state/app.tsx';
-import { desktop } from '../state/desktop.ts';
 
 /** "feat/tide-chart ↑2 ↓1 · 4 changed", "dev · clean": that repository's own Git status; the path while it cannot be read. */
 function RepoStatus({ repoId, path, folder }: { repoId: string; path: string; folder: boolean }) {
-  const st = useRpc('git.status', folder ? null : { repoId });
+  const st = useRpc('git.status', folder ? null : { repoId, peek: true });
   const s = st.data;
   if (folder) {
     return <span className="t2 xs">folder</span>;
@@ -36,22 +36,13 @@ function RepoStatus({ repoId, path, folder }: { repoId: string; path: string; fo
 export function RepoSwitcher({ onClose }: { onClose: () => void }) {
   const { api, repo, setRepo, repos, scope, setScope, labelOf } = useApp();
   const [q, setQ] = useState('');
-  const [typing, setTyping] = useState(false);
-  const isDesktop = api.role === 'desktop';
+  const { openFolder, available } = useOpenRepository(onClose);
 
-  const [take] = useAction(async (load: Promise<Parameters<typeof setRepo>[0]>) => {
-    setRepo(await load);
+  const [select] = useAction(async (repoId: string) => {
+    setRepo(await api.call('repo.get', { repoId }));
     setScope('repo');
     onClose();
   });
-  const open = (path: string) => take(api.call('repo.open', { path, folder: true }));
-  const select = (repoId: string) => take(api.call('repo.get', { repoId }));
-  const openFolder = async () => {
-    if (desktop) {
-      const p = await desktop.pickFolder();
-      if (p) await open(p);
-    } else setTyping(true);
-  };
 
   const needle = q.trim().toLowerCase();
   // Repositories by recency (the daemon's order), folders after them.
@@ -69,29 +60,19 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
     <Popover width={400} testId="repo-switcher">
       <div className="in" style={{ margin: '2px 2px var(--s1)' }}>
         <Icon name="search" size="s" />
-        {typing ? (
-          <input
-            key="path"
-            // biome-ignore lint/a11y/noAutofocus: the field is the whole point of this state
-            autoFocus
-            placeholder="/path/to/repository"
-            onKeyDown={(e) => e.key === 'Enter' && open(e.currentTarget.value)}
-          />
-        ) : (
-          <input
-            key="filter"
-            // biome-ignore lint/a11y/noAutofocus: opening the switcher is a request to type a repository name
-            autoFocus
-            placeholder="Switch repository…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter') return;
-              if (showAll && (/^all\b/.test(needle) || !items[0])) toggleScope();
-              else if (items[0]) void select(items[0].id);
-            }}
-          />
-        )}
+        <input
+          key="filter"
+          // biome-ignore lint/a11y/noAutofocus: opening the switcher is a request to type a repository name
+          autoFocus
+          placeholder="Switch repository…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            if (showAll && (/^all\b/.test(needle) || !items[0])) toggleScope();
+            else if (items[0]) void select(items[0].id);
+          }}
+        />
       </div>
       {showAll && (
         <button type="button" className="it" onClick={toggleScope} data-testid="scope-all">
@@ -116,7 +97,7 @@ export function RepoSwitcher({ onClose }: { onClose: () => void }) {
           <RepoStatus repoId={r.id} path={r.path} folder={r.kind === 'folder'} />
         </button>
       ))}
-      {isDesktop && (
+      {available && (
         <button type="button" className="it t2" onClick={openFolder}>
           <Icon name="plus" size="s" />
           Open folder or repository…

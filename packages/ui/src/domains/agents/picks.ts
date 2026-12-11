@@ -1,4 +1,12 @@
-import { APP_NAME, type ApprovalMode, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import {
+  type AgentBackendInfo,
+  APP_NAME,
+  type ApprovalMode,
+  type BackendId,
+  PROVIDERS,
+  type ProviderId,
+} from '@aieditor/shared';
+import { clampEffort } from './effort.ts';
 import { providerStatus } from './providerStatus.ts';
 
 /* The agent · model · effort · permission mode picked by hand for new sessions, kept per provider in localStorage. */
@@ -17,6 +25,31 @@ type Pick = {
   mode?: ApprovalMode;
 };
 type Stored = { provider?: ProviderId; picks: Partial<Record<ProviderId, Pick>> };
+
+/** Agent, backend, model and effort requested for a new draft. */
+export interface DraftPreset {
+  provider: ProviderId;
+  backend?: BackendId | undefined;
+  model?: string | undefined;
+  effort?: string | undefined;
+}
+
+/** Preselect another harness in a new draft, restoring its model's last supported effort. */
+export function newChatPreset(
+  provider: ProviderId,
+  model: string | undefined,
+  info: AgentBackendInfo | undefined,
+): DraftPreset {
+  const last = lastPickFor(provider);
+  const wanted =
+    (model ? last.efforts?.[model] : undefined) ?? last.effort ?? info?.defaultEffort ?? undefined;
+  return {
+    provider,
+    backend: info?.backend,
+    model,
+    effort: clampEffort(wanted, info?.efforts, info?.defaultEffort),
+  };
+}
 
 function readPicks(): Stored {
   try {

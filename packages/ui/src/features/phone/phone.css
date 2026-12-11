@@ -76,6 +76,7 @@ html.phone-ui body {
   top: 2px;
   left: calc(50% + 13px);
 }
+.phone.app button.ag-cmp-agent{font:inherit;color:inherit;text-align:left}
 .phone.app :is(button, select, textarea):focus-visible {
   outline: 2px solid var(--ac-text);
   outline-offset: -2px;

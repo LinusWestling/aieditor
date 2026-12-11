@@ -1,4 +1,4 @@
-import type { UpdateEvent } from '@aieditor/shared';
+import { APP_NAME, type UpdateEvent } from '@aieditor/shared';
 
 export interface UpdateChipView {
   label: string;
@@ -7,16 +7,30 @@ export interface UpdateChipView {
   title: string;
 }
 
-/** What the top-bar update chip shows; null until an update is downloaded. */
+/** What the top-bar update chip shows; null until a check has something to report. */
 export function updateChip(u: UpdateEvent): UpdateChipView | null {
+  if (u.state === 'error')
+    return {
+      label: 'Update issue',
+      tone: 'bad',
+      busy: false,
+      title: u.error ?? 'Could not check for updates',
+    };
+  if (u.state === 'available')
+    return {
+      label: 'Downloading update…',
+      tone: 'ac',
+      busy: false,
+      title: `${APP_NAME}${u.version ? ` ${u.version}` : ''} is downloading`,
+    };
   if (u.state !== 'downloaded') return null;
   if (u.installing)
-    return { label: 'Restarting…', tone: 'ac', busy: true, title: 'Installing the update, then restarting' };
+    return { label: 'Updating…', tone: 'ac', busy: true, title: 'Installing the update, then restarting' };
   if (u.installError) return { label: 'Retry update', tone: 'bad', busy: false, title: u.installError };
   return {
-    label: 'Update ready',
+    label: 'Update',
     tone: 'ac',
     busy: false,
-    title: `Install ${u.version} and restart. Running sessions and dev servers stop.`,
+    title: `Install ${APP_NAME}${u.version ? ` ${u.version}` : ''} and restart`,
   };
 }

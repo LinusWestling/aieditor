@@ -1,3 +1,8 @@
+import type { ClientRole } from '@aieditor/shared';
+
+/** Native folder picking and repo.open are available to the desktop client only. */
+export const canOpenFolder = (role: ClientRole | null): boolean => role === 'desktop';
+
 /**
  * Last path segment, on either separator (Windows, D19); a directory entry (`app/`) keeps its trailing slash so it
  * never reads as empty.

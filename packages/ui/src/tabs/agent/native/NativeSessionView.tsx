@@ -12,16 +12,19 @@ import { Dot } from '../../../design/Dot.tsx';
 import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
-import { rememberMode } from '../../../domains/agents/picks.ts';
+import { ModelControl } from '../../../domains/agents/ModelControl.tsx';
+import { type DraftPreset, rememberMode } from '../../../domains/agents/picks.ts';
 import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
 import { QuestionCard } from '../../../domains/sessions/components/QuestionCard.tsx';
+import { sessionControlLock } from '../../../domains/sessions/composer.ts';
 import { usePermissions, useSessionActions, useTranscript } from '../../../domains/sessions/data.ts';
-import { failedPrompt, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
+import { failedPrompt, isBusy, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
 import { XtermView } from '../../../domains/terminal/XtermView.tsx';
 import { UsageStrip } from '../../../domains/usage/UsageStrip.tsx';
 import { useApp } from '../../../state/app.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from '../Composer.tsx';
 import { YoloConfirm } from '../Modes.tsx';
+import { RelaunchNotice } from '../RelaunchNotice.tsx';
 import { ActivityRail } from './ActivityRail.tsx';
 import './native.css';
 import { SessionBranch } from '../SessionBranch.tsx';
@@ -39,6 +42,7 @@ export function NativeSessionView({
   info,
   headerExtra,
   onSelect,
+  onStartNew,
 }: {
   s: SessionSummary;
   /** The repo's sessions (for sub-agents). */
@@ -50,12 +54,14 @@ export function NativeSessionView({
   /** agents.list entry for claude-native (the composer's agent pill). */
   info?: AgentBackendInfo | undefined;
   onSelect?: (sessionId: string) => void;
+  onStartNew: (preset: DraftPreset) => void;
 }) {
   const { api, conn, setTab } = useApp();
   const desktop = api.role === 'desktop';
   const [hidden, setHidden] = usePref(HIDE_KEY, false, (raw) => raw === '1' || raw === 'true');
   const { items } = useTranscript(s.id);
   const actions = useSessionActions(s.id);
+  const controlLock = sessionControlLock(s);
   const attention = useAttention(s.id);
   const composer = useRef<ComposerHandle>(null);
   const [yoloAsk, setYoloAsk] = useState(false);
@@ -162,14 +168,18 @@ export function NativeSessionView({
         <div className="native-usage">
           <UsageStrip sessionId={s.id} provider="claude" items={items} onSelect={onSelect} />
         </div>
+        <RelaunchNotice s={s} />
         <Composer
           ref={composer}
+          draftKey={s.id}
           placeholder="Message Claude… /btw for a side question"
           mode={s.mode}
           info={info}
           provider="claude"
-          model={s.model}
-          working={s.state === 'running' || s.state === 'waiting'}
+          working={isBusy(s.state)}
+          disabled={!!controlLock}
+          controlsLocked={controlLock}
+          picker={<ModelControl s={s} info={info} lockedReason={controlLock} onStartNew={onStartNew} />}
           attach
           onSend={send}
           onStop={stop}

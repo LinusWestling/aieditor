@@ -40,13 +40,8 @@ function releasesUrl(): string | undefined {
   }
 }
 
-/** The feed answered "no / not for you" (a private repo asked without a token): retrying won't change that. */
-const isAccessError = (err: unknown) => {
-  const e = err as { statusCode?: number; message?: string };
-  return [401, 403, 404].includes(e?.statusCode ?? 0) || /\b(401|403|404)\b/.test(String(e?.message ?? ''));
-};
-
 const SIX_HOURS = 6 * 60 * 60 * 1000;
+const ACTIVITY_THROTTLE = 15 * 60 * 1000;
 
 function notesOf(raw: unknown): string[] {
   const strip = (s: string) => s.replace(/<[^>]+>/g, ' ');
@@ -71,6 +66,8 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
   let last: UpdateEvent = { state: 'none' };
   let updater: AppUpdater | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let checking = false;
+  let lastCheck = Number.NEGATIVE_INFINITY;
 
   const set = (e: UpdateEvent) => {
     last = e;
@@ -99,7 +96,7 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     const u = mod.autoUpdater ?? mod.default?.autoUpdater;
     if (!u) return null;
     u.autoDownload = true;
-    u.autoInstallOnAppQuit = false; // installing is always an explicit "Restart to update"
+    u.autoInstallOnAppQuit = false; // installing is always an explicit Update action
     u.allowPrerelease = false;
     u.logger = null;
     if (support.feedUrl) u.setFeedURL({ provider: 'generic', url: support.feedUrl });
@@ -115,23 +112,24 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     u.on('error', (err) => {
       if (installer.error()) return; // the downloaded update stays offered
       set({ state: 'error', error: String(err?.message ?? err), releasesUrl: releasesUrl() });
-      if (isAccessError(err) && timer) {
-        clearInterval(timer);
-        timer = null;
-      }
     });
     updater = u;
     return u;
   }
 
   async function check(): Promise<void> {
-    if (last.state === 'downloaded') return emit(last);
+    if (last.state === 'downloaded' || last.state === 'available') return emit(last);
+    if (checking) return;
+    checking = true;
+    lastCheck = Date.now();
     try {
       const u = await load();
       if (!u) return set({ state: 'none' });
       await u.checkForUpdates();
     } catch (e) {
       set({ state: 'error', error: (e as Error).message, releasesUrl: releasesUrl() });
+    } finally {
+      checking = false;
     }
   }
 
@@ -145,6 +143,10 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
       setTimeout(() => void check(), 10_000).unref();
       timer = setInterval(() => void check(), SIX_HOURS);
       timer.unref();
+    },
+    /** Focus and wake checks are cheap no-ops until the last attempt is fifteen minutes old. */
+    activity(): void {
+      if (support.enabled && Date.now() - lastCheck >= ACTIVITY_THROTTLE) void check();
     },
     async restart(): Promise<void> {
       if (last.state !== 'downloaded' || !updater || last.installing) return;

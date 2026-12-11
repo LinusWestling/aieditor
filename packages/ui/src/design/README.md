@@ -40,7 +40,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | Name | Use it for | Signature |
 |---|---|---|
 | `useEscape` | Close a layer on Escape. Capture phase, so a focused terminal never sees it; layers stack and only the newest one closes; an Escape that ends an IME composition is left alone | `useEscape(onEscape, active = true)` |
-| `usePopover` | Open state + ref for an inline popover; outside click and Escape close it | `usePopover<T>() → {open, setOpen, toggle, ref}` |
+| `usePopover` | Open state + ref for an inline popover; outside click and Escape close it (`outsideClose: false` for a portaled sheet) | `usePopover<T>(outsideClose?) → {open, setOpen, toggle, ref}` |
 | `useDialogFocus` | Mounted once by the shell: focus into every `.veil`, Tab trap, focus return | `useDialogFocus()` |
 | `useFocusReturn` | Give focus back when an overlay (palette, terminal drawer) closes | `useFocusReturn(open, insideSelector)` |
 | `useMedia` | Match a media query | `useMedia(query) → boolean` |

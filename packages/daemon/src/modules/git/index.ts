@@ -25,11 +25,11 @@ async function read<T>(fn: () => Promise<T>): Promise<T> {
 export function registerGit(router: Router, ctx: DaemonContext): void {
   const watchers = new RepoWatchers(ctx.bus, ctx.log.child('git-watch'));
 
-  const repoOf = async (repoId: string) => {
+  const repoOf = async (repoId: string, watch = true) => {
     const info = await ctx.repos.require(repoId);
     if (info.kind === 'folder') fail('not_a_repo', `${info.name} is a folder, not a git repository`);
     const repo = { id: info.id, path: info.path };
-    void watchers.ensure(repo);
+    if (watch) void watchers.ensure(repo);
     return repo;
   };
   /** Run a write op, then notify clients immediately. */
@@ -57,7 +57,9 @@ export function registerGit(router: Router, ctx: DaemonContext): void {
     });
   };
 
-  router.register('git.status', async ({ repoId }) => read(async () => ops.fullStatus(await repoOf(repoId))));
+  router.register('git.status', async ({ repoId, peek }) =>
+    read(async () => ops.fullStatus(await repoOf(repoId, !peek))),
+  );
   router.register('git.diff', async ({ repoId, ...q }) =>
     read(async () => ops.diffFiles(await repoOf(repoId), q)),
   );

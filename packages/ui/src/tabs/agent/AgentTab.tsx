@@ -7,6 +7,7 @@ import { SELECT_SESSION } from '../../state/reviewLink.ts';
 import './agent.css';
 import { useMedia } from '../../design/hooks/useMedia.ts';
 import { useAgentList } from '../../domains/agents/data.ts';
+import type { DraftPreset } from '../../domains/agents/picks.ts';
 import { liveInSubtree } from '../../domains/sessions/archive.ts';
 import { usePermissions } from '../../domains/sessions/data.ts';
 import { Chat } from './Chat.tsx';
@@ -69,17 +70,21 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const [draftProv, setDraftProv] = useState<ProviderId>('claude');
   const [draftRepo, setDraftRepo] = useState<string | undefined>(undefined);
   const [draftKey, setDraftKey] = useState(0);
+  const [draftPreset, setDraftPreset] = useState<DraftPreset | undefined>(undefined);
   const [wantRepo, setWantRepo] = useState<{ id: string | null; n: number } | undefined>(undefined);
-  const startDraft = useCallback((repoId?: string) => {
+  const startDraft = useCallback((repoId?: string, preset?: DraftPreset) => {
     // Every + is a fresh request: a repository's + names it, the general + clears an earlier pick.
     setWantRepo({ id: repoId ?? null, n: Date.now() });
+    setDraftPreset(preset);
+    if (preset) setDraftText(false);
     setDraftOpen((open) => {
-      if (!open) setDraftKey((k) => k + 1);
+      if (!open || preset) setDraftKey((k) => k + 1);
       return true;
     });
     setDraftActive(true);
   }, []);
   const openDraft = useCallback(() => startDraft(), [startDraft]);
+  const openDraftWith = useCallback((preset: DraftPreset) => startDraft(undefined, preset), [startDraft]);
   /** The + on a repository heading (All repositories): a new session that starts in that repository. */
   const openDraftIn = useCallback((repoId: string) => startDraft(repoId), [startDraft]);
   const dropDraft = useCallback(() => {
@@ -226,6 +231,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
               onClose={close}
               headerExtra={x.headerExtra}
               aboveComposer={x.aboveComposer}
+              onStartNew={openDraftWith}
             />
           )}
           terminal={(x) => (
@@ -235,6 +241,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
               info={byBackend.get(cur.backend)}
               headerExtra={x.headerExtra}
               onSelect={select}
+              onStartNew={openDraftWith}
             />
           )}
         />
@@ -251,6 +258,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
           reloadAgents={reload}
           onSelect={select}
           onClose={close}
+          onStartNew={openDraftWith}
         />
       ) : null}
       {mountDraft && repo && (
@@ -261,6 +269,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
             busyRepos={busyRepos}
             onRepo={setDraftRepo}
             wantRepo={wantRepo}
+            preset={draftPreset}
             autoFocus={showDraft}
             onProvider={setDraftProv}
             onText={(t) => setDraftText(t.length > 0)}
