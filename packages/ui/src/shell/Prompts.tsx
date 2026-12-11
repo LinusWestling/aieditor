@@ -1,11 +1,13 @@
 import { APP_NAME } from '@aieditor/shared';
 import { useEffect, useState } from 'react';
+import { useAction } from '../api/action.ts';
 import { Dot } from '../design/Dot.tsx';
 import { useEscape } from '../design/hooks/useEscape.ts';
 import { Icon } from '../design/Icon.tsx';
 import { Glyph } from '../design/layout.tsx';
 import { Modal } from '../design/Modal.tsx';
 import { Popover } from '../design/Popover.tsx';
+import { isBusy } from '../domains/sessions/logic.ts';
 import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
 import { overlays, useOverlays } from '../state/overlays.ts';
@@ -126,10 +128,22 @@ export function QuitModal() {
   );
 }
 
-/** The “Update ready” chip in the top bar: one click installs the downloaded update and restarts. */
+/** The top-bar update chip: a ready update installs in one click when no agent session is active. */
 export function UpdateChip() {
   const u = useUpdate();
-  const { toast } = useApp();
+  const { api, toast } = useApp();
+  const [openOrInstall, checkingSessions] = useAction(async () => {
+    if (u.state !== 'downloaded' || !desktop) {
+      overlays.setUpdate(true);
+      return;
+    }
+    const sessions = await api.call('session.list', {});
+    if (sessions.some((s) => isBusy(s.state))) {
+      overlays.setUpdate(true);
+      return;
+    }
+    desktop.restartForUpdate();
+  });
   useEffect(() => {
     if (u.installError) toast(`Could not install the update: ${u.installError}`, 'error');
   }, [u.installError, toast]);
@@ -139,14 +153,14 @@ export function UpdateChip() {
     <button
       type="button"
       className={`chip ${chip.tone} upd-chip`}
-      disabled={chip.busy}
+      disabled={chip.busy || checkingSessions}
       title={chip.title}
       aria-live="polite"
-      onClick={() => (desktop ? desktop.restartForUpdate() : overlays.setUpdate(true))}
+      onClick={() => void openOrInstall()}
       data-testid="update-chip"
     >
       <Icon name="download" size="s" />
-      {chip.label}
+      {checkingSessions ? 'Checking…' : chip.label}
     </button>
   );
 }
@@ -162,8 +176,7 @@ export function UpdatePrompt() {
   useEffect(() => {
     if (!update) return;
     api.call('session.list', {}).then(
-      (s) =>
-        setBusy({ sessions: s.filter((x) => x.state === 'running' || x.state === 'waiting').length, dev: 0 }),
+      (s) => setBusy({ sessions: s.filter((x) => isBusy(x.state)).length, dev: 0 }),
       () => setBusy({ sessions: 0, dev: 0 }),
     );
   }, [update, api]);
@@ -173,7 +186,7 @@ export function UpdatePrompt() {
     if (!idleRestart) return;
     const t = setInterval(async () => {
       const s = await api.call('session.list', {}).catch(() => null);
-      if (s && !s.some((x) => x.state === 'running' || x.state === 'waiting' || x.state === 'starting')) {
+      if (s && !s.some((x) => isBusy(x.state))) {
         clearInterval(t);
         setIdleRestart(false);
         desktop?.restartForUpdate?.();
@@ -255,7 +268,7 @@ export function UpdatePrompt() {
                 desktop?.restartForUpdate?.();
               }}
             >
-              {u.installing ? 'Restarting…' : 'Restart now'}
+              {u.installing ? 'Updating…' : 'Restart now'}
             </button>
           </>
         ) : (
@@ -275,7 +288,7 @@ export function UpdatePrompt() {
               type="button"
               className="btn"
               onClick={() => desktop?.checkForUpdates?.()}
-              disabled={u.state === 'checking'}
+              disabled={u.state === 'checking' || u.state === 'available'}
             >
               Check again
             </button>

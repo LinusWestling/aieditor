@@ -17,7 +17,8 @@ import { gitRef, relPath, repoId, repoOnly } from './schemas.ts';
 const hunkSel = z.object({ path: relPath, hunkIds: z.array(z.string()).min(1) }).strict();
 
 export const gitMethods = {
-  'git.status': def<GitStatus>()(repoOnly, 'device'),
+  /** `peek`: a one-off look (a badge for another checkout) that does not start watching it. */
+  'git.status': def<GitStatus>()(z.object({ repoId, peek: z.boolean().optional() }).strict(), 'device'),
   'git.diff': def<GitDiffFile[]>()(
     z
       .object({

@@ -2,6 +2,7 @@ import type { GitOpResult, GitStatus, PreviewItem } from '@aieditor/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useEvent, useRpc } from '../../api/hooks.ts';
 import { Icon } from '../../design/Icon.tsx';
+import type { DraftPreset } from '../../domains/agents/picks.ts';
 import { usePermissions, useSpawnRequests } from '../../domains/sessions/data.ts';
 import { type TabId, useApp } from '../../state/app.tsx';
 import { CommitPage } from './CommitPage.tsx';
@@ -17,7 +18,7 @@ import { SessionList } from './SessionList.tsx';
 type Route =
   | { v: 'home' }
   | { v: 'chat'; id: string; req?: string }
-  | { v: 'new'; prompt?: string }
+  | { v: 'new'; prompt?: string; preset?: DraftPreset }
   | { v: 'profile' }
   | { v: 'file'; path: string }
   | { v: 'commit' }
@@ -26,7 +27,7 @@ type Route =
 
 export interface PhoneNav {
   chat(id: string, replace?: boolean): void;
-  newSession(prompt?: string): void;
+  newSession(prompt?: string, preset?: DraftPreset): void;
   diffFile(path: string, replace?: boolean): void;
   commit(): void;
   view(item: PreviewItem): void;
@@ -116,9 +117,12 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
         setStacks((s) => ({ ...s, agent: [{ v: 'home' }, { v: 'chat', id }] }));
       } else push({ v: 'chat', id }, replace);
     },
-    newSession: (prompt) => {
+    newSession: (prompt, preset) => {
       setTab('agent');
-      setStacks((s) => ({ ...s, agent: [{ v: 'home' }, { v: 'new', ...(prompt ? { prompt } : {}) }] }));
+      setStacks((s) => ({
+        ...s,
+        agent: [{ v: 'home' }, { v: 'new', ...(prompt ? { prompt } : {}), ...(preset ? { preset } : {}) }],
+      }));
     },
     diffFile: (path, replace) => {
       if (tab !== 'review') {
@@ -152,7 +156,8 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   else if (tab === 'agent') {
     if (route.v === 'chat')
       page = <PhoneChat key={route.id} sessionId={route.id} staleReq={route.req ?? null} nav={nav} />;
-    else if (route.v === 'new') page = <NewSession nav={nav} initialPrompt={route.prompt} />;
+    else if (route.v === 'new')
+      page = <NewSession nav={nav} initialPrompt={route.prompt} preset={route.preset} />;
     else
       page = (
         <>

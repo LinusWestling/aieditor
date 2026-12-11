@@ -11,7 +11,7 @@ import { Checkbox } from '../../design/controls.tsx';
 import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useAgents, useModels } from '../../domains/agents/data.ts';
 import { backendsFor, initialEffort, modelChoices, pickBackend } from '../../domains/agents/launch.ts';
-import { draftProvider } from '../../domains/agents/picks.ts';
+import { type DraftPreset, draftProvider } from '../../domains/agents/picks.ts';
 import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
 import { useSettings } from '../../domains/settings/data.ts';
 import { useUsage } from '../../domains/usage/data.ts';
@@ -22,17 +22,25 @@ import type { PhoneNav } from './PhoneMain.tsx';
 
 /* ph-new: provider, harness, model, effort, prompt, permissions and worktree for a new session. */
 
-export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPrompt?: string | undefined }) {
+export function NewSession({
+  nav,
+  initialPrompt,
+  preset,
+}: {
+  nav: PhoneNav;
+  initialPrompt?: string | undefined;
+  preset?: DraftPreset | undefined;
+}) {
   const { api, repo } = useApp();
   const { agents, byBackend } = useAgents();
   const { usage } = useUsage();
   const { settings } = useSettings();
   // Every provider stays pickable: the daemon says why a start fails (not installed, signed out).
   const providers = Object.keys(PROVIDERS) as ProviderId[];
-  const [prov, setProv] = useState<ProviderId | null>(null);
-  const [be, setBe] = useState<BackendId | null>(null);
-  const [mdl, setMdl] = useState<string | null>(null);
-  const [eff, setEff] = useState<string | null>(null);
+  const [prov, setProv] = useState<ProviderId | null>(preset?.provider ?? null);
+  const [be, setBe] = useState<BackendId | null>(preset?.backend ?? null);
+  const [mdl, setMdl] = useState<string | null>(preset ? (preset.model ?? '') : null);
+  const [eff, setEff] = useState<string | null>(preset?.effort ?? null);
   const [md, setMd] = useState<ApprovalMode | null>(null);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const [wt, setWt] = useState(true);

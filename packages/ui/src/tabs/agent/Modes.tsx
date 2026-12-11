@@ -12,28 +12,30 @@ export function ModePill({
   onClick,
   pending,
   open,
+  lockedReason,
 }: {
   mode: ApprovalMode;
   /** The mode menu is open (aria-expanded). */
   open?: boolean;
   onClick: () => void;
   pending?: boolean | undefined;
+  lockedReason?: string | undefined;
 }) {
   return (
     <button
       type="button"
-      className={`mode${mode === 'yolo' ? ' yolo' : ''}`}
-      title="Approval mode for this session (⇧⇥)"
+      className={`mode${mode === 'yolo' ? ' yolo' : ''}${lockedReason ? ' ag-locked' : ''}`}
+      title={lockedReason ?? 'Approval mode for this session (⇧⇥)'}
       onClick={onClick}
       data-testid="mode-pill"
       aria-haspopup="menu"
       aria-expanded={!!open}
-      disabled={pending}
+      disabled={pending || !!lockedReason}
       aria-busy={pending}
     >
       <Icon name={MODES[mode].icon} size="s" />
       {pending ? 'Switching…' : mode === 'yolo' ? `${MODES[mode].label} · no approvals` : MODES[mode].label}
-      <Icon name="cd" size="s" />
+      <Icon name={lockedReason ? 'lock' : 'cd'} size="s" />
     </button>
   );
 }
@@ -90,7 +92,6 @@ export function ModeMenu({
     items.at(to % items.length)?.focus();
   };
   return (
-    // biome-ignore lint/a11y/useSemanticElements: an ARIA menu; arrow keys are handled on the container
     <div
       ref={root}
       className="pop ag-mode-pop"

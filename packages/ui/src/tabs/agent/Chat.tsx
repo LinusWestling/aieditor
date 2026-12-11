@@ -16,9 +16,11 @@ import { Icon } from '../../design/Icon.tsx';
 import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
 import { useModels } from '../../domains/agents/data.ts';
-import { rememberMode } from '../../domains/agents/picks.ts';
+import { ModelControl } from '../../domains/agents/ModelControl.tsx';
+import { type DraftPreset, rememberMode } from '../../domains/agents/picks.ts';
 import { QuestionCard } from '../../domains/sessions/components/QuestionCard.tsx';
 import { SpawnCards } from '../../domains/sessions/components/SpawnCard.tsx';
+import { sessionControlLock } from '../../domains/sessions/composer.ts';
 import { useSessionActions, useSpawnRequests, useTranscript } from '../../domains/sessions/data.ts';
 import {
   changedFilesTotals,
@@ -35,7 +37,6 @@ import { openInReview } from '../../state/reviewLink.ts';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
 import { CrashCard, LoginCard, RateCard } from './Failures.tsx';
 import { AutoDelegateControl, HubItemCard, reportedChildren, requestHandoff } from './hub/index.ts';
-import { ModelControl } from './ModelControl.tsx';
 import { YoloConfirm } from './Modes.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
 import { RelaunchNotice } from './RelaunchNotice.tsx';
@@ -64,6 +65,7 @@ export function Chat({
   headerExtra,
   aboveComposer,
   onSent,
+  onStartNew,
 }: {
   s: SessionSummary;
   parent: SessionSummary | undefined;
@@ -81,6 +83,7 @@ export function Chat({
   aboveComposer?: ReactNode;
   /** Claude native (W3): a slash command opens the TUI, where its output is. */
   onSent?: (text: string) => void;
+  onStartNew: (preset: DraftPreset) => void;
 }) {
   const { api, toast, setTab, repo } = useApp();
   const { items } = useTranscript(s.id);
@@ -130,6 +133,7 @@ export function Chat({
   const isChild = s.origin === 'subagent';
   const signedOut = s.state === 'error' && s.statusLine === 'signed out';
   const crashed = s.state === 'error' && !signedOut;
+  const controlLock = sessionControlLock(s);
   const working = isBusy(s.state);
   const placeholder = isChild
     ? `${label}’s own sub-agent: message its parent instead`
@@ -332,7 +336,7 @@ export function Chat({
         perms={perms}
         onSelect={onSelect}
       />
-      {isChild ? (
+      {isChild && (
         <div className="t3 sm ag-subnote" data-testid="subagent-note">
           {label}’s own sub-agent: read-only
           {parent ? (
@@ -344,28 +348,25 @@ export function Chat({
             </>
           ) : null}
         </div>
-      ) : (
-        <>
-          <RelaunchNotice s={s} />
-          <Composer
-            ref={composer}
-            draftKey={s.id}
-            placeholder={placeholder}
-            mode={s.mode}
-            modePending={modePending}
-            info={info}
-            provider={s.provider}
-            model={s.model ? modelLabel(s.model, models ?? undefined) : undefined}
-            working={working && !isChild}
-            disabled={isChild || signedOut || crashed}
-            picker={isChild ? undefined : <ModelControl s={s} info={info} />}
-            attach
-            onSend={send}
-            onStop={stop}
-            onMode={(m) => void setMode(m)}
-          />
-        </>
       )}
+      <RelaunchNotice s={s} />
+      <Composer
+        ref={composer}
+        draftKey={s.id}
+        placeholder={placeholder}
+        mode={s.mode}
+        modePending={modePending}
+        info={info}
+        provider={s.provider}
+        working={working && !isChild}
+        disabled={!!controlLock}
+        controlsLocked={controlLock}
+        picker={<ModelControl s={s} info={info} lockedReason={controlLock} onStartNew={onStartNew} />}
+        attach
+        onSend={send}
+        onStop={stop}
+        onMode={(m) => void setMode(m)}
+      />
       {yoloAsk && (
         <YoloConfirm
           title={s.title}

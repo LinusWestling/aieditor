@@ -1,0 +1,158 @@
+/* Agent, model and effort picker, shared by desktop popovers and phone sheets. */
+button.ag-picker {
+  font-size: var(--t-xs);
+  color: var(--text-2);
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+button.ag-picker > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.ag-agentpick {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ag-agentpick.sheetpick {
+  position: static;
+}
+.ag-model-pop {
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: 480px;
+  z-index: 30;
+}
+.ag-model-sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 2px;
+}
+.ag-model-sheet-hd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 0 var(--s1) var(--s2);
+}
+.ag-ml-search {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  padding: 6px var(--s2);
+  font-size: var(--t-sm);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+.ag-ml-search::placeholder {
+  color: var(--text-3);
+}
+.ag-ml-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.ag-model-sheet .ag-ml-list {
+  flex: 1;
+}
+.ag-ml-list:empty::after {
+  content: 'No models match';
+  display: block;
+  padding: var(--s2);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+.ag-ml-group + .ag-ml-group {
+  margin-top: var(--s1);
+  border-top: 1px solid var(--line);
+}
+.ag-ml-group .kn-g.open {
+  background: none;
+}
+.ag-ml-group .kn-gh:hover {
+  background: var(--hover);
+}
+.ag-ml-group .kn-gb {
+  gap: 0;
+  padding: 0;
+}
+.ag-ml-group .kn-gh .cap {
+  padding: 0;
+  white-space: nowrap;
+}
+.ag-ml-group.off {
+  opacity: 0.55;
+}
+.ag-ml-note {
+  padding: 2px var(--s2) var(--s2);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+.ag-ml-list .mi {
+  width: 100%;
+  align-items: center;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.ag-ml-group .kn-gh:focus-visible,
+.ag-ml-list .mi:focus-visible,
+.ag-ml-adv:focus-visible {
+  background: var(--hover);
+  outline: 2px solid var(--ac-line);
+  outline-offset: -2px;
+}
+.ag-ml-adv {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px var(--s2);
+  border-radius: var(--r1);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ag-ml-adv:hover {
+  color: var(--text);
+}
+.ag-ml-backends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px var(--s2) var(--s1) 26px;
+}
+.ag-ml-backends .chip {
+  cursor: pointer;
+}
+.ag-ml-backends .chip.on {
+  background: var(--sel);
+  box-shadow: var(--sel-ring);
+}
+.ag-ml-effort {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s2) var(--s1);
+  border-top: 1px solid var(--line);
+}
+.ag-ml-effort .seg {
+  align-self: stretch;
+}
+.ag-ml-effort.off {
+  opacity: 0.65;
+}
+.pill.ag-cmp-agent.ag-locked {
+  border-style: dashed;
+  cursor: default;
+}
+.phone .ag-model-sheet .mi {
+  min-height: 44px;
+}

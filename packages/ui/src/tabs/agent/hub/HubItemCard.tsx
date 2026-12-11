@@ -93,7 +93,7 @@ function ReportCard({
   const { list, reload } = useWorktrees(child ? (repo?.id ?? undefined) : undefined);
   const { merge, openInReview, busy } = useWorktreeActions(list, reload);
   const wt = child ? list.find((w) => w.path === child.worktreePath && !w.isMain) : undefined;
-  const diff = useRpc('git.status', wt?.repoId ? { repoId: wt.repoId } : null).data;
+  const diff = useRpc('git.status', wt?.repoId ? { repoId: wt.repoId, peek: true } : null).data;
   return (
     <HubReport
       provider={child?.provider}

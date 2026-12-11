@@ -13,17 +13,19 @@ import { usePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { Disclosure } from '../../design/layout.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
-import { INSTALL } from '../../domains/agents/AgentConnect.tsx';
-import { useModels } from '../../domains/agents/data.ts';
-import { filterModelGroup } from '../../domains/agents/logic.ts';
-import { useHiddenModels } from '../../domains/agents/modelPrefs.ts';
-import { providerStatus } from '../../domains/agents/providerStatus.ts';
-import { agentParts } from '../../domains/sessions/list.ts';
+import { Sheet } from '../../design/Sheet.tsx';
 import { useApp } from '../../state/app.tsx';
+import { agentParts } from '../sessions/list.ts';
+import { INSTALL } from './AgentConnect.tsx';
+import { useModels } from './data.ts';
 import { agentChip, effortLabel, effortName } from './effort.ts';
+import { filterModelGroup } from './logic.ts';
+import { useHiddenModels } from './modelPrefs.ts';
+import { providerStatus } from './providerStatus.ts';
+import './ModelPicker.css';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
-/** Width of the menu (agent.css .ag-model-pop). */
+/** Width of the desktop menu (ModelPicker.css .ag-model-pop). */
 const MENU_W = 300;
 
 const BACKEND_NAME: Partial<Record<BackendId, string>> = {
@@ -104,6 +106,9 @@ export function ModelPicker({
   ariaLabel,
   title,
   footer,
+  presentation = 'popover',
+  newChat = false,
+  modelLockedReason,
 }: {
   providers: ProviderId[];
   agents: AgentBackendInfo[] | null;
@@ -121,9 +126,14 @@ export function ModelPicker({
   title?: string;
   /** Under the list, e.g. the effort control. */
   footer?: ReactNode;
+  presentation?: 'popover' | 'sheet';
+  /** Other harnesses open a preselected draft instead of changing this session. */
+  newChat?: boolean;
+  /** The current harness's model rows stay visible but disabled. */
+  modelLockedReason?: string | undefined;
 }) {
   // Outside click closes it; Escape closes it and gives the focus back to the chip.
-  const { open, setOpen, ref } = usePopover<HTMLSpanElement>();
+  const { open, setOpen, ref } = usePopover<HTMLSpanElement>(presentation !== 'sheet');
   const [query, setQuery] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -135,7 +145,7 @@ export function ModelPicker({
   // Open above the whole composer, not over its text, and stay inside the window.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ref` is usePopover's stable ref; run on open only
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || presentation === 'sheet') return;
     const me = ref.current?.getBoundingClientRect();
     if (!me) return;
     const top = ref.current?.closest('.cmp')?.getBoundingClientRect().top ?? me.top;
@@ -183,12 +193,47 @@ export function ModelPicker({
     }
   };
 
+  const choices = (
+    <>
+      <input
+        ref={search}
+        className="ag-ml-search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Filter models…"
+        aria-label="Filter models"
+        spellCheck={false}
+        data-testid="model-filter"
+      />
+      <div ref={list} className="ag-ml-list">
+        {providers.map((p) => (
+          <ProviderGroup
+            key={p}
+            p={p}
+            agents={agents}
+            info={infoFor(p)}
+            query={query.trim()}
+            selected={p === provider ? (model ?? null) : undefined}
+            startNew={newChat && p !== provider}
+            lockedReason={p === provider ? modelLockedReason : undefined}
+            onBackend={onBackend}
+            onPick={(m) => {
+              close();
+              onPick(p, m);
+            }}
+          />
+        ))}
+      </div>
+      {footer}
+    </>
+  );
+
   return (
     <span
       ref={ref}
-      className="ag-agentpick"
+      className={`ag-agentpick${presentation === 'sheet' ? ' sheetpick' : ''}`}
       onBlur={(e) => {
-        if (open && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        if (presentation === 'popover' && open && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
       <button
@@ -209,49 +254,33 @@ export function ModelPicker({
         <span className="xs t2 ell">{chip}</span>
         <Icon name="cd" size="s" />
       </button>
-      {open && (
-        <div
-          className="pop ag-model-pop"
-          role="dialog"
-          aria-label="Choose a model"
-          style={place}
-          onKeyDown={onKeyDown}
-          // Clicks on headers and gaps keep the focus (and the keyboard) in the menu.
-          onMouseDown={(e) => {
-            if (e.target !== search.current && e.target !== list.current) e.preventDefault();
-          }}
-          data-testid={menuTestId}
-        >
-          <input
-            ref={search}
-            className="ag-ml-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter models…"
-            aria-label="Filter models"
-            spellCheck={false}
-            data-testid="model-filter"
-          />
-          <div ref={list} className="ag-ml-list">
-            {providers.map((p) => (
-              <ProviderGroup
-                key={p}
-                p={p}
-                agents={agents}
-                info={infoFor(p)}
-                query={query.trim()}
-                selected={p === provider ? (model ?? null) : undefined}
-                onBackend={onBackend}
-                onPick={(m) => {
-                  close();
-                  onPick(p, m);
-                }}
-              />
-            ))}
+      {open &&
+        (presentation === 'sheet' ? (
+          <Sheet onClose={close} tall testId={menuTestId}>
+            <div className="ag-model-sheet-hd">
+              <b className="lg">Model & effort</b>
+              <span className="t3 xs">this session</span>
+            </div>
+            <div className="ag-model-sheet" role="dialog" aria-label="Choose a model" onKeyDown={onKeyDown}>
+              {choices}
+            </div>
+          </Sheet>
+        ) : (
+          <div
+            className="pop ag-model-pop"
+            role="dialog"
+            aria-label="Choose a model"
+            style={place}
+            onKeyDown={onKeyDown}
+            // Clicks on headers and gaps keep the focus (and the keyboard) in the menu.
+            onMouseDown={(e) => {
+              if (e.target !== search.current && e.target !== list.current) e.preventDefault();
+            }}
+            data-testid={menuTestId}
+          >
+            {choices}
           </div>
-          {footer}
-        </div>
-      )}
+        ))}
     </span>
   );
 }
@@ -263,6 +292,8 @@ function ProviderGroup({
   info,
   query,
   selected,
+  startNew,
+  lockedReason,
   onBackend,
   onPick,
 }: {
@@ -272,6 +303,8 @@ function ProviderGroup({
   query: string;
   /** The current model when this is the current harness (null: its CLI default). */
   selected: string | null | undefined;
+  startNew: boolean;
+  lockedReason: string | undefined;
   onBackend: ((p: ProviderId, backend: BackendId) => void) | undefined;
   onPick: (model: string | undefined) => void;
 }) {
@@ -296,8 +329,9 @@ function ProviderGroup({
         type="button"
         role="radio"
         aria-checked={on}
-        className={`mi${on ? ' on' : ''}`}
-        title={hint}
+        className={`mi${on ? ' on' : ''}${lockedReason ? ' off' : ''}`}
+        title={lockedReason ?? hint}
+        disabled={!!lockedReason}
         onClick={() => onPick(id)}
         onContextMenu={(e) => {
           if (!id) return;
@@ -313,7 +347,7 @@ function ProviderGroup({
       >
         {on ? <Icon name="check" size="s" /> : <span />}
         <span className="sm ell">{name}</span>
-        <span className="m" />
+        <span className="m">{startNew ? 'Start new chat with…' : ''}</span>
       </button>
     );
   };
@@ -390,12 +424,14 @@ export function EffortControl({
   value,
   onChange,
   full,
+  disabledReason,
 }: {
   info: AgentBackendInfo | undefined;
   value: string | undefined;
   onChange: (effort: string) => void;
   /** Full names ("Medium") where there is room, as in the agent menu. */
   full?: boolean;
+  disabledReason?: string | undefined;
 }) {
   const levels = info?.efforts ?? [];
   if (levels.length === 0) return null;
@@ -410,7 +446,8 @@ export function EffortControl({
       options={levels.map((l) => ({
         value: l,
         label: full ? effortName(l) : effortLabel(l),
-        title: `Effort: ${l}${unverified}`,
+        title: disabledReason ?? `Effort: ${l}${unverified}`,
+        disabled: !!disabledReason,
         testid: `effort-${l}`,
       }))}
     />

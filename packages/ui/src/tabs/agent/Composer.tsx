@@ -13,7 +13,7 @@ import {
 import { IconButton } from '../../design/controls.tsx';
 import { usePopover } from '../../design/hooks/usePopover.ts';
 import { Icon } from '../../design/Icon.tsx';
-import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { composerButton } from '../../domains/sessions/composer.ts';
 import {
   applySkill,
   backspaceToken,
@@ -57,8 +57,8 @@ export interface ComposerHandle {
 }
 
 /**
- * The composer under every chat: text, approval-mode pill (ag-mode, ⇧⇥), agent/model pill,
- * stop (esc) and send (⏎). `picker` replaces the agent pill (ag-empty: pick who does it).
+ * The composer under every chat: text, approval-mode pill (ag-mode, ⇧⇥), agent · model · effort pill,
+ * and one send (⏎) / stop (esc) slot. Only a draft adds the header strip.
  */
 export const Composer = forwardRef<
   ComposerHandle,
@@ -67,17 +67,14 @@ export const Composer = forwardRef<
     mode: ApprovalMode;
     info: AgentBackendInfo | undefined;
     provider: ProviderId;
-    model?: string | undefined;
     working: boolean;
     disabled?: boolean;
+    /** Why attach, skills and permission mode are locked in place. */
+    controlsLocked?: string | undefined;
     modePending?: boolean;
-    picker?: ReactNode;
-    /** More quiet controls after the mode pill. */
-    extra?: ReactNode;
+    picker: ReactNode;
     /** A strip above the text (the draft chat's "Where": project and workspace). */
     header?: ReactNode;
-    /** A labelled send button ("Start") with its key hint, instead of the round arrow. */
-    sendLabel?: string;
     /** Why sending is not possible yet (e.g. no project chosen); typing still works. */
     blocked?: string | undefined;
     /**
@@ -182,7 +179,7 @@ export const Composer = forwardRef<
   const [imgs, setImgs] = useState<ComposerImage[]>([]);
   const [imgErr, setImgErr] = useState('');
   const addFiles = async (files: File[]) => {
-    if (!p.attach) return;
+    if (!p.attach || p.controlsLocked) return;
     const ok = files.filter((f) => IMG_TYPES.includes(f.type));
     if (!ok.length) return;
     if (ok.some((f) => f.size > MAX_BYTES)) setImgErr('Images must be under 10 MB');
@@ -357,7 +354,9 @@ export const Composer = forwardRef<
               void send();
             } else if (e.key === 'Tab' && e.shiftKey) {
               e.preventDefault();
-              if (!p.modePending && !sendInFlight.current) p.onMode(nextMode(p.mode, p.info));
+              if (!p.controlsLocked && !p.modePending && !sendInFlight.current) {
+                p.onMode(nextMode(p.mode, p.info));
+              }
             } else if (e.key === 'Escape' && p.working && p.onStop) {
               e.preventDefault();
               p.onStop();
@@ -392,21 +391,29 @@ export const Composer = forwardRef<
               label="Attach image"
               size="s"
               ghost
+              disabled={!!p.controlsLocked}
+              className={p.controlsLocked ? 'ag-locked' : undefined}
+              title={p.controlsLocked ?? 'Attach image'}
               data-testid="attach"
               onClick={() => fileIn.current?.click()}
             />
           </>
         ) : (
-          <span className="btn icon sm ghost ag-attach-off" title="Attach file">
+          <span
+            className="btn icon sm ghost ag-attach-off ag-locked"
+            title={p.controlsLocked ?? 'Attachments are not available in this composer'}
+          >
             <Icon name="clip" size="s" />
           </span>
         )}
         <IconButton
           icon="slash"
           label="Skills"
-          title="Skills (type / in the box)"
+          title={p.controlsLocked ?? 'Skills (type / in the box)'}
           size="s"
           ghost
+          disabled={!!p.controlsLocked}
+          className={p.controlsLocked ? 'ag-locked' : undefined}
           data-testid="slash-btn"
           // Keep the text: a `/` goes in at the caret (as its own word) and the menu opens there.
           onMouseDown={(e) => e.preventDefault()}
@@ -418,11 +425,16 @@ export const Composer = forwardRef<
             edit(insertSlash(text, from, to));
           }}
         />
-        {p.picker && <span className="ag-cmp-sep" aria-hidden="true" />}
         {p.picker}
         <span ref={modeMenu.ref} className="row">
-          <ModePill mode={p.mode} pending={p.modePending} open={modeMenu.open} onClick={modeMenu.toggle} />
-          {modeMenu.open && (
+          <ModePill
+            mode={p.mode}
+            pending={p.modePending}
+            lockedReason={p.controlsLocked}
+            open={modeMenu.open}
+            onClick={modeMenu.toggle}
+          />
+          {modeMenu.open && !p.controlsLocked && (
             <ModeMenu
               cur={p.mode}
               info={p.info}
@@ -440,44 +452,22 @@ export const Composer = forwardRef<
             Sending…
           </span>
         )}
-        {p.extra}
         <span className="sp" />
-        {!p.picker && (
-          <span className="pill ghost sm ag-cmp-agent">
-            <ProviderDot provider={p.provider} />
-            <span className="xs t2 ell" title={p.model || 'CLI default model'}>
-              {p.model || p.info?.backend.replace(/-acp$/, '') || 'default'}
-            </span>
+        {p.blocked && (
+          <span className="xs t3 ag-send-hint" role="status">
+            {p.blocked}
           </span>
         )}
-        {p.working && p.onStop && (
+        {composerButton(p.working, text, !!p.onStop) === 'stop' ? (
           <button type="button" className="stopb" title="Stop (esc)" onClick={p.onStop} data-testid="stop">
             <i />
           </button>
-        )}
-        {p.sendLabel ? (
-          <>
-            <span className="xs t3 ag-send-hint" aria-hidden="true">
-              {p.blocked ?? '⏎'}
-            </span>
-            <button
-              type="button"
-              className="btn sm pri ag-send-l"
-              disabled={!!p.disabled || !!p.blocked || p.modePending || sending || !text.trim()}
-              title={p.blocked ?? `${p.sendLabel} (⏎)`}
-              onClick={() => void send()}
-              data-testid="send"
-            >
-              {p.sendLabel}
-              <Icon name="send" size="s" />
-            </button>
-          </>
         ) : (
           <button
             type="button"
-            className={`send${text.trim() && !p.disabled && !p.modePending && !sending ? '' : ' off'}`}
-            disabled={p.disabled || p.modePending || sending || !text.trim()}
-            title="Send (⏎)"
+            className={`send${text.trim() && !p.disabled && !p.blocked && !p.modePending && !sending ? '' : ' off'}`}
+            disabled={p.disabled || !!p.blocked || p.modePending || sending || !text.trim()}
+            title={p.blocked ?? p.controlsLocked ?? 'Send (⏎)'}
             onClick={() => void send()}
             data-testid="send"
           >

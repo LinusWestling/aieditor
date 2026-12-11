@@ -84,6 +84,8 @@ app.whenReady().then(async () => {
   }
   await openWindow();
   updater.start();
+  app.on('browser-window-focus', updater.activity);
+  powerMonitor.on('resume', updater.activity);
   app.on('activate', () => {
     if (!hasWindow()) void openWindow();
   });

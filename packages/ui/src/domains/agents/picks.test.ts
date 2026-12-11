@@ -1,5 +1,6 @@
+import type { AgentBackendInfo } from '@aieditor/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { lastPick, lastPickFor, rememberMode, rememberPick } from './picks.ts';
+import { lastPick, lastPickFor, newChatPreset, rememberMode, rememberPick } from './picks.ts';
 
 const memoryStorage = () => {
   const values = new Map<string, string>();
@@ -22,5 +23,26 @@ describe('rememberMode', () => {
     expect(lastPickFor('codex').mode).toBe('plan');
     expect(lastPickFor('gemini').mode).toBeUndefined();
     expect(lastPick().provider).toBe('claude');
+  });
+});
+
+describe('newChatPreset', () => {
+  it('carries another harness, model and its last supported effort into a draft', () => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    rememberPick('codex', 'gpt-large', 'high');
+    rememberPick('codex', 'gpt-small', 'medium');
+    const info = {
+      backend: 'codex-acp',
+      efforts: ['low', 'high'],
+      defaultEffort: 'low',
+    } as AgentBackendInfo;
+
+    expect(newChatPreset('codex', 'gpt-large', info)).toEqual({
+      provider: 'codex',
+      backend: 'codex-acp',
+      model: 'gpt-large',
+      effort: 'high',
+    });
+    expect(newChatPreset('codex', 'gpt-small', info).effort).toBe('low');
   });
 });

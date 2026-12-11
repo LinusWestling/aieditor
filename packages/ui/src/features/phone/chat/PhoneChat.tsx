@@ -5,10 +5,12 @@ import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
 import { useAgents } from '../../../domains/agents/data.ts';
+import { ModelControl } from '../../../domains/agents/ModelControl.tsx';
 import { LimitCard } from '../../../domains/sessions/components/LimitCard.tsx';
 import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
 import { QuestionCard } from '../../../domains/sessions/components/QuestionCard.tsx';
 import { SpawnCards } from '../../../domains/sessions/components/SpawnCard.tsx';
+import { composerButton, sessionControlLock } from '../../../domains/sessions/composer.ts';
 import {
   usePermissions,
   useSessionActions,
@@ -92,6 +94,7 @@ export function PhoneChat({
   const parent = s.parentId ? sessions.find((x) => x.id === s.parentId) : undefined;
   const yolo = s.mode === 'yolo';
   const busy = isBusy(s.state);
+  const controlLock = sessionControlLock(s);
   const stop = () => void actions.cancel();
 
   const send = async () => {
@@ -150,34 +153,50 @@ export function PhoneChat({
         <textarea
           rows={2}
           value={text}
-          disabled={limited}
+          disabled={limited || !!controlLock}
           aria-label="Message"
-          placeholder="Write a message…"
+          placeholder={controlLock ?? 'Write a message…'}
           onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && busy && !controlLock) {
+              e.preventDefault();
+              stop();
+            }
+          }}
         />
         <div className="pcmp-actions">
+          <ModelControl
+            s={s}
+            info={byBackend.get(s.backend)}
+            presentation="sheet"
+            lockedReason={controlLock}
+            onStartNew={(preset) => nav.newSession(undefined, preset)}
+          />
           <button
             type="button"
-            className={`pmode${yolo ? ' yolo' : ''}`}
+            className={`pmode${yolo ? ' yolo' : ''}${controlLock ? ' ag-locked' : ''}`}
             aria-label={`Approval mode: ${MODES[s.mode].label}`}
+            title={controlLock}
+            disabled={!!controlLock}
             onClick={() => setSheet('mode')}
             data-testid="ph-mode-chip"
           >
             <Icon name={MODES[s.mode].icon} size="s" />
             {MODES[s.mode].short}
-            <Icon name="cd" size="s" />
+            <Icon name={controlLock ? 'lock' : 'cd'} size="s" />
           </button>
           <UsageButton u={u} limited={limited} onOpen={() => setSheet('usage')} />
           <span className="sp" />
-          {busy && !text.trim() ? (
+          {composerButton(busy, text, !controlLock) === 'stop' ? (
             <button type="button" className="send" onClick={stop} aria-label="Stop" data-testid="ph-stop">
               <Icon name="stop" />
             </button>
           ) : (
             <button
               type="button"
-              className={`send${text.trim() && !limited ? '' : ' off'}`}
-              disabled={!text.trim() || limited}
+              className={`send${text.trim() && !limited && !controlLock ? '' : ' off'}`}
+              disabled={!text.trim() || limited || !!controlLock}
+              title={controlLock}
               onClick={send}
               aria-label="Send"
             >

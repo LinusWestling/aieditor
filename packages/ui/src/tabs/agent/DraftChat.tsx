@@ -8,7 +8,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import type { useAgentList } from '../../domains/agents/data.ts';
+import { clampEffort } from '../../domains/agents/effort.ts';
+import { AgentPicker } from '../../domains/agents/ModelPicker.tsx';
 import {
+  type DraftPreset,
   draftProvider,
   lastPickFor,
   rememberBackend,
@@ -21,11 +24,9 @@ import { STARTER_TASKS } from '../../domains/onboarding/logic.ts';
 import { resolveDraftMode } from '../../domains/sessions/logic.ts';
 import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { AgentPicker } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
 import { DraftRepoPicker } from './DraftRepoPicker.tsx';
 import { draftRepoId } from './draftRepo.ts';
-import { clampEffort } from './effort.ts';
 import { YoloConfirm } from './Modes.tsx';
 
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
@@ -44,6 +45,7 @@ export function DraftChat({
   onText,
   onDiscard,
   wantRepo,
+  preset,
   autoFocus = true,
 }: {
   agents: ReturnType<typeof useAgentList>['agents'];
@@ -58,6 +60,8 @@ export function DraftChat({
   onDiscard?: (() => void) | undefined;
   /** Start in this repository (the sidebar's + on a repository heading); `n` makes a repeat pick count. */
   wantRepo?: { id: string | null; n: number } | undefined;
+  /** Another harness picked in a running chat's model menu. */
+  preset?: DraftPreset | undefined;
   autoFocus?: boolean;
 }) {
   const { api, repo, repos, toast, scope } = useApp();
@@ -71,12 +75,14 @@ export function DraftChat({
     provider: ProviderId;
     model: string | undefined;
     effort: string | undefined;
-  } | null>(null);
+  } | null>(preset ? { provider: preset.provider, model: preset.model, effort: preset.effort } : null);
   const provider = pick?.provider ?? draftProvider(agents, settings?.defaultProvider);
   const st = providerStatus(provider, agents);
   // The default backend of a harness, unless another installed one was chosen under Advanced.
   const [chosen, setChosen] = useState<Partial<Record<ProviderId, BackendId | undefined>>>(() =>
-    Object.fromEntries(PROVIDER_IDS.map((p) => [p, lastPickFor(p).backend])),
+    Object.fromEntries(
+      PROVIDER_IDS.map((p) => [p, p === preset?.provider ? preset.backend : lastPickFor(p).backend]),
+    ),
   );
   const infoFor = (p: ProviderId) =>
     agents?.find((a) => a.backend === chosen[p] && a.installed) ??
@@ -272,8 +278,15 @@ export function DraftChat({
               )}
             </>
           }
-          sendLabel="Start"
-          blocked={repoId ? undefined : 'Choose a project first'}
+          blocked={
+            !repoId
+              ? 'Choose a project first'
+              : !st.ok
+                ? st.signedOut
+                  ? `Sign in to ${PROVIDERS[provider].label} to start`
+                  : 'Connect an agent to start'
+                : undefined
+          }
           onText={onText}
           {...(onDiscard ? { onEscapeEmpty: onDiscard } : {})}
           onMode={(m) => (m === 'yolo' ? setYoloAsk(true) : chooseMode(m))}

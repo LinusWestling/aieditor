@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { baseName, branchRows, checkoutBranch, dirName } from './logic.ts';
+import { baseName, branchRows, canOpenFolder, checkoutBranch, dirName } from './logic.ts';
+
+describe('canOpenFolder', () => {
+  it('offers the native folder flow to desktop clients only', () => {
+    expect(canOpenFolder('desktop')).toBe(true);
+    expect(canOpenFolder('device')).toBe(false);
+    expect(canOpenFolder(null)).toBe(false);
+  });
+});
 
 describe('baseName', () => {
   it('takes the last segment', () => {

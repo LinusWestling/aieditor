@@ -118,7 +118,7 @@
   flex-wrap: wrap;
   gap: var(--s2);
 }
-.phone.app .pcmp-actions :is(.pmode, .pus) {
+.phone.app .pcmp-actions :is(.pmode, .pus, .ag-cmp-agent) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -138,6 +138,11 @@
 .phone.app .pcmp-actions .pmode.yolo {
   background: var(--bad-soft);
   color: var(--bad);
+}
+.phone.app .pcmp-actions :is(.pmode, .ag-cmp-agent).ag-locked {
+  border-style: dashed;
+  border-color: var(--line-2);
+  cursor: not-allowed;
 }
 .phone.app .pcmp-actions .send {
   width: 44px;

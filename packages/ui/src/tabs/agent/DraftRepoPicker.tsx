@@ -1,7 +1,9 @@
 import type { RecentRepo } from '@aieditor/shared';
 import { useState } from 'react';
+import { IconButton } from '../../design/controls.tsx';
 import { Icon } from '../../design/Icon.tsx';
 import { Menu } from '../../design/Popover.tsx';
+import { useOpenRepository } from '../../domains/git/open.ts';
 import { useApp } from '../../state/app.tsx';
 import { draftRepoItems } from './draftRepo.ts';
 
@@ -17,6 +19,7 @@ export function DraftRepoPicker({
   onPick: (repoId: string) => void;
 }) {
   const { repos, labelOf } = useApp();
+  const { openFolder, busy, available } = useOpenRepository((repo) => onPick(repo.id));
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const cur = repos.find((r) => r.id === repoId);
   const icon = (r: RecentRepo | undefined) => (r?.kind === 'folder' ? 'folder' : 'branch');
@@ -35,6 +38,17 @@ export function DraftRepoPicker({
         <span className="ell ag-draft-repo">{cur ? labelOf(cur) : 'Choose a project'}</span>
         <Icon name="cd" size="s" />
       </button>
+      {available && (
+        <IconButton
+          icon="plus"
+          label="Add project folder…"
+          size="s"
+          ghost
+          disabled={busy}
+          onClick={() => void openFolder()}
+          data-testid="draft-repo-add"
+        />
+      )}
       {anchor && (
         <Menu
           anchor={anchor}
