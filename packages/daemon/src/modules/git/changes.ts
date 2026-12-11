@@ -90,13 +90,21 @@ export async function readDiff(repo: RepoRef, q: DiffQuery): Promise<ParsedDiffF
   if (q.base) {
     const mb = await runGit(cwd, ['merge-base', q.base, 'HEAD']);
     const from = mb.exitCode === 0 ? mb.stdout.trim() : q.base;
-    return parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, from, ...pathspec]));
+    // Everything since the base, so new files nobody has added yet count too (an agent's fresh work).
+    return withUntracked(
+      cwd,
+      q.path,
+      parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, from, ...pathspec])),
+    );
   }
   if (q.staged) {
     return parseDiff(await git(cwd, ['diff', '--cached', ...DIFF_FLAGS, ...ctx, ...pathspec]));
   }
-  const files = parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, ...pathspec]));
-  for (const rel of await listUntracked(cwd, q.path)) {
+  return withUntracked(cwd, q.path, parseDiff(await git(cwd, ['diff', ...DIFF_FLAGS, ...ctx, ...pathspec])));
+}
+
+async function withUntracked(cwd: string, path: string | undefined, files: ParsedDiffFile[]) {
+  for (const rel of await listUntracked(cwd, path)) {
     const f = await untrackedDiff(cwd, rel);
     if (f) files.push(f);
   }

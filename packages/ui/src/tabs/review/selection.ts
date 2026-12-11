@@ -1,3 +1,4 @@
+import type { ReviewOpen } from '../../state/reviewLink.ts';
 import type { ChangedFile } from './changes.ts';
 import { stagedPaths } from './changes.ts';
 
@@ -80,4 +81,17 @@ export function requested(
   if (match) return { path: match.path, side: want.side };
   const first = files[0];
   return first ? { path: first.path, side: first.side } : null;
+}
+
+/**
+ * What to do with an open request from another tab now: compare with a base once Code review shows the
+ * requested repo and branch ("wait" while the repo switch has not landed), or pick requested files.
+ */
+export function openStep(
+  want: ReviewOpen,
+  repoId: string | undefined,
+  branch: string | null,
+): 'wait' | 'base' | 'files' {
+  if (!('base' in want)) return 'files';
+  return want.repoId === repoId && want.branch === branch ? 'base' : 'wait';
 }

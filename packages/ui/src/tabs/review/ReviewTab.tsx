@@ -11,7 +11,7 @@ import { ReviewBar } from './ReviewBar.tsx';
 import { ReviewMain, ReviewNotReady } from './ReviewMain.tsx';
 import { type ReviewModal, ReviewModals } from './ReviewModals.tsx';
 import { ReviewSidebar } from './ReviewSidebar.tsx';
-import { keepSelection, requested, type Selection, type Sidebar } from './selection.ts';
+import { keepSelection, openStep, requested, type Selection, type Sidebar } from './selection.ts';
 import { useNarrow } from './useDiffSet.ts';
 import { useGit } from './useGit.ts';
 import { useReviewActions } from './useReviewActions.ts';
@@ -71,15 +71,26 @@ export function ReviewTab({
   }, [items, sel, sidebar, changeByPath]);
 
   // Open what another tab asked for once the Changes list shows it.
+  const setBase = prefs.setBase;
   useEffect(() => {
     if (!want) return;
     setScreen('review');
+    const step = openStep(want, repoId, branchName);
+    if (step === 'wait') return; // still showing the previous repo
+    if ('base' in want) {
+      // The worktree against the branch it came from; keepSelection opens the first file once listed.
+      setBase(want.base);
+      setSidebar('base');
+      setSel(null);
+      setWant(null);
+      return;
+    }
     if (sidebar !== 'changes') return setSidebar('changes');
     if (items.length === 0) return; // status not loaded yet
     const pick = requested(want, changeByPath);
     if (pick) setSel(pick);
     setWant(null);
-  }, [want, sidebar, items, changeByPath]);
+  }, [want, repoId, branchName, setBase, sidebar, items, changeByPath]);
 
   const chooseBase = (b: string) => {
     prefs.setBase(b);

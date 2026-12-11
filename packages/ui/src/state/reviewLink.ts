@@ -2,12 +2,20 @@ import { APP_NAME } from '@aieditor/shared';
 
 /**
  * Open files in Code review on a given side (the Agent tab's files chip and "Open in review": the agent's
- * own working-tree change, not a staged change of the same file). Code review may not be mounted yet, so
- * the request is kept until it reads it on mount; a mounted tab gets the event.
+ * own working-tree change, not a staged change of the same file), or compare a worktree's branch with
+ * the branch it came from ("Review its diff"). Code review may not be mounted yet, so the request is kept
+ * until it reads it on mount; a mounted tab gets the event.
  */
-export interface ReviewOpen {
+export type ReviewOpen = ReviewOpenFiles | ReviewOpenBase;
+export interface ReviewOpenFiles {
   paths: string[];
   side: 'unstaged' | 'staged';
+}
+/** Show everything `branch` (checked out in `repoId`) changed since `base`, first file open. */
+export interface ReviewOpenBase {
+  repoId: string;
+  branch: string;
+  base: string;
 }
 export const REVIEW_OPEN = `${APP_NAME}:review-open`;
 let pendingOpen: ReviewOpen | null = null;

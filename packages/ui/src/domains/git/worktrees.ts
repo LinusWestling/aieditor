@@ -1,8 +1,8 @@
 import type { WorktreeInfo } from '@aieditor/shared';
-import { APP_NAME } from '@aieditor/shared';
 import { useAction } from '../../api/action.ts';
 import { isNotImplemented, useEvent, useRpc } from '../../api/hooks.ts';
 import { useApp } from '../../state/app.tsx';
+import { openInReview as requestReview } from '../../state/reviewLink.ts';
 import { mergeBack } from './mergeBack.ts';
 
 /** git's own wording is accurate but doesn't say what to do: translate the two common stops. */
@@ -37,16 +37,12 @@ export function useWorktrees(repoId: string | undefined) {
 }
 
 /**
- * cr-worktree compares a worktree against the branch it came from: if Code review has no base
- * remembered for this worktree yet, seed it with the tagged base branch. The key matches the
- * one ReviewTab uses for its per-repo, per-branch base (cr-base).
+ * cr-worktree compares a worktree against the branch it came from: ask Code review to show that
+ * comparison (base = the tagged base branch) with the first file open.
  */
-function seedReviewBase(wt: WorktreeInfo | undefined) {
+function compareWithBase(wt: WorktreeInfo | undefined) {
   if (!wt?.repoId || wt.isMain || !wt.branch || !wt.baseBranch) return;
-  const key = `${APP_NAME}.base.${wt.repoId}.${wt.branch}`;
-  try {
-    if (!localStorage.getItem(key)) localStorage.setItem(key, wt.baseBranch);
-  } catch {}
+  requestReview({ repoId: wt.repoId, branch: wt.branch, base: wt.baseBranch });
 }
 
 /** Actions on a worktree: open it in Code review, merge it back, discard it. Errors are toasted. */
@@ -55,9 +51,9 @@ export function useWorktreeActions(all: WorktreeInfo[], reload?: () => void) {
 
   const [openInReview] = useAction(async (repoId: string | undefined) => {
     if (!repoId) return;
-    seedReviewBase(all.find((w) => w.repoId === repoId));
     setRepo(await api.call('repo.get', { repoId }));
     setTab('review');
+    compareWithBase(all.find((w) => w.repoId === repoId));
   });
 
   const [merge, merging] = useAction(async (wt: WorktreeInfo) => {
