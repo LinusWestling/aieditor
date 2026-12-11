@@ -10,8 +10,11 @@ describe('START_SCOPE', () => {
 });
 
 describe('repoPill', () => {
-  it('is locked to All repos on the Agent tab, whatever repository the window is in', () => {
-    expect(repoPill('agent', repo, false)).toMatchObject({ text: ALL_REPOS, locked: true });
+  it('is locked on the Agent tab and names the open session’s repository, so it is always visible', () => {
+    expect(repoPill('agent', repo, false)).toMatchObject({ text: 'fitzap', locked: true });
+    expect(repoPill('agent', repo, false).title).toContain('/dev/fitzap');
+  });
+  it('says All repos on the Agent tab only while no repository is open', () => {
     expect(repoPill('agent', null, true)).toMatchObject({ text: ALL_REPOS, locked: true });
   });
   it('is the repository switcher on Code review and Preview', () => {

@@ -13,8 +13,9 @@ export interface RepoPill {
 }
 
 /**
- * The top bar's repository pill. On the Agent tab it is locked to "All repos" (each session names its
- * repository, a new one picks it in the composer); on Code review and Preview it is the repository switcher.
+ * The top bar's repository pill. On the Agent tab it is locked (a session's repository is chosen by opening that
+ * session, a new one picks it in the composer) and names the repository or folder the open session works in, so
+ * it is always visible; "All repos" only while there is none. On Code review and Preview it is the switcher.
  */
 export function repoPill(
   tab: TabId,
@@ -23,9 +24,11 @@ export function repoPill(
 ): RepoPill {
   if (tab === 'agent') {
     return {
-      text: ALL_REPOS,
+      text: repo?.label ?? ALL_REPOS,
       locked: true,
-      title: 'Sessions from every repository. Pick a new session’s repository in its composer.',
+      title: repo
+        ? `${repo.path} · open a session of another repository to switch`
+        : 'Sessions from every repository. Pick a new session’s repository in its composer.',
     };
   }
   return {

@@ -93,7 +93,6 @@ export function SessionTree({
   const { scope, setScope, repos, repo, labelOf } = useApp();
   const now = useNow(sessions.some(isLive) ? 5000 : 30_000);
   const { active, archived } = useMemo(() => groupArchived(sessions), [sessions]);
-  const tree = useMemo(() => buildTree(active), [active]);
   const archTree = useMemo(() => buildTree(archived), [archived]);
   const tags = useMemo(
     () => sameTitleTags([...sessions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))),
@@ -101,12 +100,12 @@ export function SessionTree({
   );
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
   const permSet = useMemo(() => new Set(perms.map((p) => p.sessionId)), [perms]);
-  /* "All repositories": one heading per repository in a fixed order, quiet ones folded (choice kept per repo) */
+  /* One heading per repository in a fixed order, quiet ones folded (choice kept per repo). "This repository"
+     scope shows its one heading too, so the list always says which repository or folder a session works in. */
   const allScope = scope === 'all';
   const groups = useMemo(
-    () =>
-      allScope ? groupByRepo(sessions, repos, permSet).map((g) => ({ g, tree: buildTree(g.sessions) })) : [],
-    [allScope, sessions, repos, permSet],
+    () => groupByRepo(sessions, repos, permSet).map((g) => ({ g, tree: buildTree(g.sessions) })),
+    [sessions, repos, permSet],
   );
   const repoName = useMemo(() => new Map(repos.map((r) => [r.id, labelOf(r)])), [repos, labelOf]);
   const ui = useSidebarState(selected, byId);
@@ -198,14 +197,13 @@ export function SessionTree({
     togglePick: ui.togglePick,
     openMenu,
   };
-  const row = (t: typeof tree, s: SessionSummary, inArchive = false) => (
+  const row = (t: typeof archTree, s: SessionSummary, inArchive = false) => (
     <SessionRow key={s.id} env={env} tree={t} s={s} depth={0} inArchive={inArchive} matchedAbove={false} />
   );
 
-  const roots = tree.roots.filter((s) => !q || keeps(tree, s, q));
   const archRoots = archTree.roots.filter((s) => !q || keeps(archTree, s, q));
 
-  /* The unsent new-session row. It belongs to the repository it will start in: inside that group in All scope. */
+  /* The unsent new-session row. It belongs to the repository it will start in: inside that group when it has one. */
   const draftRepo = draft?.repoId ?? repo?.id;
   const draftGroup = groups.some(({ g }) => g.repoId === draftRepo);
   const draftRow = draft && (
@@ -242,65 +240,59 @@ export function SessionTree({
           onPlusMenu={plusMenu}
         />
         <div className="sx-list" role="tree" aria-label="Sessions" onKeyDown={listKeys}>
-          {draft && !(allScope && draftGroup) && draftRow}
+          {draft && !draftGroup && draftRow}
           {none ? (
             <div className="sx-none">No sessions yet</div>
           ) : (
             <>
-              {(allScope ? groups.length : roots.length) === 0 && !q && !draft && (
-                <div className="sx-none">No active sessions</div>
-              )}
+              {groups.length === 0 && !q && !draft && <div className="sx-none">No active sessions</div>}
               {q &&
-                (allScope
-                  ? groups.every(({ tree: t }) => !t.roots.some((r) => keeps(t, r, q)))
-                  : roots.length === 0) &&
+                groups.every(({ tree: t }) => !t.roots.some((r) => keeps(t, r, q))) &&
                 archRoots.length === 0 && <div className="sx-none">Nothing matches</div>}
-              {allScope
-                ? groups.map(({ g, tree: t }) => {
-                    const shown = t.roots.filter((r) => !q || keeps(t, r, q));
-                    if (q && shown.length === 0) return null;
-                    const folded = q === '' && isFolded(g, ui.folds, { current: repo?.id, selected });
-                    const sum = countsText(g);
-                    return (
-                      <div className="sx-rg" key={g.repoId} data-testid="repo-group">
-                        <div className="sx-rgr">
-                          <button
-                            type="button"
-                            className="sx-rgh"
-                            aria-expanded={!folded}
-                            title={`${g.name}: ${sum}`}
-                            data-testid="repo-group-toggle"
-                            onClick={() => ui.toggleGroup(g.repoId, folded)}
-                          >
-                            <Icon name={folded ? 'cr' : 'cd'} size="s" />
-                            <span className="n">{g.name}</span>
-                            <span className="sp" />
-                            {/* Counts only while folded: open, the rows say it themselves. */}
-                            {folded && (
-                              <span className="c" data-testid="repo-group-count">
-                                {g.running > 0 && <span className="run">{g.running} running</span>}
-                                {g.running > 0 && g.needs > 0 && ' · '}
-                                {g.needs > 0 && <span className="need">{g.needs} needs you</span>}
-                                {g.running === 0 && g.needs === 0 && sum}
-                              </span>
-                            )}
-                          </button>
-                          <IconButton
-                            icon="plus"
-                            label={`New session in ${g.name}`}
-                            size="s"
-                            ghost
-                            className="sx-rg-new"
-                            data-testid="repo-group-new"
-                            onClick={() => onNewIn(g.repoId)}
-                          />
-                        </div>
-                        {g.repoId === draftRepo && draft && draftRow}
-                        {!folded && shown.map((s) => row(t, s))}
-                      </div>
-                    );
-                  })
-                : roots.map((s) => row(tree, s))}
+              {groups.map(({ g, tree: t }) => {
+                const shown = t.roots.filter((r) => !q || keeps(t, r, q));
+                if (q && shown.length === 0) return null;
+                const folded = q === '' && isFolded(g, ui.folds, { current: repo?.id, selected });
+                const sum = countsText(g);
+                return (
+                  <div className="sx-rg" key={g.repoId} data-testid="repo-group">
+                    <div className="sx-rgr">
+                      <button
+                        type="button"
+                        className="sx-rgh"
+                        aria-expanded={!folded}
+                        title={`${g.name}: ${sum}`}
+                        data-testid="repo-group-toggle"
+                        onClick={() => ui.toggleGroup(g.repoId, folded)}
+                      >
+                        <Icon name={folded ? 'cr' : 'cd'} size="s" />
+                        <span className="n">{g.name}</span>
+                        <span className="sp" />
+                        {/* Counts only while folded: open, the rows say it themselves. */}
+                        {folded && (
+                          <span className="c" data-testid="repo-group-count">
+                            {g.running > 0 && <span className="run">{g.running} running</span>}
+                            {g.running > 0 && g.needs > 0 && ' · '}
+                            {g.needs > 0 && <span className="need">{g.needs} needs you</span>}
+                            {g.running === 0 && g.needs === 0 && sum}
+                          </span>
+                        )}
+                      </button>
+                      <IconButton
+                        icon="plus"
+                        label={`New session in ${g.name}`}
+                        size="s"
+                        ghost
+                        className="sx-rg-new"
+                        data-testid="repo-group-new"
+                        onClick={() => onNewIn(g.repoId)}
+                      />
+                    </div>
+                    {g.repoId === draftRepo && draft && draftRow}
+                    {!folded && shown.map((s) => row(t, s))}
+                  </div>
+                );
+              })}
               {archived.length > 0 && (!q || archRoots.length > 0) && (
                 <div className="sx-archived" data-testid="archived-group">
                   <div className="sx-archived-r">

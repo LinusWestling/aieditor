@@ -23,7 +23,8 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
   const profile = usePopover();
   const head = status?.branch ?? repo?.head;
   const changed = status ? status.entries.length : 0;
-  // The Agent tab spans every repository: the pill is locked and the branch moves to the session's chat header.
+  // The Agent tab spans every repository: the pill is locked (it names the open session's repository) and the
+  // branch is shown read-only, since switching it under a working agent is the agent's call.
   const onAgent = !settings && tab === 'agent';
   const pill = repoPill(
     onAgent ? 'agent' : tab,
@@ -47,6 +48,7 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
             data-testid="repo-pill"
             title={pill.title}
           >
+            {onAgent && repo?.kind === 'folder' && <Icon name="folder" size="s" />}
             <b className="ell" style={{ maxWidth: 160 }}>
               {pill.text}
             </b>
@@ -55,7 +57,25 @@ export function TopBar({ status }: { status: GitStatus | undefined }) {
           {switcher.open && !pill.locked && <RepoSwitcher onClose={() => switcher.setOpen(false)} />}
         </div>
         {/* BranchPill hosts the git toasts; on the Agent tab they are mounted on their own. */}
-        {onAgent ? <GitToasts /> : repo && repo.kind !== 'folder' && <BranchPill head={head} />}
+        {onAgent ? (
+          <>
+            {repo && repo.kind !== 'folder' && head && (
+              <span
+                className="pill ghost mono desk"
+                title={`The main checkout is on ${head.branch ?? 'a detached HEAD'}`}
+                data-testid="agent-branch"
+              >
+                <Icon name="branch" size="s" />
+                <span className="ell bp-head">
+                  {head.branch ?? `detached ${head.oid?.slice(0, 7) ?? ''}`}
+                </span>
+              </span>
+            )}
+            <GitToasts />
+          </>
+        ) : (
+          repo && repo.kind !== 'folder' && <BranchPill head={head} />
+        )}
       </div>
       <div className="tabs" role="tablist">
         {tabs.map(([id, label, icon, badge]) => (
