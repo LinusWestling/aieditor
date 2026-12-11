@@ -7,6 +7,7 @@ import { EventBus } from '../src/core/events.ts';
 import { createLogger, type Logger } from '../src/core/log.ts';
 import type { ErrorClass } from '../src/modules/agents/backend.ts';
 import { BackendCatalog } from '../src/modules/sessions/backendCatalog.ts';
+import { deleteArchived } from '../src/modules/sessions/deleteArchived.ts';
 import { LiveSessionRegistry } from '../src/modules/sessions/live.ts';
 import { SettingsStore } from '../src/modules/settings/store.ts';
 import { eventually } from './support/eventually.ts';
@@ -279,6 +280,50 @@ describe('prompt delivery keeps every prompt with its images', () => {
     await reg.prompt(s.id, 'look', 'desktop', [IMG]);
     await eventually(() => live.prompts.length === 2);
     expect(live.prompts[1]?.images?.[0]?.data).toBe(PNG);
+  });
+});
+
+describe('deleteArchived (session.delete)', () => {
+  it('removes archived sessions with their children and their files, and leaves the rest', async () => {
+    const { reg, dataDir, create } = await rig();
+    const parent = await create();
+    const child = await reg.create({
+      repoId: 'r',
+      cwd: dataDir,
+      provider: 'codex',
+      backend: 'codex-acp',
+      parentId: parent.id,
+    });
+    const keep = await create();
+    const active = await create();
+    await reg.archive(parent.id, true);
+    await reg.archive(keep.id, true);
+    const deleted = await deleteArchived(reg, [parent.id, active.id]);
+    expect(deleted).toBe(2);
+    expect(reg.get(parent.id)).toBeUndefined();
+    expect(reg.get(child.id)).toBeUndefined();
+    expect(reg.get(keep.id)).toMatchObject({ archived: true });
+    expect(reg.get(active.id)).toBeDefined();
+    await expect(readFile(path.join(dataDir, 'sessions', `${parent.id}.json`))).rejects.toThrow();
+    await reg.stopAll();
+  });
+
+  it('keeps an archived session that still has an active child', async () => {
+    const { reg, dataDir, create } = await rig();
+    const parent = await create();
+    const child = await reg.create({
+      repoId: 'r',
+      cwd: dataDir,
+      provider: 'codex',
+      backend: 'codex-acp',
+      parentId: parent.id,
+    });
+    await reg.archive(parent.id, true);
+    await reg.archive(child.id, false);
+    expect(await deleteArchived(reg, [parent.id])).toBe(0);
+    expect(reg.get(parent.id)).toBeDefined();
+    expect(reg.get(child.id)).toBeDefined();
+    await reg.stopAll();
   });
 });
 

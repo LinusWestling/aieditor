@@ -7,6 +7,7 @@ import type { Router } from '../../core/router.ts';
 import { Signer } from '../../core/signing.ts';
 import { GitError } from '../git/runner.ts';
 import { listCheckouts } from '../worktrees/index.ts';
+import { deleteArchived } from './deleteArchived.ts';
 import { createImagesRoute, signedImageUrl } from './images.ts';
 import { titleFrom } from './live.ts';
 
@@ -86,6 +87,7 @@ export function registerSessions(router: Router, ctx: DaemonContext, opts: Sessi
   });
   router.register('session.retry', (p) => reg.retry(p.sessionId));
   router.register('session.archive', (p) => reg.archive(p.sessionId, p.archived));
+  router.register('session.delete', async (p) => ({ deleted: await deleteArchived(reg, p.sessionIds) }));
   router.register('agents.models', (p) => reg.models(p.backend, p.refresh ?? false));
   // Switches that restart the CLI: `force` stops running sub-agents, `source` goes to the relaunch log.
   const relaunch = (method: string, p: { force?: boolean }, caller: { role: string }) => ({

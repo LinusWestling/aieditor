@@ -1,0 +1,60 @@
+/**
+ * The Archived heading's actions: "Select" to tick chats and delete them, or "Delete all". While
+ * selecting: All/None, "Delete (N)" and Cancel. Deleting is confirmed by the caller.
+ */
+export function ArchiveActions({
+  picked,
+  shownIds,
+  onPick,
+  onDelete,
+}: {
+  /** Ticked archived sessions; null when not selecting. */
+  picked: ReadonlySet<string> | null;
+  /** Every archived session in the list (what "All" and "Delete all" take). */
+  shownIds: string[];
+  onPick: (next: ReadonlySet<string> | null) => void;
+  onDelete: (ids: string[]) => void;
+}) {
+  if (picked === null)
+    return (
+      <span className="sx-archived-a">
+        <button type="button" onClick={() => onPick(new Set())} data-testid="archived-select">
+          Select
+        </button>
+        <button
+          type="button"
+          className="bad"
+          onClick={() => onDelete(shownIds)}
+          data-testid="archived-delete-all"
+        >
+          Delete all
+        </button>
+      </span>
+    );
+  // Ticks of chats that are gone (deleted meanwhile) do not count.
+  const ids = shownIds.filter((id) => picked.has(id));
+  const all = ids.length === shownIds.length;
+  return (
+    <span className="sx-archived-a">
+      <button
+        type="button"
+        onClick={() => onPick(all ? new Set() : new Set(shownIds))}
+        data-testid="archived-pick-all"
+      >
+        {all ? 'None' : 'All'}
+      </button>
+      <button
+        type="button"
+        className="bad"
+        disabled={ids.length === 0}
+        onClick={() => onDelete(ids)}
+        data-testid="archived-delete-picked"
+      >
+        Delete ({ids.length})
+      </button>
+      <button type="button" onClick={() => onPick(null)} data-testid="archived-select-cancel">
+        Cancel
+      </button>
+    </span>
+  );
+}

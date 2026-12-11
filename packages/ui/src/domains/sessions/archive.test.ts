@@ -1,6 +1,6 @@
 import type { SessionSummary } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import { descendants, finishedChildren, groupArchived, liveInSubtree } from './archive.ts';
+import { deletionSet, descendants, finishedChildren, groupArchived, liveInSubtree } from './archive.ts';
 
 const mk = (id: string, o: Partial<SessionSummary> = {}): SessionSummary =>
   ({
@@ -50,5 +50,21 @@ describe('archive grouping', () => {
     const list = [mk('p', { state: 'idle' }), mk('k', { parentId: 'p', state: 'running' })];
     expect(liveInSubtree(list, list[0] as SessionSummary).map((s) => s.id)).toEqual(['k']);
     expect(descendants(list, 'p').map((s) => s.id)).toEqual(['k']);
+  });
+});
+
+describe('deletionSet', () => {
+  it('takes archived sessions with everything below them', () => {
+    const all = [
+      mk('p', { archived: true }),
+      mk('c', { parentId: 'p', archived: true }),
+      mk('g', { parentId: 'c', archived: true }),
+      mk('x', { archived: true }),
+    ];
+    expect([...deletionSet(all, ['p'])].sort()).toEqual(['c', 'g', 'p']);
+  });
+  it('skips sessions that are not archived or have an active session below', () => {
+    const all = [mk('a'), mk('p', { archived: true }), mk('c', { parentId: 'p' }), mk('gone')];
+    expect(deletionSet(all, ['a', 'p', 'missing']).size).toBe(0);
   });
 });

@@ -5,10 +5,11 @@ import { ConfirmModal } from '../../design/Modal.tsx';
 import { useApp } from '../../state/app.tsx';
 import { SELECT_SESSION } from '../../state/reviewLink.ts';
 import './agent.css';
+import { useAction } from '../../api/action.ts';
 import { useMedia } from '../../design/hooks/useMedia.ts';
 import { useAgentList } from '../../domains/agents/data.ts';
 import type { DraftPreset } from '../../domains/agents/picks.ts';
-import { liveInSubtree } from '../../domains/sessions/archive.ts';
+import { deletionSet, liveInSubtree } from '../../domains/sessions/archive.ts';
 import { usePermissions } from '../../domains/sessions/data.ts';
 import { Chat } from './Chat.tsx';
 import { DraftChat } from './DraftChat.tsx';
@@ -183,6 +184,30 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
     if (a) void doArchive(a.sessions);
   };
 
+  // Delete archived chats for good (row, menu, "Select" or "Delete all" in the Archived group); always asks.
+  const [deleting, setDeleting] = useState<{ ids: string[]; count: number; title: string } | null>(null);
+  const cancelDelete = useCallback(() => setDeleting(null), []);
+  const askDelete = (ids: string[]) => {
+    const gone = deletionSet(all, ids);
+    if (gone.size === 0)
+      return toast('Nothing to delete: these chats still have active sub-sessions', 'info');
+    const one = ids.length === 1 ? all.find((s) => s.id === ids[0]) : undefined;
+    setDeleting({ ids, count: gone.size, title: one ? `“${one.title}”` : `${gone.size} archived chats` });
+  };
+  const [runDelete, deleteBusy] = useAction(async (ids: string[]) => {
+    const gone = deletionSet(all, ids);
+    const r = await api.call('session.delete', { sessionIds: ids });
+    if (selected && gone.has(selected)) select(null);
+    return r;
+  });
+  const confirmDelete = async () => {
+    const d = deleting;
+    if (!d) return;
+    const r = await runDelete(d.ids);
+    setDeleting(null);
+    if (r && r.deleted > 1) toast(`Deleted ${r.deleted} chats`, 'info');
+  };
+
   const cur = all.find((s) => s.id === selected);
   const parent = cur?.parentId ? all.find((s) => s.id === cur.parentId) : undefined;
   const showDraft = draftActive || (loaded && !cur);
@@ -206,6 +231,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
       onArchive={archiveOne}
       onUnarchive={unarchive}
       onArchiveFinished={archiveFinished}
+      onDelete={askDelete}
     />
   );
 
@@ -293,6 +319,21 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
           onCancel={cancelArchive}
           testId="archive-modal"
           confirmTestId="confirm-archive"
+        />
+      )}
+      {deleting && (
+        <ConfirmModal
+          title={`Delete ${deleting.title}?`}
+          glyph="trash"
+          glyphTone="bad"
+          body={`This removes ${deleting.count === 1 ? 'the chat' : `${deleting.count} chats`} for good, with ${deleting.count === 1 ? 'its' : 'their'} transcript, images and sub-agents. It cannot be undone.`}
+          confirmLabel="Delete permanently"
+          danger
+          busy={deleteBusy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={cancelDelete}
+          testId="delete-modal"
+          confirmTestId="confirm-delete"
         />
       )}
       {closing && (
