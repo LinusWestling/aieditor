@@ -6,7 +6,10 @@
 
 /** Sent to the UI through `DesktopBridge.onUpdate`. */
 export interface UpdateEvent {
-  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error';
+  /** `off`: this build never checks (development or local build, no feed, Store): `reason` says why. */
+  state: 'none' | 'checking' | 'available' | 'downloaded' | 'error' | 'off';
+  /** With `off`: why this build does not check for updates. */
+  reason?: string;
   version?: string;
   notes?: string[];
   error?: string;

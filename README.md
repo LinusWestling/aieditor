@@ -1,35 +1,68 @@
-# aieditor
+# Cadre
 
-A desktop workspace for coding with AI agents on top of Git. Run Claude Code, Codex, Gemini or Kimi side by side in your own repositories, review their changes as diffs, and keep an eye on every agent's usage limits. Your CLIs keep their own logins; aieditor never touches a token.
+A desktop workspace for coding with AI agents on top of Git. Run Claude Code, Codex, Gemini or Kimi side by side in your own repositories, review their changes as diffs, and keep an eye on every agent's usage limits. Your CLIs keep their own logins; Cadre never touches a token.
 
-- [Install on Windows](#install-on-windows) · [macOS](#install-on-macos) · [Linux](#install-on-linux)
-- [Before you start](#before-you-start) · [First run](#first-run) · [Updating](#updating) · [Develop from source](#develop-from-source)
+There are two ways to run it:
+
+- **Install a release** (simplest, updates itself): [Windows](#install-on-windows) · [macOS](#install-on-macos) · [Linux](#install-on-linux)
+- **[Run from source](#run-from-source)**: clone this repository and build the app on your own computer.
+
+Then: [Before you start](#before-you-start) · [First run](#first-run) · [Updating](#updating) · [Develop](#develop) · [License](#license)
 
 ## Install on Windows
 
-1. Open the [Releases page](../../releases/latest) of this repository and download **`aieditor-Setup-x.y.z.exe`** (this is a private repository, so sign in to GitHub first).
+1. Open the [Releases page](../../releases/latest) and download **`Cadre-Setup-x.y.z.exe`**.
 2. Run it. The installer is not signed yet, so Windows SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
-3. Pick the folder (the default is fine) and finish. aieditor appears in the Start menu and on the desktop.
+3. Pick the folder (the default is fine) and finish. Cadre appears in the Start menu and on the desktop.
 
-It installs for your user only, so no administrator prompt. Files go to `%LOCALAPPDATA%\Programs\aieditor`; your sessions and settings live in `%APPDATA%\aieditor`.
+It installs for your user only, so there is no administrator prompt. Your sessions and settings live in `%APPDATA%\Cadre`.
 
-**Uninstall:** Settings → Apps → Installed apps → aieditor → Uninstall. Your settings and sessions in `%APPDATA%\aieditor` are kept; delete that folder too for a clean slate.
+**Uninstall:** Settings → Apps → Installed apps → Cadre → Uninstall. Your settings and sessions in `%APPDATA%\Cadre` are kept; delete that folder too for a clean slate.
 
 ## Install on macOS
 
-Download `aieditor-x.y.z-mac-arm64.dmg` from Releases (Apple silicon), drag aieditor to Applications. The app is not signed yet: the first time, right-click it → **Open** → **Open**.
+Download **`Cadre-x.y.z-mac-arm64.dmg`** from [Releases](../../releases/latest) (Apple silicon) and drag Cadre to Applications. The app is not signed with an Apple certificate yet: the first time, right-click it → **Open** → **Open**.
 
 ## Install on Linux
 
-Download `aieditor-x.y.z-x64.AppImage` from Releases, then `chmod +x` it and run it.
+Download **`Cadre-x.y.z-x86_64.AppImage`** from [Releases](../../releases/latest), then `chmod +x` it and run it.
+
+## Run from source
+
+If you would rather build Cadre yourself than run a downloaded file, you can build the same desktop app from a clone. This works on macOS, Windows and Linux and builds for your own OS and CPU (an Intel Mac works too).
+
+**You need** [Git](https://git-scm.com) and [Node.js](https://nodejs.org) **24 or newer** (`node -v` to check), plus the agent CLIs from [Before you start](#before-you-start).
+
+```bash
+git clone https://github.com/LinusWestling/cadre.git
+cd cadre
+npm ci
+npm run app
+```
+
+`npm run app` builds the packaged app into `apps/desktop/release/` and opens it. The first build takes a few minutes. After that it opens straight away, and it rebuilds only when the checkout has changed. To force a rebuild, use `npm run app -- --rebuild`.
+
+**Updating a source build.** A build from source does **not** update itself: the update popup says "This build does not update itself". To get the latest version, quit Cadre and run:
+
+```bash
+git pull
+npm ci          # only needed when package-lock.json changed, but always safe
+npm run app
+```
+
+Notes:
+
+- A source build and an installed release use the same data folder, so your sessions and settings carry over between them. Run only one of them at a time.
+- On macOS a local build is not quarantined, so it opens without the right-click step. You can also drag `apps/desktop/release/mac-arm64/Cadre.app` (`mac/` on Intel) to Applications, but it will still not update itself.
+- To get automatic updates later, install a release instead (see above).
 
 ## Before you start
 
-You need two things on the computer, then aieditor does the rest.
+You need two things on the computer, then Cadre does the rest.
 
-**1. Git** — [git-scm.com/download/win](https://git-scm.com/download/win) (macOS: `xcode-select --install`; Linux: your package manager). Check with `git --version`.
+**1. Git**: [git-scm.com](https://git-scm.com/downloads) (macOS: `xcode-select --install`; Linux: your package manager). Check with `git --version`.
 
-**2. At least one agent CLI, installed and signed in.** They are installed with npm, which comes with [Node.js](https://nodejs.org) (LTS). Open a new terminal (PowerShell) after installing anything, then:
+**2. At least one agent CLI, installed and signed in.** They are installed with npm, which comes with [Node.js](https://nodejs.org) (LTS). Open a new terminal after installing anything, then:
 
 | Agent | Install | Sign in |
 |---|---|---|
@@ -38,32 +71,30 @@ You need two things on the computer, then aieditor does the rest.
 | Gemini CLI | `npm install -g @google/gemini-cli` | run `gemini`, choose *Login with Google* (or set `GEMINI_API_KEY`) |
 | Kimi Code | `npm install -g @moonshot-ai/kimi-code` | `kimi acp --login` |
 
-You only need the ones you want to use. The sign-in lives in each CLI, not in aieditor; the **Sign in** buttons inside aieditor run the same commands for you in its terminal drawer.
+You only need the ones you want to use. Each CLI keeps its own sign-in; Cadre does not. The **Sign in** buttons inside Cadre run the same commands for you in its terminal drawer.
 
 ## First run
 
-1. aieditor opens a short setup: **choose a repository** (any folder that is a Git repository; it offers `git init` for a plain folder).
+1. Cadre opens a short setup: **choose a repository** (any folder that is a Git repository; it offers `git init` for a plain folder).
 2. **Agents** shows which CLIs it found on your PATH and whether you are signed in. Use *Sign in* or *Install* for any that are missing, then *Re-check*.
 3. **Remote access** (optional) lets your phone reach the app while it is open on this computer, through Tailscale or Cloudflare. Choose *Not now* to skip it; it can be turned on later in Settings.
 4. Type a task in **Agent**, pick who does it, and send. Review what changed in **Code review**.
 
 ## Updating
 
-Updates are not installed automatically from this private repository. **Profile menu → Check for updates** tells you when it cannot check and offers *Open GitHub Releases*: download the newer `aieditor-Setup-x.y.z.exe` and run it over the old install. Your settings and sessions stay.
+**Installed release:** Cadre checks GitHub Releases on launch and every few hours. When an update is ready, an **Update** button appears in the top bar: click it to install and restart. Sessions are saved and resume where the CLI supports it. **Profile menu → Check for updates** checks right away.
 
-## Develop from source
+**Source build:** see [Updating a source build](#run-from-source).
 
-Needs Node 24+ and Git.
+## Develop
+
+Needs Node 24+ and Git. Read [AGENTS.md](AGENTS.md) before changing code.
 
 ```bash
 npm ci
-npm run build
-npm start          # the desktop app
-```
-
-```bash
 npm run dev        # daemon + Vite UI at http://localhost:5173
-npm run typecheck && npm run lint && npm test    # the gate
+npm run app        # the packaged desktop app, built from this checkout
+npm run typecheck && npm run lint && npm test && npm run check:boundaries    # the gate (CI runs the same)
 npm run qa:serve   # seeded demo repo with mock agents, for clicking through the UI
 ```
 
@@ -71,8 +102,20 @@ Layout: `packages/shared` (API types, `APP_NAME`), `packages/daemon` (Node servi
 
 Docs: `docs/` holds the architecture, the decisions (D1…) and background research notes. Screenshots and wireframes are not kept in the repo.
 
-Working on aieditor in aieditor: open this folder (the one with `package.json`) as the repository, not its parent, so agents see the git history.
+Working on Cadre in Cadre: open this folder (the one with `package.json`) as the repository, not its parent, so agents see the git history.
 
-Version: there is only one, the latest `vX.Y.Z` git tag. Tag and push it to release; the app, the installers and a source checkout all read it from there (between tags a checkout shows e.g. `0.1.1-3-gabc1234`). The `version` fields in package.json are unused placeholders.
+Contributing: `main` is protected. Changes come in through a pull request that needs the owner's approval and a green CI.
 
-Packaging: `npm run package:win` (NSIS installer), `package:mac`, `package:linux`, `package:win:store` (Microsoft Store). A pushed `vX.Y.Z` tag builds all three installers in GitHub Actions and attaches them to a Release (`.github/workflows/release.yml`).
+Versions and releases: the version is the latest `vX.Y.Z` git tag (between tags a checkout shows e.g. `0.1.1-3-gabc1234`); the `version` fields in package.json are unused placeholders. Every merge to `main` tags the next patch version and builds the installers in GitHub Actions (`.github/workflows/version.yml`, `release.yml`). Put `Version: X.Y.Z` in a PR description to release a different version.
+
+Packaging by hand: `npm run package:win` (NSIS installer), `package:mac`, `package:linux`, `package:win:store` (Microsoft Store), `package:dir` (unpacked app, what `npm run app` uses).
+
+## License
+
+Cadre is licensed under the [Functional Source License 1.1, Apache 2.0 future license](LICENSE.md) (`FSL-1.1-ALv2`).
+
+- **You may** use it, clone it, build it, change it and share your changes, for yourself or at work. That covers your company's internal use, education, research and consulting for clients who use it.
+- **You may not** offer it, or something built from it, as a commercial product or service that competes with Cadre.
+- **Two years after each version is released**, that version is also available under the Apache License 2.0, with no restrictions on competing use.
+
+The name "Cadre" and its logo are not covered by the license.

@@ -215,7 +215,9 @@ export function UpdatePrompt() {
                     ? u.releasesUrl
                       ? 'Updates are not checked automatically here'
                       : 'Could not check for updates'
-                    : `${APP_NAME} is up to date`}
+                    : u.state === 'off'
+                      ? 'This build does not update itself'
+                      : `${APP_NAME} is up to date`}
           </b>
           <div className="t3 xs">
             {ready
@@ -224,7 +226,9 @@ export function UpdatePrompt() {
                 ? u.releasesUrl
                   ? `You’re on ${desktop?.appVersion ?? api.app?.version}. Download the latest from GitHub Releases.`
                   : u.error
-                : `You’re on ${desktop?.appVersion ?? api.app?.version}`}
+                : u.state === 'off'
+                  ? `You’re on ${desktop?.appVersion ?? api.app?.version} (${u.reason}). Rebuild it from the latest checkout, or install ${APP_NAME} from GitHub Releases to get updates.`
+                  : `You’re on ${desktop?.appVersion ?? api.app?.version}`}
           </div>
         </div>
       </div>
@@ -273,7 +277,7 @@ export function UpdatePrompt() {
           </>
         ) : (
           <>
-            {u.state === 'error' && u.releasesUrl && (
+            {(u.state === 'error' || u.state === 'off') && u.releasesUrl && (
               <a
                 className="btn pri"
                 href={u.releasesUrl}

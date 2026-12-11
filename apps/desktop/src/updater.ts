@@ -124,7 +124,13 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     lastCheck = Date.now();
     try {
       const u = await load();
-      if (!u) return set({ state: 'none' });
+      // A build without updates must not claim to be up to date: it never asked.
+      if (!u)
+        return set(
+          support.enabled
+            ? { state: 'none' }
+            : { state: 'off', reason: support.reason ?? 'updates are off', releasesUrl: releasesUrl() },
+        );
       await u.checkForUpdates();
     } catch (e) {
       set({ state: 'error', error: (e as Error).message, releasesUrl: releasesUrl() });
