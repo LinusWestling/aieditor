@@ -1711,17 +1711,32 @@ button.sx {
   color: var(--run-text);
 }
 
-/* All repositories: outlined repository headings with live counts and a + for a new session there */
+/* All repositories: one outlined box per repository holding its heading (with a + for a new session there)
+   and every session and sub-session in it */
+.sx-rg {
+  margin: 4px 4px 0;
+  padding: 0 3px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--sunk);
+}
 .sx-rg + .sx-rg {
   margin-top: 10px;
 }
 .sx-rgr {
   display: flex;
   align-items: center;
-  margin: 4px 4px 6px;
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-  background: var(--sunk);
+  margin: 0 -3px;
+  border-radius: 9px;
+}
+/* Open: a divider under the heading and a little air above the box's bottom edge. */
+.sx-rgr:not(:last-child) {
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--line-2);
+  border-radius: 9px 9px 0 0;
+}
+.sx-rg > :last-child:not(.sx-rgr) {
+  margin-bottom: 3px;
 }
 .sx-rg-new {
   flex: none;
@@ -1741,7 +1756,7 @@ button.sx {
   padding: 7px 8px 7px 10px;
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: inherit;
   color: var(--text-2);
   font: inherit;
   font-size: var(--t-sm);
