@@ -6,6 +6,7 @@ describe('updateChip', () => {
   it('is hidden only when there is nothing to report', () => {
     expect(updateChip({ state: 'none' })).toBeNull();
     expect(updateChip({ state: 'checking' })).toBeNull();
+    expect(updateChip({ state: 'off', reason: 'development build' })).toBeNull();
     expect(updateChip({ state: 'error', error: 'offline' })).toMatchObject({
       label: 'Update issue',
       tone: 'bad',
