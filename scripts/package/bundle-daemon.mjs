@@ -51,15 +51,18 @@ export async function bundleDaemon({
     writeFileSync(outFile, chunk.code);
     // The hub launches agents' MCP connection as `<node> shim.mjs hub-shim …` (SHIM_PATH: next to the daemon
     // file, same extension). One bundle would start the whole daemon, so the shim is its own small file.
-    writeFileSync(path.join(path.dirname(outFile), 'shim.mjs'), await bundleShim(minify));
+    const shim = await bundleChildEntry('hub/shim.ts', minify);
+    writeFileSync(path.join(path.dirname(outFile), 'shim.mjs'), shim);
+    const supervisor = await bundleChildEntry('remote/serve-supervisor.ts', minify);
+    writeFileSync(path.join(path.dirname(outFile), 'serve-supervisor.mjs'), supervisor);
   }
   return chunk.code;
 }
 
-/** The hub's stdio shim (packages/daemon/src/modules/hub/shim.ts) as one file; it imports only node:*. */
-async function bundleShim(minify) {
+/** Child process entry points ship as standalone files beside the daemon. */
+async function bundleChildEntry(entry, minify) {
   const build = await rolldown({
-    input: path.join(root, 'packages/daemon/src/modules/hub/shim.ts'),
+    input: path.join(root, 'packages/daemon/src/modules', entry),
     platform: 'node',
     external: [/^node:/],
     logLevel: 'warn',
@@ -67,7 +70,7 @@ async function bundleShim(minify) {
   const { output } = await build.generate({ format: 'esm', sourcemap: false, codeSplitting: false, minify });
   await build.close();
   const chunk = output.find((o) => o.type === 'chunk');
-  if (chunk?.type !== 'chunk') throw new Error('shim bundle produced no chunk');
+  if (chunk?.type !== 'chunk') throw new Error(`${entry} bundle produced no chunk`);
   return chunk.code;
 }
 

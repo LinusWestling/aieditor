@@ -17,7 +17,14 @@ html.phone-ui body {
   background: var(--pop-solid);
 }
 
-.phone.app:not(:has(> .ptabs)) {
+.pmain {
+  display: contents;
+}
+.pmain[hidden] {
+  display: none;
+}
+
+.phone.app:not(:has(> .pmain:not([hidden]) > .ptabs)) {
   padding-bottom: var(--phone-inset-bottom);
 }
 

@@ -1,6 +1,13 @@
 import type { RemoteProviderInfo } from '@aieditor/shared';
 import type { ChildHandle, ProcessRunner } from './proc.ts';
-import { firstUrl, ProviderError, type RemoteProvider, type Started, type StartOptions } from './provider.ts';
+import {
+  firstUrl,
+  ProviderError,
+  type RemoteProvider,
+  type Started,
+  type StartOptions,
+  sleep,
+} from './provider.ts';
 
 /** research/phone-push-tailscale.md: the macOS CLI lives inside the app bundle. */
 const EXTRA_PATHS: Record<string, string[]> = {
@@ -27,9 +34,11 @@ interface TsStatus {
   CertDomains?: string[] | null;
 }
 
+class ServeConflict extends ProviderError {}
+
 /**
- * Tailscale: `tailscale serve` in the FOREGROUND as a child of the daemon (never `--bg`, never
- * Funnel), so quitting the app ends it (D14). Two ports: 443 → app, 8443 → preview proxy.
+ * Foreground `tailscale serve` lives only while the daemon does (D14).
+ * Port 443 serves the app and 8443 serves the isolated preview proxy.
  */
 export class TailscaleProvider implements RemoteProvider {
   readonly id = 'tailscale' as const;
@@ -106,7 +115,7 @@ export class TailscaleProvider implements RemoteProvider {
     if (!info.hostname) throw new ProviderError('Tailscale did not report a DNS name. Check MagicDNS.');
     this.#hostname = info.hostname;
     opts.onStep('serve');
-    this.#app = await this.#serve(info.command, APP_HTTPS_PORT, opts.appPort, opts.onStep);
+    await this.#serve(info.command, APP_HTTPS_PORT, opts.appPort, opts.onStep, generation);
     const appUrl = `https://${info.hostname}`;
     let previewUrl: string | null = null;
     if (opts.previewPort) previewUrl = await this.setPreviewPort(opts.previewPort);
@@ -120,7 +129,7 @@ export class TailscaleProvider implements RemoteProvider {
     await prev?.stop();
     const bin = await this.#binary();
     if (generation !== this.#generation || !port || !bin || !this.#hostname || !this.#app) return null;
-    this.#preview = await this.#serve(bin, PREVIEW_HTTPS_PORT, port, () => {});
+    await this.#serve(bin, PREVIEW_HTTPS_PORT, port, () => {}, generation);
     return `https://${this.#hostname}:${PREVIEW_HTTPS_PORT}`;
   }
 
@@ -133,14 +142,44 @@ export class TailscaleProvider implements RemoteProvider {
     await Promise.all(Array.from(kids, (child) => child?.stop()));
   }
 
-  /** `tailscale serve --https=<port> http://127.0.0.1:<target>`: foreground, ends with the process. */
-  #serve(
+  async #serve(
+    bin: string,
+    httpsPort: number,
+    target: number,
+    onStep: StartOptions['onStep'],
+    generation: number,
+  ): Promise<void> {
+    // On a fast relaunch, the previous supervisor may still be closing its foreground session.
+    // Retry the same foreground request briefly and let Tailscale enforce ownership of the port.
+    const deadline = performance.now() + 2500;
+    while (generation === this.#generation) {
+      try {
+        const child = await this.#startServe(bin, httpsPort, target, onStep);
+        this.#starting.delete(child);
+        if (generation === this.#generation) {
+          if (httpsPort === APP_HTTPS_PORT) this.#app = child;
+          else this.#preview = child;
+          return;
+        }
+        await child.stop();
+        break;
+      } catch (e) {
+        if (!(e instanceof ServeConflict) || performance.now() >= deadline) throw e;
+        await sleep(250);
+      }
+    }
+    throw new ProviderError('Tailscale setup was stopped');
+  }
+
+  #startServe(
     bin: string,
     httpsPort: number,
     target: number,
     onStep: StartOptions['onStep'],
   ): Promise<ChildHandle> {
-    const child = this.#run.spawn(bin, ['serve', `--https=${httpsPort}`, `http://127.0.0.1:${target}`]);
+    const child = this.#run.spawn(bin, ['serve', `--https=${httpsPort}`, `http://127.0.0.1:${target}`], {
+      stopWithParent: true,
+    });
     this.#starting.add(child);
     const tail: string[] = [];
     return new Promise((resolve, reject) => {
@@ -150,11 +189,15 @@ export class TailscaleProvider implements RemoteProvider {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        this.#starting.delete(child);
         if (err) {
-          void child.stop();
-          reject(err);
-        } else resolve(child);
+          const stopped = () => {
+            this.#starting.delete(child);
+            reject(err);
+          };
+          void child.stop().then(stopped, stopped);
+          return;
+        }
+        resolve(child);
       };
       // Older versions may be quiet when ready, but a consent prompt still requires an admin.
       const timer = setTimeout(() => {
@@ -165,10 +208,10 @@ export class TailscaleProvider implements RemoteProvider {
       child.onLine((line) => {
         tail.push(line);
         if (tail.length > 20) tail.shift();
-        if (/listener already exists for port 443\b/i.test(line)) {
+        if (line.toLowerCase().includes(`listener already exists for port ${httpsPort}`)) {
           done(
-            new ProviderError(
-              'Tailscale Serve is already using HTTPS port 443. Stop the existing Serve session, then try turning on remote access again.',
+            new ServeConflict(
+              `Tailscale Serve is already using HTTPS port ${httpsPort}. Stop the existing Serve session, then try turning on remote access again.`,
             ),
           );
           return;

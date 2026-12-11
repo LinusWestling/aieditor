@@ -6,6 +6,7 @@ import {
   followsTranscriptEnd,
   inWorktree,
   keyboardOccludesPhone,
+  phoneGate,
   phoneStateDot,
   providerLine,
   shortPath,
@@ -73,5 +74,23 @@ describe('phone logic', () => {
       'not found on this computer',
     );
     expect(providerLine('gemini', undefined, [])).toBe('');
+  });
+});
+
+describe('phoneGate', () => {
+  const base = { closeCode: undefined, hadToken: true, paired: true, seenOpen: true, slow: false };
+  it('keeps the app mounted through a reconnect, so drafts survive', () => {
+    expect(phoneGate({ ...base, conn: 'offline' })).toEqual({ main: true, page: null });
+    expect(phoneGate({ ...base, conn: 'connecting', slow: true })).toEqual({ main: true, page: 'offline' });
+  });
+  it('shows no app before the first connection', () => {
+    expect(phoneGate({ ...base, conn: 'connecting', seenOpen: false })).toEqual({
+      main: false,
+      page: 'connecting',
+    });
+  });
+  it('tells a revoke from an unknown or rate limited token', () => {
+    expect(phoneGate({ ...base, conn: 'unauthorized', closeCode: 4410 }).page).toBe('revoked');
+    expect(phoneGate({ ...base, conn: 'unauthorized', closeCode: 4429 }).page).toBe('unknown');
   });
 });

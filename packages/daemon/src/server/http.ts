@@ -95,6 +95,10 @@ async function serveStatic(
   }
   let st = await stat(file).catch(() => null);
   if (!st || st.isDirectory()) {
+    if (rel.startsWith('assets/')) {
+      res.writeHead(404, { 'cache-control': 'no-store' }).end();
+      return;
+    }
     // SPA fallback.
     rel = 'index.html';
     file = path.join(uiDir, rel);

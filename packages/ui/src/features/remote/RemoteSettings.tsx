@@ -24,6 +24,7 @@ export function RemoteSettings({
   const devices = useDevices();
   const [revoke, setRevoke] = useState<PairedDevice | null>(null);
   const on = s.state === 'on' || s.state === 'starting';
+  const keepsAwake = api.app?.platform === 'darwin' || api.app?.platform === 'win32';
 
   const [toggle] = useAction(async () => {
     if (on) await api.call('remote.disable', {});
@@ -76,6 +77,12 @@ export function RemoteSettings({
           {on ? `On while ${APP_NAME} is open` : 'Off'}
         </button>
       </div>
+      {on && keepsAwake && (
+        <div className="t3 xs">
+          This computer won’t sleep when idle; the screen can still turn off and lock. Choosing Sleep, closing
+          the lid or signing out can still cut access.
+        </div>
+      )}
       {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
       <div
         className={`opt${s.provider === 'tailscale' ? ' on' : ''}`}

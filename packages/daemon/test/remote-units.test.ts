@@ -425,6 +425,50 @@ describe('tailscale provider (fake CLI)', () => {
       provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
     ).rejects.toThrow('Stop the existing Serve session, then try turning on remote access again');
     expect(runner.alive()).toEqual([]);
+    expect(runner.calls.every(({ args }) => args[0] === 'status' || args[1] === '--https=443')).toBe(true);
+  });
+
+  it('reopens the same URL after the previous daemon’s foreground sessions release their ports', async () => {
+    const script = tailscaleScript();
+    const ready = script.onSpawn;
+    const ports = new Set(['--https=443', '--https=8443']);
+    script.onSpawn = (child) => {
+      const port = child.args[1] ?? '';
+      if (ports.delete(port)) {
+        child.emit(
+          `sending serve config: updating config: listener already exists for port ${port.split('=')[1]}`,
+        );
+        child.exit(1);
+      } else ready?.(child);
+    };
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner);
+    await expect(
+      provider.start({ appPort: 49152, previewPort: 5199, onStep: noop, onFailure: noop }),
+    ).resolves.toEqual({ appUrl: `https://${FAKE_TS_HOST}`, previewUrl: `https://${FAKE_TS_HOST}:8443` });
+    expect(runner.alive().map((c) => c.args)).toEqual([
+      ['serve', '--https=443', 'http://127.0.0.1:49152'],
+      ['serve', '--https=8443', 'http://127.0.0.1:5199'],
+    ]);
+    await provider.stop();
+    expect(runner.alive()).toEqual([]);
+  });
+
+  it('cancels a Serve retry during shutdown', async () => {
+    const script = tailscaleScript();
+    script.onSpawn = (child) => {
+      child.emit('listener already exists for port 443');
+      child.exit(1);
+    };
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner);
+    const rejected = expect(
+      provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
+    ).rejects.toThrow('Tailscale setup was stopped');
+    await eventually(() => runner.children.length === 1);
+    await provider.stop();
+    await rejected;
+    expect(runner.children).toHaveLength(1);
   });
 
   it('stops the foreground Serve process even before it reports readiness', async () => {

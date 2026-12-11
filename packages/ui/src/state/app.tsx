@@ -49,7 +49,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const off = api.onState(() => setConn(api.state));
     api.connect();
+    // A suspended phone app gets no close event for a socket that died meanwhile.
+    const wake = () => document.visibilityState !== 'hidden' && api.wake();
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('pageshow', wake);
+    window.addEventListener('online', wake);
     return () => {
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('pageshow', wake);
+      window.removeEventListener('online', wake);
       off();
       api.close();
     };
