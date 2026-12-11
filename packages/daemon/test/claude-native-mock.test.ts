@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ApprovalMode, ChatItem, PermissionRequest, SessionState } from '@aieditor/shared';
+import { envVar } from '@aieditor/shared';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -83,7 +84,7 @@ async function rig(): Promise<Rig> {
       dataDir: dir,
       baseUrl: () => `http://127.0.0.1:${port}`,
       resolveLaunch: () => {
-        const l = resolveLaunch('claude-native', { env: { ...process.env, AIEDITOR_MOCK_AGENTS: '1' } });
+        const l = resolveLaunch('claude-native', { env: { ...process.env, [envVar('MOCK_AGENTS')]: '1' } });
         return {
           ...l,
           env: {

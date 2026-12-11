@@ -2,6 +2,7 @@ import { createDecipheriv, createECDH, createHmac, createPublicKey, verify } fro
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { PermissionRequest, SessionSummary, SpawnRequest, WebPushSubscription } from '@aieditor/shared';
+import { envVar } from '@aieditor/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -528,8 +529,8 @@ describe('mock remote providers', () => {
   const ctx = { log: createLogger('test') } as unknown as Parameters<typeof mockRunner>[0];
   it('are off unless asked for, and refused in a packaged build', () => {
     expect(mockRunner(ctx, {})).toBeNull();
-    expect(mockRunner(ctx, { AIEDITOR_MOCK_REMOTE: '1' })).not.toBeNull();
-    expect(() => mockRunner(ctx, { AIEDITOR_MOCK_REMOTE: '1', AIEDITOR_PACKAGED: '1' })).toThrow(
+    expect(mockRunner(ctx, { [envVar('MOCK_REMOTE')]: '1' })).not.toBeNull();
+    expect(() => mockRunner(ctx, { [envVar('MOCK_REMOTE')]: '1', [envVar('PACKAGED')]: '1' })).toThrow(
       MockRemoteRefused,
     );
   });

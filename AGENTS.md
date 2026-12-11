@@ -88,6 +88,7 @@ ownership seam, not to add a helper layer.
 ## Commands and workflow
 `npm run typecheck` · `npm test` (vitest) · `npm run lint` (Biome; warnings don't fail) · `npm run format` ·
 `npm run check:boundaries` (Boundaries: import rules above, `scripts/check-boundaries.mjs`).
+`npm run app` builds the packaged app for this computer (OS + CPU) when the checkout changed, then opens it.
 - Hardware-friendly: while iterating run `npm run typecheck` and the targeted tests (`npx vitest run <path>`) plus
   `npx biome check <files>`. Run the full `npm test` once at the end, not after every edit.
 - Run `npm run check:boundaries` before finishing. Never add to `scripts/boundaries-allowlist.json`; fix the import

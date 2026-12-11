@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { type DevServerState, type PreviewItem, REPO_CONFIG_DIR } from '@aieditor/shared';
+import { type DevServerState, envVar, type PreviewItem, REPO_CONFIG_DIR } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { testConfig } from './support/context.ts';
@@ -18,7 +18,7 @@ const http = require('node:http');
 http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({
-    env: Object.keys(process.env).filter((k) => k.startsWith('AIEDITOR_')),
+    env: Object.keys(process.env).filter((k) => k.startsWith('${envVar('')}')),
     cookie: req.headers.cookie ?? null,
     host: req.headers.host,
   }));

@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { APP_NAME } from '@aieditor/shared';
+import { APP_NAME, LEGACY_APP_NAMES } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
 import { git } from '../git/runner.ts';
 import { claudeStateOf, linkTarget } from './scan.ts';
@@ -90,6 +90,9 @@ export async function unlinkSkill(claudeSkills: string, name: string, skillDir: 
 /* ---------------- .git/info/exclude ---------------- */
 
 export const EXCLUDE_MARKER = `# ${APP_NAME} skill links`;
+/** Our marker under any name, so a block written before a rename (D41) is found and reused. */
+const isMarker = (l: string | undefined): boolean =>
+  l === EXCLUDE_MARKER || LEGACY_APP_NAMES.some((n) => l === `# ${n} skill links`);
 const LINK_LINE_PREFIX = '/.claude/skills/';
 
 export const excludeLineFor = (name: string): string => `${LINK_LINE_PREFIX}${name}`;
@@ -120,7 +123,7 @@ async function writeText(file: string, text: string): Promise<void> {
 export function addExcludeLine(text: string, line: string): string {
   const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
   if (lines.includes(line)) return text;
-  const at = lines.indexOf(EXCLUDE_MARKER);
+  const at = lines.findIndex(isMarker);
   if (at < 0) {
     lines.push(EXCLUDE_MARKER, line);
   } else {
@@ -136,7 +139,7 @@ export function removeExcludeLine(text: string, line: string): string {
   if (!text.split('\n').includes(line)) return text;
   const lines = text.replace(/\n$/, '').split('\n');
   const kept = lines.filter((l) => l !== line);
-  const at = kept.indexOf(EXCLUDE_MARKER);
+  const at = kept.findIndex(isMarker);
   if (at >= 0 && !(kept[at + 1] ?? '').startsWith(LINK_LINE_PREFIX)) kept.splice(at, 1);
   return kept.length === 0 ? '' : `${kept.join('\n')}\n`;
 }

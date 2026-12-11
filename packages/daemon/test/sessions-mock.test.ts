@@ -13,7 +13,7 @@ import type {
   ProviderId,
   SessionState,
 } from '@aieditor/shared';
-import { BACKEND_PROVIDER } from '@aieditor/shared';
+import { BACKEND_PROVIDER, envVar } from '@aieditor/shared';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -74,7 +74,7 @@ async function rig(
   for (const profile of Object.values(ACP_PROFILES)) {
     reg.registerBackend(
       new AcpBackend(profile, {
-        resolveLaunch: (b: BackendId) => resolveLaunch(b, { env: { ...env, AIEDITOR_MOCK_AGENTS: '1' } }),
+        resolveLaunch: (b: BackendId) => resolveLaunch(b, { env: { ...env, [envVar('MOCK_AGENTS')]: '1' } }),
         log,
         appVersion: 'test',
         timeouts: { kill: 500 },

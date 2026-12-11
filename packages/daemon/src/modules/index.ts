@@ -30,8 +30,9 @@ export function registerModules(router: Router, ctx: DaemonContext): void {
     newWorktree: async (repoId, hint) =>
       (await worktrees.createForSession(await worktrees.mainPathOf(repoId), hint)).path,
   });
-  registerHub(router, ctx, { worktrees });
-  registerUsage(router, ctx);
+  // Usage first: the hub shows its plan windows in list_agents.
+  const usage = registerUsage(router, ctx);
+  registerHub(router, ctx, { worktrees, usage: () => usage.snapshot() });
   registerPreview(router, ctx);
   registerDevServer(router, ctx);
   const terminals = registerTerminal(router, ctx);

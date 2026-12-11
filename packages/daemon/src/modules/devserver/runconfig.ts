@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type DevServerConfig, REPO_CONFIG_DIR } from '@aieditor/shared';
+import { type DevServerConfig, LEGACY_REPO_CONFIG_DIRS, REPO_CONFIG_DIR } from '@aieditor/shared';
 import { z } from 'zod';
 import { fail } from '../../core/errors.ts';
 import { writeJson } from '../../core/jsonFile.ts';
@@ -23,13 +23,17 @@ export const runJsonPath = (repoRoot: string): string => path.join(repoRoot, REP
 
 /** Read `.<APP_NAME>/run.json`. A missing file is an empty list; a malformed one is a bad_request with the reason. */
 export async function readRunConfigs(repoRoot: string): Promise<DevServerConfig[]> {
-  let text: string;
-  try {
-    text = await readFile(runJsonPath(repoRoot), 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw e;
+  // A repo set up under an earlier app name (D41) keeps its configs until the next save moves them.
+  let text: string | null = null;
+  for (const dir of [REPO_CONFIG_DIR, ...LEGACY_REPO_CONFIG_DIRS]) {
+    try {
+      text = await readFile(path.join(repoRoot, dir, 'run.json'), 'utf8');
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
   }
+  if (text === null) return [];
   let raw: unknown;
   try {
     raw = JSON.parse(text);

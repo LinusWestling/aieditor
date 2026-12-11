@@ -67,7 +67,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            export AIEDITOR_BUILD_VERSION="${GITHUB_REF_NAME#v}"
+            export CADRE_BUILD_VERSION="${GITHUB_REF_NAME#v}"
           fi
           npm run ${{ matrix.script }}
 

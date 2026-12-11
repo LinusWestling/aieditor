@@ -88,7 +88,7 @@ export function spawnPty(o: PtySpawnOptions): Pty {
 
 /**
  * Environment for any PTY child: the user's environment without the daemon's own secrets
- * (`AIEDITOR_*`: desktop token, data dir …) and without `CLAUDE*` variables. A parent Claude Code
+ * (`<APP_ENV_PREFIX>_*`: desktop token, data dir …) and without `CLAUDE*` variables. A parent Claude Code
  * session leaks dozens of them (session ids, a messaging token, the account e-mail), and a `claude`
  * that inherits them thinks it is a child session and skips its transcript (research §2).
  * Only user configuration that changes where Claude finds its login is kept.

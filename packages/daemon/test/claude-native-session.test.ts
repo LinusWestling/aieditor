@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { NativeAttention } from '@aieditor/shared';
-import { HUB_MCP_NAME } from '@aieditor/shared';
+import { envVar, HUB_MCP_NAME } from '@aieditor/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../src/core/events.ts';
 import { createLogger } from '../src/core/log.ts';
@@ -167,14 +167,14 @@ describe('launch (rule 10)', () => {
         CLAUDE_CODE_ENTRYPOINT: 'cli',
         CLAUDE_CODE_MESSAGING_TOKEN: 'secret',
         CLAUDE_CONFIG_DIR: '/cfg',
-        AIEDITOR_DESKTOP_TOKEN: 'desk',
+        [envVar('DESKTOP_TOKEN')]: 'desk',
         PATH: '/bin',
       },
     });
     const env = r.pty.spawned?.env ?? {};
     expect(Object.keys(env).filter((k) => k.startsWith('CLAUDE') && k !== 'CLAUDE_CONFIG_DIR')).toEqual([]);
     expect(env.CLAUDE_CONFIG_DIR).toBe('/cfg');
-    expect(env.AIEDITOR_DESKTOP_TOKEN).toBeUndefined();
+    expect(env[envVar('DESKTOP_TOKEN')]).toBeUndefined();
     expect(env[HOOK_TOKEN_ENV]).toBe(r.session.token);
     expect(env.FROM_LAUNCH).toBe('1');
   });

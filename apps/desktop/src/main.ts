@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { APP_ID, APP_NAME, envVar, type MenuEvent, type UpdateEvent } from '@aieditor/shared';
+import {
+  APP_ID,
+  APP_NAME,
+  envVar,
+  LEGACY_APP_NAMES,
+  type MenuEvent,
+  type UpdateEvent,
+} from '@aieditor/shared';
 import { versionFromGit } from '@aieditor/shared/version';
 import { app, dialog, powerMonitor } from 'electron';
 import { markQuitting, requestDaemonShutdown, startDaemon, stopDaemon } from './daemon.ts';
 import { registerIpc } from './ipc.ts';
+import { adoptLegacyData } from './legacyData.ts';
 import { installMenu } from './menu.ts';
 import { confirmQuit, guardWindowClose, isQuitConfirmed, quitNow, requestQuit } from './quit.ts';
 import { createUpdater } from './updater.ts';
@@ -19,6 +27,8 @@ import { createWindow, hasWindow, menuSubscribe, send, showWindow } from './wind
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 app.setName(APP_NAME);
+// Before the single-instance lock: it lives in the data folder this may move (D41).
+adoptLegacyData(app.getPath('appData'), APP_NAME, LEGACY_APP_NAMES);
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 if (!app.requestSingleInstanceLock()) app.quit();
 
