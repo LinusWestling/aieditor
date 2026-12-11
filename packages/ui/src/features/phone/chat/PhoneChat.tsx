@@ -1,6 +1,7 @@
 import type { ApprovalMode, ProviderId, ProviderUsage } from '@aieditor/shared';
 import { useMemo, useState } from 'react';
 import { useAction } from '../../../api/action.ts';
+import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
 import { useAgents } from '../../../domains/agents/data.ts';
@@ -51,7 +52,8 @@ export function PhoneChat({
   const { byBackend } = useAgents();
   const actions = useSessionActions(sessionId);
   const attention = useAttention(sessionId);
-  const [text, setText] = useState('');
+  // Stored, so an unsent message survives the reload after an update on the computer.
+  const [text, setText] = usePref(`phoneDraft.${sessionId}`, '');
   const [sheet, setSheet] = useState<'mode' | 'yolo' | 'usage' | null>(null);
   // A tapped `preview:` link: the file shows in a sheet over the chat, which stays mounted (and scrolled) below.
   const [peek, setPeek] = useState<string | null>(null);

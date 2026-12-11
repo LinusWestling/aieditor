@@ -228,12 +228,24 @@ export function OfflinePage({ lastSeen, onRetry }: { lastSeen: number | null; on
         <Icon name="refresh" size="s" />
         Try again
       </button>
+      {/* An installed app has no browser reload button. The pairing is kept. */}
+      <button type="button" className="btn lg ghost" onClick={() => location.reload()}>
+        Reload app
+      </button>
     </div>
   );
 }
 
-/** Token revoked on the computer (4410) or unknown (4401): pair again. */
-export function RevokedPage({ revoked, onPair }: { revoked: boolean; onPair: () => void }) {
+/** Token revoked on the computer (4410): pair again. Unknown (4401): try again first, then pair. */
+export function RevokedPage({
+  revoked,
+  onPair,
+  onRetry,
+}: {
+  revoked: boolean;
+  onPair: () => void;
+  onRetry?: (() => void) | undefined;
+}) {
   return (
     <div className="pcenter" data-testid="ph-revoked">
       <Glyph icon="lock" tone="bad" />
@@ -243,6 +255,12 @@ export function RevokedPage({ revoked, onPair }: { revoked: boolean; onPair: () 
           ? 'It was revoked on the computer. Pair again with a new code.'
           : 'This phone has no valid pairing for this computer.'}
       </div>
+      {onRetry && (
+        <button type="button" className="btn lg" onClick={onRetry}>
+          <Icon name="refresh" size="s" />
+          Try again
+        </button>
+      )}
       <button type="button" className="btn pri lg" onClick={onPair}>
         Pair again
       </button>

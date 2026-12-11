@@ -29,9 +29,8 @@ const LAZY_FAIL = /dynamically imported module|Importing a module script failed|
  * when nothing would be lost, and otherwise shows a calm banner with a Reload button.
  */
 export function StaleBuild() {
-  const { conn } = useApp();
+  const { api, conn } = useApp();
   const [stale, setStale] = useState(false);
-  const [seenOpen, setSeenOpen] = useState(false);
 
   const mark = useCallback(() => setStale(true), []);
 
@@ -56,17 +55,16 @@ export function StaleBuild() {
     };
   }, [mark]);
 
-  // The daemon came back (a restart): is it serving another UI build than this window loaded?
+  // Connected: is the daemon serving another UI build than this window loaded? Also on the first
+  // connect (the shell may come from the service worker's cache), and when the daemon speaks another
+  // protocol (4400), which an old build can only fix by reloading.
+  const outdated = conn === 'offline' && api.lastClose?.code === 4400;
   useEffect(() => {
-    if (conn !== 'open') return;
-    if (!seenOpen) {
-      setSeenOpen(true);
-      return;
-    }
+    if (conn !== 'open' && !outdated) return;
     const mine = loadedEntry();
     if (!mine) return;
     void servedEntry().then((now) => now && now !== mine && mark());
-  }, [conn, seenOpen, mark]);
+  }, [conn, outdated, mark]);
 
   const reload = useCallback(() => {
     try {

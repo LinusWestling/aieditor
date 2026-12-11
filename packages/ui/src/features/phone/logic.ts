@@ -58,3 +58,24 @@ export function followsTranscriptEnd(
 export function keyboardOccludesPhone(layoutHeight: number, visibleHeight: number, scale: number): boolean {
   return Math.abs(scale - 1) < 0.01 && layoutHeight - visibleHeight > 120;
 }
+
+/** What the paired phone shows for the connection: the app (`main`), a page over or instead of it, or both. */
+export function phoneGate(c: {
+  conn: 'connecting' | 'open' | 'unauthorized' | 'offline';
+  closeCode: number | undefined;
+  hadToken: boolean;
+  paired: boolean;
+  /** Connected at least once since launch. */
+  seenOpen: boolean;
+  /** Not connected for longer than a quick reconnect takes. */
+  slow: boolean;
+}): { main: boolean; page: 'revoked' | 'unknown' | 'offline' | 'connecting' | null } {
+  if (c.conn === 'unauthorized') {
+    if (c.hadToken && c.closeCode === 4410) return { main: false, page: 'revoked' };
+    // Includes 4429: only a token the daemon does not know is ever rate limited.
+    if (c.hadToken || !c.paired) return { main: false, page: 'unknown' };
+  }
+  if (c.conn === 'open') return { main: true, page: null };
+  if (c.slow) return { main: c.seenOpen, page: 'offline' };
+  return c.seenOpen ? { main: true, page: null } : { main: false, page: 'connecting' };
+}

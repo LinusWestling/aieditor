@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEVICE_TOKEN_KEY } from '../../api/client.ts';
 import { useApp } from '../../state/app.tsx';
-import { keyboardOccludesPhone } from './logic.ts';
+import { keyboardOccludesPhone, phoneGate } from './logic.ts';
 import { ConfirmPage, InstallPage, OfflinePage, PairPage, RevokedPage, rememberHost } from './PhoneGate.tsx';
 import { PhoneMain } from './PhoneMain.tsx';
 import { registerSw, resyncPush } from './push.ts';
@@ -52,12 +52,14 @@ export function PhoneApp() {
       viewport.removeEventListener('scroll', fitVisibleViewport);
     };
   }, []);
-  // Show "offline" only after a short grace, so a quick reconnect doesn't flash it.
+  // Show "offline" only after a short grace, so a quick reconnect doesn't flash it. Keyed on open/not
+  // open: retries flip between connecting and offline and must not restart the grace.
+  const open = conn === 'open';
   useEffect(() => {
-    if (conn === 'open') return setSlow(false);
+    if (open) return setSlow(false);
     const t = setTimeout(() => setSlow(true), 2500);
     return () => clearTimeout(t);
-  }, [conn]);
+  }, [open]);
   useEffect(() => {
     if (conn === 'open' && phase === 'main') resyncPush(api).catch(() => {});
   }, [api, conn, phase]);
@@ -69,8 +71,19 @@ export function PhoneApp() {
   };
 
   rememberHost(api.app?.hostname);
-  let body: React.ReactNode;
   const closeCode = api.lastClose?.code;
+  const gate = phoneGate({
+    conn,
+    closeCode,
+    hadToken: hadToken.current,
+    paired: paired(),
+    seenOpen: !!api.lastOpenAt,
+    slow,
+  });
+  let body: React.ReactNode = null;
+  // Once shown, the app stays mounted through a reconnect (hidden behind "offline"), so drafts and the
+  // open screen survive.
+  let main = false;
   if (phase === 'install') body = <InstallPage onOpened={toPair} />;
   else if (phase === 'pair')
     body = (
@@ -82,24 +95,29 @@ export function PhoneApp() {
       />
     );
   else if (phase === 'confirm') body = <ConfirmPage onDone={() => setPhase('main')} />;
-  else if (conn === 'unauthorized' && hadToken.current && (closeCode === 4410 || closeCode === 4401))
-    body = <RevokedPage revoked={closeCode === 4410} onPair={toPair} />;
-  else if (conn === 'unauthorized' && !paired()) body = <RevokedPage revoked={false} onPair={toPair} />;
-  else if (conn !== 'open' && (slow || api.lastOpenAt))
-    body = (
-      <OfflinePage
-        lastSeen={api.lastOpenAt}
-        onRetry={() => {
-          api.connect();
-        }}
-      />
-    );
-  else if (conn !== 'open') body = <div className="pcenter t3 sm">Connecting…</div>;
-  else body = <PhoneMain onUnpaired={toPair} />;
+  else {
+    main = gate.main;
+    if (gate.page === 'revoked' || gate.page === 'unknown')
+      body = (
+        <RevokedPage
+          revoked={gate.page === 'revoked'}
+          onPair={toPair}
+          onRetry={paired() ? () => api.retry() : undefined}
+        />
+      );
+    else if (gate.page === 'offline')
+      body = <OfflinePage lastSeen={api.lastOpenAt} onRetry={() => api.retry()} />;
+    else if (gate.page === 'connecting') body = <div className="pcenter t3 sm">Connecting…</div>;
+  }
 
   return (
     <div className="phone app" ref={appRef}>
-      {phase === 'main' && conn === 'open' ? body : <div className="pbody">{body}</div>}
+      {main && (
+        <div className="pmain" hidden={!!body}>
+          <PhoneMain onUnpaired={toPair} />
+        </div>
+      )}
+      {body && <div className="pbody">{body}</div>}
       {toastMsg && (
         <div className={`toast app ${toastMsg.level} ptoast`} role="status">
           {toastMsg.text}
