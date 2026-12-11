@@ -49,7 +49,25 @@ export async function bundleDaemon({
   if (write) {
     mkdirSync(path.dirname(outFile), { recursive: true });
     writeFileSync(outFile, chunk.code);
+    // The hub launches agents' MCP connection as `<node> shim.mjs hub-shim …` (SHIM_PATH: next to the daemon
+    // file, same extension). One bundle would start the whole daemon, so the shim is its own small file.
+    writeFileSync(path.join(path.dirname(outFile), 'shim.mjs'), await bundleShim(minify));
   }
+  return chunk.code;
+}
+
+/** The hub's stdio shim (packages/daemon/src/modules/hub/shim.ts) as one file; it imports only node:*. */
+async function bundleShim(minify) {
+  const build = await rolldown({
+    input: path.join(root, 'packages/daemon/src/modules/hub/shim.ts'),
+    platform: 'node',
+    external: [/^node:/],
+    logLevel: 'warn',
+  });
+  const { output } = await build.generate({ format: 'esm', sourcemap: false, codeSplitting: false, minify });
+  await build.close();
+  const chunk = output.find((o) => o.type === 'chunk');
+  if (chunk?.type !== 'chunk') throw new Error('shim bundle produced no chunk');
   return chunk.code;
 }
 
