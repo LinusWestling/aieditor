@@ -223,8 +223,8 @@ export function SpawnCard({ req, phone }: { req: SpawnRequest; phone?: boolean }
           <span className="lbl t2 sm hub-lbl at-chk">Workspace</span>
           {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control (a button) */}
           <label className="row sm hub-chk-row">
-            <Checkbox on={ownWorktree} onChange={setOwnWorktree} label="Own worktree" />
-            {ownWorktree ? 'Own worktree' : 'Same checkout as the parent'}
+            <Checkbox on={ownWorktree} onChange={setOwnWorktree} label="Separate worktree" />
+            {ownWorktree ? 'Separate worktree' : 'Same folder as the parent'}
             {ownWorktree && (
               <span className="mono t3 ell">
                 {req.worktreeBranch ?? 'wt/…'}

@@ -19,4 +19,9 @@ describe('next release version', () => {
     expect(suggested('Version: \n(leave empty for the next patch)')).toBeNull();
     expect(suggested('bump the version: 2.0.0 later')).toBeNull();
   });
+
+  it('ignores a version whose parts are too large to count up', () => {
+    expect(suggested('Version: 0.1.9007199254740992')).toBeNull();
+    expect(nextVersion(tags, 'Version: 0.1.9007199254740991')).toEqual({ version: '0.1.11', from: 'patch' });
+  });
 });

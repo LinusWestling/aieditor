@@ -2,7 +2,7 @@
 
 Read this before writing code. Then read the README of the area you touch:
 `packages/daemon/src/modules/README.md`, `packages/ui/src/domains/README.md`, `packages/ui/src/design/README.md`.
-Architecture: `docs/ARCHITECTURE.md` (§2 module map). Decisions: `docs/DECISIONS.md`. Refactor: `docs/REFACTOR-PLAN.md`.
+Architecture: `docs/ARCHITECTURE.md` (§2 module map, §9 known gaps). Decisions: `docs/DECISIONS.md`. Background research: `docs/research/`.
 
 ## What's where
 | Package | Role | Imports from the workspace |

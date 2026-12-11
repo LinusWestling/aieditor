@@ -12,7 +12,7 @@ import {
   type SpawnResult,
 } from '@aieditor/shared';
 import { fail } from '../../core/errors.ts';
-import type { HubConnections } from './connections.ts';
+import type { HubConnections, HubReady } from './connections.ts';
 import { HubToolError } from './error.ts';
 import { autoQueueable, checkApproval, checkSpawn, countRunningChildren, isRunningChild } from './policy.ts';
 import { checkTarget } from './queries.ts';
@@ -74,6 +74,8 @@ export class HubSpawns {
   #queueTimer: NodeJS.Timeout | null = null;
   readonly #finished: ReadonlySet<string>;
   readonly #connections: HubConnections;
+  /** Start tasks waiting for their Claude Code child's hub connection, by child id. */
+  readonly #gated = new Map<string, (prompt?: false) => Promise<void>>();
 
   constructor(deps: HubDeps, finished: ReadonlySet<string>, connections: HubConnections) {
     this.#d = deps;
@@ -81,7 +83,29 @@ export class HubSpawns {
     this.#connections = connections;
   }
 
-  dispose(): void {
+  /**
+   * A gated start task's wait ended. Gone: the child was closed, nothing to hand over. Archived meanwhile:
+   * record the task but don't wake the child (that would treat its assignment as a follow-up).
+   */
+  async #ungate(childId: string, r: HubReady): Promise<void> {
+    const deliver = this.#gated.get(childId);
+    this.#gated.delete(childId);
+    if (!deliver || r === 'gone') return;
+    const child = this.#d.sessions.get(childId);
+    if (!child) return;
+    await deliver(child.archived ? false : undefined);
+  }
+
+  /**
+   * Shutdown runs after every session stopped: a task still waiting for its child's hub connection is
+   * handed over now, which keeps it with the stopped child (a note), so a resume starts with it.
+   */
+  async dispose(): Promise<void> {
+    const gated = [...this.#gated.values()];
+    this.#gated.clear();
+    this.#connections.stop();
+    for (const deliver of gated)
+      await deliver().catch((e: unknown) => this.#d.log.warn('task not kept', { error: String(e) }));
     if (this.#queueTimer) clearInterval(this.#queueTimer);
     for (const p of this.#pending.values())
       p.resolve({ status: 'denied', request_id: p.req.id, reason: 'hub stopped' });
@@ -319,19 +343,21 @@ export class HubSpawns {
           .tag(cwd, { sessionId: child.id, sessionTitle: child.title })
           .catch(() => undefined);
       }
-      const deliver = () =>
+      const deliver = (prompt?: false) =>
         this.#d.sessions.deliverHubMessage({
           fromSessionId: parentId,
           toSessionId: child.id,
           direction: 'task',
           text: p.input.task,
+          ...(prompt === false ? { deliver: false } : {}),
         });
       if (child.backend === 'claude-native') {
         // Claude Code loads its MCP servers after it starts: a task handed over at once can find no
         // report_to_parent yet. Wait (bounded) for the child's hub connection, without holding the parent.
+        this.#gated.set(child.id, deliver);
         void this.#connections
           .ready(child.id, this.#d.nativeHubWaitMs ?? NATIVE_HUB_WAIT_MS)
-          .then(deliver)
+          .then((r) => this.#ungate(child.id, r))
           .catch((e: unknown) =>
             this.#d.log.warn('task not delivered', { child: child.id, error: String(e) }),
           );
@@ -513,6 +539,7 @@ export class HubSpawns {
 
   /** Withdraw the spawn requests of a closed parent. */
   sessionGone(sessionId: string) {
+    this.#gated.delete(sessionId);
     for (const p of [...this.#pending.values()]) {
       if (p.req.parentSessionId !== sessionId) continue;
       p.resolve({ status: 'denied', request_id: p.req.id, reason: 'parent session closed' });

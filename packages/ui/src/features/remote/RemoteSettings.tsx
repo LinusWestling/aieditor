@@ -75,7 +75,11 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
         onClick={onSetup}
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => e.key === 'Enter' && onSetup()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          onSetup();
+        }}
       >
         <span className={`radio${s.provider === 'tailscale' ? ' on' : ''}`} />
         <div className="grow">
@@ -92,7 +96,11 @@ export function RemoteSettings({ onPair, onSetup }: { onPair: () => void; onSetu
         onClick={onSetup}
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => e.key === 'Enter' && onSetup()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          onSetup();
+        }}
       >
         <span className={`radio${s.provider === 'cloudflare' ? ' on' : ''}`} />
         <div className="grow">

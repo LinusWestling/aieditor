@@ -57,7 +57,7 @@ export function DraftChat({
   /** Esc in the empty box. */
   onDiscard?: (() => void) | undefined;
   /** Start in this repository (the sidebar's + on a repository heading); `n` makes a repeat pick count. */
-  wantRepo?: { id: string; n: number } | undefined;
+  wantRepo?: { id: string | null; n: number } | undefined;
   autoFocus?: boolean;
 }) {
   const { api, repo, repos, toast, scope } = useApp();
@@ -113,15 +113,17 @@ export function DraftChat({
   const [yoloAsk, setYoloAsk] = useState(false);
   // The repository it starts in: the window's unless picked here (the Agent tab spans every repository).
   const [pickedRepo, setPickedRepo] = useState<string | null>(wantRepo?.id ?? null);
+  const [wt, setWt] = useState<boolean | null>(null);
   useEffect(() => {
-    if (wantRepo) setPickedRepo(wantRepo.id);
+    if (!wantRepo) return;
+    setPickedRepo(wantRepo.id);
+    setWt(null);
   }, [wantRepo]);
   const repoId = draftRepoId(pickedRepo, repo?.id, repos, scope);
   useEffect(() => onRepo?.(repoId), [repoId, onRepo]);
   const target = repos.find((r) => r.id === repoId);
   const inWindow = !!repo && repo.id === repoId;
   const mainBusy = !!repoId && busyRepos.has(repoId);
-  const [wt, setWt] = useState<boolean | null>(null);
   const folder = inWindow ? repo.kind === 'folder' : target?.kind === 'folder';
   const ownWt = !folder && (wt ?? mainBusy);
   const [busy, setBusy] = useState(false);
@@ -162,7 +164,11 @@ export function DraftChat({
         {repos.length === 0 ? (
           <div className="t3 sm">Open a project first</div>
         ) : !st.ok ? (
-          <div className="t3 sm">Connect an agent to start: it does the work, you approve it.</div>
+          <div className="t3 sm">
+            {st.signedOut
+              ? `Sign in to ${PROVIDERS[provider].label} to start, or pick another agent below.`
+              : 'Connect an agent to start: it does the work, you approve it.'}
+          </div>
         ) : (
           <>
             <div className="t3 sm">Describe a task in plain words, or start from an example.</div>
@@ -241,24 +247,26 @@ export function DraftChat({
                 type="button"
                 className={`mode ag-wt${ownWt ? ' on' : ''}`}
                 aria-pressed={ownWt}
-                disabled={folder}
+                disabled={folder || !repoId}
                 onClick={() => setWt(!ownWt)}
                 title={
-                  folder
-                    ? 'A folder is not a git repository: the session works in the folder itself'
-                    : ownWt
-                      ? `Works in its own worktree, branched from ${branch}`
-                      : `Works in the main checkout · ${branch}${mainBusy ? ' (another session is busy there)' : ''}`
+                  !repoId
+                    ? 'Choose a project first'
+                    : folder
+                      ? 'A folder is not a git repository: the session works in the folder itself'
+                      : ownWt
+                        ? `Works on a separate branch and folder from ${branch}; review and merge the changes back after`
+                        : `Works in the project folder on ${branch}${mainBusy ? ' (another session is busy there)' : ''}`
                 }
                 data-testid="worktree-toggle"
               >
                 <Icon name="wt" size="s" />
-                {folder ? 'In the folder' : ownWt ? 'Own worktree' : 'Main checkout'}
+                {folder ? 'In the folder' : ownWt ? 'Separate worktree' : 'Project folder'}
               </button>
               {mainBusy && !folder && (
                 <span className="xs warn-t ell ag-cmp-busy">
                   {ownWt
-                    ? 'Another session is working in the main checkout'
+                    ? 'Another session is working in the project folder'
                     : 'Another session is working here'}
                 </span>
               )}

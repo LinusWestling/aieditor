@@ -85,6 +85,8 @@ export function PortalPopover({
 
 export interface MenuItem {
   label: string;
+  /** Secondary text after the label (a path, a shortcut). */
+  hint?: string;
   icon?: string;
   run: () => void;
   danger?: boolean;
@@ -172,7 +174,8 @@ export function Menu({
             }}
           >
             {it.icon && <Icon name={it.icon} size="s" />}
-            {it.label}
+            {it.hint ? <span className="ell">{it.label}</span> : it.label}
+            {it.hint && <span className="it-hint ell">{`\u200e${it.hint}\u200e`}</span>}
           </button>
         </Fragment>
       ))}

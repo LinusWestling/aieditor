@@ -37,8 +37,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git fetch --tags --force
-          if git tag --points-at "$GITHUB_SHA" | grep -q '^v'; then
-            echo "Already tagged: $(git tag --points-at "$GITHUB_SHA" | tr '\n' ' ')"
+          tagged="$(git tag --points-at "$GITHUB_SHA" | grep '^v' | head -1 || true)"
+          if [ -n "$tagged" ]; then
+            # A re-run after the tag was pushed: release it if that never started (dispatch failed, runner died).
+            if gh release view "$tagged" >/dev/null 2>&1 || [ -n "$(gh run list --workflow release.yml --branch "$tagged" --limit 1 --json databaseId --jq '.[].databaseId')" ]; then
+              echo "Already tagged and released: $tagged"
+            else
+              echo "Tagged $tagged but never released: starting the release"
+              gh workflow run release.yml --ref "$tagged"
+            fi
             exit 0
           fi
           # Separate steps so a failure fails the job (a failing $(…) inside echo would not).

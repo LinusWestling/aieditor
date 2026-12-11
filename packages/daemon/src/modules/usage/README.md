@@ -18,7 +18,7 @@ value is omitted or `null` and nothing is estimated.
 W3 merges `claudeStatusLineSetting(...)` as `statusLine` into the session's `--settings` file. It runs
 `node "<dataDir>/usage/bin/usage-statusline.mjs" --data-dir "<dataDir>" --session "<sessionId>"`, which writes
 Claude's JSON to the drop dir first and then runs the user's own `statusLine` (read-only, Claude's precedence,
-5 s timeout), relaying its stdout and exit code. See `docs/archive/handover/W7-usage-source.md`.
+5 s timeout), relaying its stdout and exit code. See ARCHITECTURE §6.
 
 ## Account limits (Codex, Kimi)
 

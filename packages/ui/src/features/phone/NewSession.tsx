@@ -201,8 +201,8 @@ export function NewSession({ nav, initialPrompt }: { nav: PhoneNav; initialPromp
           </div>
           {/* biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is a <button>, a labelable control; tapping the text toggles it */}
           <label className="row sm">
-            <Checkbox on={wt} onChange={setWt} label="Own worktree" />
-            Own worktree
+            <Checkbox on={wt} onChange={setWt} label="Separate worktree" />
+            Separate worktree
           </label>
           <span className="sp" />
           <button

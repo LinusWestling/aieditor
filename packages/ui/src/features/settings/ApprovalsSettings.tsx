@@ -1,5 +1,7 @@
 import { APP_NAME, type ApprovalMode, type BackendId, PROVIDERS, resolveDefaultMode } from '@aieditor/shared';
+import { useState } from 'react';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { ConfirmModal } from '../../design/Modal.tsx';
 import { useAgentStatus } from '../../domains/agents/data.ts';
 import { useSettings } from '../../domains/settings/data.ts';
 import { BACKEND_LABEL, MODE_LABEL, MODES, STATIC_MODES } from './modeTable.ts';
@@ -23,9 +25,29 @@ const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
 export function ApprovalsSettings() {
   const { settings, patch } = useSettings();
   const { agents } = useAgentStatus();
+  // A Yolo default skips the per-session warning for every session it applies to: confirm it here once.
+  const [yoloAsk, setYoloAsk] = useState<{ who: string; save: () => void } | null>(null);
   if (!settings) return <div className="t3">Loading…</div>;
+  const choose = (m: ApprovalMode | undefined, who: string, save: () => void) =>
+    m === 'yolo' ? setYoloAsk({ who, save }) : save();
   return (
     <>
+      {yoloAsk && (
+        <ConfirmModal
+          title={`Make Yolo the default for ${yoloAsk.who}?`}
+          body="New sessions with this default will edit files, run commands and use the network without asking you. Each session stays marked in red."
+          glyph="bolt"
+          glyphTone="bad"
+          danger
+          confirmLabel="Use Yolo by default"
+          testId="yolo-default-confirm"
+          onCancel={() => setYoloAsk(null)}
+          onConfirm={() => {
+            yoloAsk.save();
+            setYoloAsk(null);
+          }}
+        />
+      )}
       <div className="card pad row" data-testid="approvals-default">
         <div className="grow">
           <div className="sm b">Default for new sessions</div>
@@ -38,7 +60,7 @@ export function ApprovalsSettings() {
               key={m}
               className={settings.defaultMode === m ? 'on' : ''}
               aria-pressed={settings.defaultMode === m}
-              onClick={() => patch({ defaultMode: m })}
+              onClick={() => choose(m, 'every agent', () => patch({ defaultMode: m }))}
             >
               <Icon name={MODE_LABEL[m].icon} size="s" />
               {MODE_LABEL[m].label}
@@ -127,16 +149,16 @@ export function ApprovalsSettings() {
                       style={{ height: 24 }}
                       aria-label={`Default mode for ${BACKEND_LABEL[b].name}`}
                       value={own ?? ''}
-                      onChange={(e) =>
-                        patch({
-                          backends: {
-                            [b]: {
-                              ...(settings.backends[b] ?? { enabled: true }),
-                              defaultMode: e.target.value || undefined,
+                      onChange={(e) => {
+                        const m = (e.target.value || undefined) as ApprovalMode | undefined;
+                        choose(m, BACKEND_LABEL[b].name, () =>
+                          patch({
+                            backends: {
+                              [b]: { ...(settings.backends[b] ?? { enabled: true }), defaultMode: m },
                             },
-                          },
-                        })
-                      }
+                          }),
+                        );
+                      }}
                     >
                       <option value="" title={`App default: ${MODE_LABEL[effective].label}`}>
                         App default
@@ -186,8 +208,9 @@ export function ApprovalsSettings() {
         <div className="row sm">
           <Icon name="hub" size="s" />
           <span className="grow">
-            Helper sessions start in their parent’s mode and never inherit auto-delegate, so they can’t start
-            helpers of their own without asking
+            Helper sessions start in their parent’s mode and never inherit auto-delegate. A helper asks before
+            starting helpers of its own, unless it runs in Yolo; the depth and “at once” limits apply either
+            way
           </span>
           <span className="chip">always on</span>
         </div>

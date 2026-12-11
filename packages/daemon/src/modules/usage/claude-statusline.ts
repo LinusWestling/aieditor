@@ -3,7 +3,7 @@ import { isObj, num, toIso, type UsageReport } from './report.ts';
 import { ensureShim } from './statuslineShim.ts';
 
 /**
- * Claude Code status-line stdin JSON → UsageReport (docs/archive/handover/W7-usage-source.md).
+ * Claude Code status-line stdin JSON → UsageReport.
  * Field names are verified against the binary's spec; live values are not. Missing → omitted.
  * `cost.total_cost_usd` is passed through as spend; the store shows it only for api-key logins.
  */

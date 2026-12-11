@@ -123,6 +123,8 @@ export function buildConfig(app, { env = process.env, version, electronVersion, 
             publish: [{ provider: 'github', owner: github.owner, repo: github.repo, releaseType: 'release' }],
           }
         : { publish: null }),
+    // Ad-hoc builds: a designated requirement the next version can satisfy, so auto-update installs it.
+    ...(signing ? {} : { afterSign: '../../scripts/package/after-sign.mjs' /* relative to apps/desktop */ }),
     mac: {
       target: [{ target: 'dmg' }, { target: 'zip' }], // zip is what auto-update downloads
       category: 'public.app-category.developer-tools',

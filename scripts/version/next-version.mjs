@@ -7,10 +7,13 @@ import { pathToFileURL } from 'node:url';
 
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
-/** [major, minor, patch] or null for anything that is not a plain X.Y.Z. */
+/** [major, minor, patch] or null for anything that is not a plain X.Y.Z with parts that can count up. */
 export function parse(v) {
   const m = SEMVER.exec(v.trim());
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  if (!m) return null;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
+  // Each part must still count up by one exactly (JavaScript numbers lose precision past 2^53).
+  return parts.every((n) => Number.isSafeInteger(n + 1)) ? parts : null;
 }
 
 export function compare(a, b) {

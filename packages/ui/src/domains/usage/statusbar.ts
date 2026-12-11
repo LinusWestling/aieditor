@@ -7,7 +7,7 @@ import {
   type SessionSummary,
 } from '@aieditor/shared';
 
-/** Pure parts of the status bar (docs/ui-rework/wireframe-statusbar-v2.html). Nothing here invents a number. */
+/** Pure parts of the status bar. Nothing here invents a number. */
 
 /* ---------------- meters ---------------- */
 

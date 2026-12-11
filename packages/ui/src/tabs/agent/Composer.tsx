@@ -421,7 +421,7 @@ export const Composer = forwardRef<
         {p.picker && <span className="ag-cmp-sep" aria-hidden="true" />}
         {p.picker}
         <span ref={modeMenu.ref} className="row">
-          <ModePill mode={p.mode} pending={p.modePending} onClick={modeMenu.toggle} />
+          <ModePill mode={p.mode} pending={p.modePending} open={modeMenu.open} onClick={modeMenu.toggle} />
           {modeMenu.open && (
             <ModeMenu
               cur={p.mode}

@@ -69,9 +69,10 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const [draftProv, setDraftProv] = useState<ProviderId>('claude');
   const [draftRepo, setDraftRepo] = useState<string | undefined>(undefined);
   const [draftKey, setDraftKey] = useState(0);
-  const [wantRepo, setWantRepo] = useState<{ id: string; n: number } | undefined>(undefined);
+  const [wantRepo, setWantRepo] = useState<{ id: string | null; n: number } | undefined>(undefined);
   const startDraft = useCallback((repoId?: string) => {
-    setWantRepo(repoId ? { id: repoId, n: Date.now() } : undefined);
+    // Every + is a fresh request: a repository's + names it, the general + clears an earlier pick.
+    setWantRepo({ id: repoId ?? null, n: Date.now() });
     setDraftOpen((open) => {
       if (!open) setDraftKey((k) => k + 1);
       return true;

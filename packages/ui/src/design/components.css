@@ -210,7 +210,7 @@ html[data-theme=light] .ln .kw{color:#7a3bd6}html[data-theme=light] .ln .str{col
 .split>div{min-width:0}
 .split>div+div{border-left:1px solid var(--line)}
 
-/* ---------- status bar (docs/ui-rework/wireframe-statusbar-v2.html) ---------- */
+/* ---------- status bar ---------- */
 html[data-theme=dark]{--us-bg:#0b0e12}html[data-theme=light]{--us-bg:#fff}
 .sb-wrap{position:relative;flex:none;container:sb/inline-size;min-width:0;margin:0 var(--s4)}
 .sb{display:flex;align-items:center;gap:var(--s5);height:40px;padding:0 var(--s2) 0 14px;border-radius:12px;background:var(--us-bg);background-image:var(--glass);border:1px solid var(--line-2);font-size:var(--t-sm);white-space:nowrap;position:relative;min-width:0}
@@ -308,6 +308,7 @@ html[data-theme=light] .cmp{border:1px solid #fff;box-shadow:0 2px 5px #1a1f4d17
 .modal>.bd{padding:var(--s4) var(--s6) var(--s5);display:flex;flex-direction:column;gap:var(--s3)}
 .modal>.ft{display:flex;gap:var(--s2);justify-content:flex-end;padding:var(--s3) var(--s6) var(--s5)}
 .pop[role=menu]>*{flex-shrink:0}
+.pop .it .it-hint{margin-left:auto;padding-left:var(--s3);max-width:55%;color:var(--text-3);font-size:var(--t-xs);direction:rtl;text-align:left}
 .pop{position:absolute;z-index:20;background:var(--pop-solid);border:var(--pop-bd);box-shadow:var(--pop-sh);border-radius:var(--r3);padding:var(--s2);display:flex;flex-direction:column;gap:2px;overflow:hidden}
 .pop .sep{height:1px;background:var(--line);margin:var(--s1) var(--s2)}
 .pop .cap{padding:var(--s2) var(--s2) var(--s1)}
@@ -389,12 +390,13 @@ html[data-theme=light] .term.dark{background:#14172a;color:#c6cbe4}
 
 /* ---------- onboarding ---------- */
 .ob{flex:1;display:flex;flex-direction:column;align-items:center;padding:var(--s6) var(--s8) var(--s6);min-height:0}
-.ob .steps2{display:flex;gap:var(--s2);margin-bottom:var(--s8)}
-.ob .steps2 span{display:flex;align-items:center;gap:var(--s2);height:28px;padding:0 var(--s3);border-radius:999px;font-size:var(--t-sm);color:var(--text-3);cursor:pointer}
-.ob .steps2 span i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-2);font:600 10px/15px var(--font);text-align:center;font-style:normal}
-.ob .steps2 span.on{color:var(--text);background:var(--sel);box-shadow:var(--sel-ring)}
-.ob .steps2 span.on i{border-color:var(--ac);color:var(--ac-text)}
-.ob .steps2 span.done i{background:var(--ac);border-color:var(--ac);color:var(--ac-ink)}
+.ob .steps2{display:flex;gap:var(--s2);margin:0 0 var(--s8);padding:0;list-style:none}
+.ob .steps2 li{display:flex;align-items:center;gap:var(--s2);height:28px;padding:0 var(--s3);border-radius:999px;font-size:var(--t-sm);color:var(--text-3);cursor:pointer}
+.ob .steps2 li i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-2);font:600 10px/15px var(--font);text-align:center;font-style:normal}
+.ob .steps2 li.on{color:var(--text);background:var(--sel);box-shadow:var(--sel-ring)}
+.ob .steps2 li.on i{border-color:var(--ac);color:var(--ac-text)}
+.ob .steps2 li.done i{background:var(--ac);border-color:var(--ac);color:var(--ac-ink)}
+.ob .obcard h1{margin:0;font-weight:inherit;outline:none}
 .ob .obcard{width:720px;flex:1;min-height:0;padding:var(--s8) var(--s8) var(--s6);display:flex;flex-direction:column;gap:var(--s4)}
 .ob .ft{display:flex;gap:var(--s2);justify-content:flex-end;margin-top:auto;padding-top:var(--s4);border-top:1px solid var(--line)}
 .opt{display:flex;gap:var(--s3);align-items:flex-start;padding:var(--s3) var(--s4);border-radius:var(--r2);border:1px solid var(--line);cursor:pointer;background:var(--sunk);min-width:0}
@@ -538,7 +540,7 @@ html[data-theme=dark] .devbar{background:#0d1015}
 
 /* Kit utilities (design/README.md). Inline style is for dynamic values only. */
 .bare{all:unset;box-sizing:border-box;cursor:pointer}
-.bare:focus-visible{outline:2px solid var(--ac-line)}
+.bare:focus-visible{outline:2px solid var(--ac)}
 input.bare{cursor:text}
 .rel{position:relative}
 .min0{min-width:0}
@@ -576,7 +578,7 @@ fieldset.seg{margin:0;min-inline-size:0}
 .pop .it.danger{color:var(--bad)}
 /* ChoiceRow: a selectable option row (radio / checkbox mark, label, description) */
 .choice{all:unset;box-sizing:border-box;display:flex;align-items:flex-start;gap:var(--s2);width:100%;padding:var(--s2) var(--s3);border-radius:var(--r1);border:1px solid var(--line-2);cursor:pointer;min-width:0}
-.choice:hover{background:var(--hover)}.choice:focus-visible{outline:2px solid var(--ac-line);outline-offset:1px}
+.choice:hover{background:var(--hover)}.choice:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
 .choice.on{border-color:var(--ac-line);background:var(--ac-soft)}.choice[disabled]{opacity:.55;cursor:default}
 .choice>.chk,.choice>.radio{margin-top:2px}.choice-txt{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .choice-lbl{font-size:var(--t-md);font-weight:550;overflow-wrap:anywhere}.choice-desc{font-size:var(--t-sm);color:var(--text-2);overflow-wrap:anywhere}

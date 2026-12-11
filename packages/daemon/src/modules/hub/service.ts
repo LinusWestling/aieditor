@@ -98,9 +98,9 @@ export class HubService {
     this.#connections.mark(sessionId);
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
     this.#offBus();
-    this.#spawns.dispose();
+    return this.#spawns.dispose();
   }
 
   /* =================== tool calls (from agents) =================== */
