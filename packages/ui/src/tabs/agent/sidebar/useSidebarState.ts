@@ -52,6 +52,15 @@ export function useSidebarState(selected: string | null, byId: ReadonlyMap<strin
 
   /* archived section */
   const [archivedOpen, setArchivedOpen] = useState(false);
+  /** Archived sessions ticked for deletion; null when not selecting. */
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const togglePick = (id: string) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   /* filter */
   const [filterOpen, setFilterOpen] = useState(false);
@@ -73,6 +82,9 @@ export function useSidebarState(selected: string | null, byId: ReadonlyMap<strin
     toggleFinished,
     archivedOpen,
     setArchivedOpen,
+    picked,
+    setPicked,
+    togglePick,
     filter: { open: filterOpen, setOpen: setFilterOpen, query, setQuery, close: closeFilter, searchBtn },
     /** The active filter text, lower-cased; '' when the filter is closed or empty. */
     q,

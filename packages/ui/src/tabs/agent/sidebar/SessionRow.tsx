@@ -42,6 +42,11 @@ export interface RowEnv {
   onSelect: (id: string) => void;
   onArchive: (s: SessionSummary) => void;
   onUnarchive: (s: SessionSummary) => void;
+  /** Delete archived sessions for good (the caller confirms). */
+  onDelete: (ids: string[]) => void;
+  /** Archived sessions ticked for deletion; null when not selecting. */
+  picked: ReadonlySet<string> | null;
+  togglePick: (id: string) => void;
   onArchiveFinished: (parent: SessionSummary, children: SessionSummary[]) => void;
   /** Open the row menu for `s` at a screen point. */
   openMenu: (s: SessionSummary, finished: SessionSummary[], x: number, y: number) => void;
@@ -124,7 +129,9 @@ export function SessionRow({
   const hist = on && kid ? (s.recent ?? []).slice(0, -1).reverse().slice(0, 4) : [];
   const more = on && kid ? Math.max(0, (s.toolCount ?? 0) - 1 - hist.length) : 0;
   const open = (x: number, y: number) => env.openMenu(s, fin, x, y);
-  const select = () => env.onSelect(s.id);
+  const picking = inArchive && env.picked !== null;
+  const isPicked = picking && !!env.picked?.has(s.id);
+  const select = () => (picking ? env.togglePick(s.id) : env.onSelect(s.id));
   const archiveToggle = () => (s.archived ? env.onUnarchive(s) : env.onArchive(s));
 
   // Running or selected rows show their last two commands (current with a timer, then the one before with its outcome).
@@ -155,7 +162,7 @@ export function SessionRow({
           type="button"
           role="treeitem"
           aria-level={depth + 1}
-          aria-selected={on}
+          aria-selected={picking ? isPicked : on}
           aria-expanded={counts.total > 0 ? !foldedKids : undefined}
           className="sx"
           onClick={select}
@@ -170,7 +177,8 @@ export function SessionRow({
               open(r.left + 24, r.bottom);
             } else if (e.key === 'Delete' && !e.metaKey && !e.ctrlKey && !e.altKey) {
               e.preventDefault();
-              archiveToggle();
+              if (picking) env.togglePick(s.id);
+              else archiveToggle();
             } else if (e.key === 'ArrowRight' && counts.total > 0 && foldedKids) {
               e.preventDefault();
               env.toggleCollapsed(s.id, false);
@@ -181,10 +189,12 @@ export function SessionRow({
           }}
           aria-keyshortcuts="Delete"
           data-testid="session-row"
+          data-picked={picking ? String(isPicked) : undefined}
           data-archived={s.archived ? 'true' : undefined}
           data-child={kid ? 'true' : undefined}
         >
           <span className="sx-l1">
+            {picking && <span className={`chk${isPicked ? ' on' : ''}`} aria-hidden="true" />}
             {(!kid || ck === 'session') && <ProviderDot provider={s.provider} />}
             <span className="sx-t" title={title}>
               {s.title}
@@ -209,32 +219,46 @@ export function SessionRow({
           )}
           <span className="sx-l2">{second}</span>
         </button>
-        <span className="sx-acts">
-          <button
-            type="button"
-            className="sx-ib"
-            title={s.archived ? 'Unarchive' : 'Archive (Delete)'}
-            aria-label={`${s.archived ? 'Unarchive' : 'Archive'} ${s.title}`}
-            data-testid={s.archived ? 'session-unarchive' : 'session-archive'}
-            onClick={archiveToggle}
-          >
-            <Icon name={s.archived ? 'undo' : 'archive'} size="s" />
-          </button>
-          <button
-            type="button"
-            className="sx-ib"
-            title="More"
-            aria-label={`More for ${s.title}`}
-            aria-haspopup="menu"
-            data-testid="session-more"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              open(r.left, r.bottom + 4);
-            }}
-          >
-            <Icon name="more" size="s" />
-          </button>
-        </span>
+        {!picking && (
+          <span className="sx-acts">
+            {s.archived && (
+              <button
+                type="button"
+                className="sx-ib"
+                title="Delete permanently"
+                aria-label={`Delete ${s.title} permanently`}
+                data-testid="session-delete"
+                onClick={() => env.onDelete([s.id])}
+              >
+                <Icon name="trash" size="s" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="sx-ib"
+              title={s.archived ? 'Unarchive' : 'Archive (Delete)'}
+              aria-label={`${s.archived ? 'Unarchive' : 'Archive'} ${s.title}`}
+              data-testid={s.archived ? 'session-unarchive' : 'session-archive'}
+              onClick={archiveToggle}
+            >
+              <Icon name={s.archived ? 'undo' : 'archive'} size="s" />
+            </button>
+            <button
+              type="button"
+              className="sx-ib"
+              title="More"
+              aria-label={`More for ${s.title}`}
+              aria-haspopup="menu"
+              data-testid="session-more"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                open(r.left, r.bottom + 4);
+              }}
+            >
+              <Icon name="more" size="s" />
+            </button>
+          </span>
+        )}
         {counts.total > 0 && (
           <button
             type="button"

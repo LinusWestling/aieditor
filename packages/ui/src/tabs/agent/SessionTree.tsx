@@ -12,6 +12,7 @@ import { groupArchived, isLive } from '../../domains/sessions/archive.ts';
 import { buildTree, keeps, sameTitleTags } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
 import { countsText, groupByRepo, isFolded } from './scope.ts';
+import { ArchiveActions } from './sidebar/ArchiveActions.tsx';
 import { clampSide, parseSideWidth, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, WIDTH_KEY } from './sidebar/layout.ts';
 import { type RowEnv, SessionRow } from './sidebar/SessionRow.tsx';
 import { SidebarHead } from './sidebar/SidebarHead.tsx';
@@ -67,6 +68,7 @@ export function SessionTree({
   onArchive,
   onUnarchive,
   onArchiveFinished,
+  onDelete,
 }: {
   sessions: SessionSummary[];
   selected: string | null;
@@ -85,6 +87,8 @@ export function SessionTree({
   onUnarchive: (s: SessionSummary) => void;
   /** Archive these finished children of `parent` in one go. */
   onArchiveFinished: (parent: SessionSummary, children: SessionSummary[]) => void;
+  /** Delete these archived sessions for good (the caller confirms). */
+  onDelete: (ids: string[]) => void;
 }) {
   const { scope, setScope, repos, repo, labelOf } = useApp();
   const now = useNow(sessions.some(isLive) ? 5000 : 30_000);
@@ -118,6 +122,17 @@ export function SessionTree({
         s.archived
           ? { label: 'Unarchive', icon: 'undo', run: () => onUnarchive(s), testid: 'menu-unarchive' }
           : { label: 'Archive', icon: 'archive', run: () => onArchive(s), testid: 'menu-archive' },
+        ...(s.archived
+          ? [
+              {
+                label: 'Delete permanently',
+                icon: 'trash',
+                danger: true,
+                run: () => onDelete([s.id]),
+                testid: 'menu-delete',
+              },
+            ]
+          : []),
         ...(finished.length > 0
           ? [
               {
@@ -178,6 +193,9 @@ export function SessionTree({
     onArchive,
     onUnarchive,
     onArchiveFinished,
+    onDelete,
+    picked: ui.picked,
+    togglePick: ui.togglePick,
     openMenu,
   };
   const row = (t: typeof tree, s: SessionSummary, inArchive = false) => (
@@ -285,17 +303,30 @@ export function SessionTree({
                 : roots.map((s) => row(tree, s))}
               {archived.length > 0 && (!q || archRoots.length > 0) && (
                 <div className="sx-archived" data-testid="archived-group">
-                  <button
-                    type="button"
-                    className="sx-archived-h"
-                    aria-expanded={archivedShown || q !== ''}
-                    aria-controls="archived-list"
-                    onClick={() => ui.setArchivedOpen(!archivedShown)}
-                    data-testid="archived-toggle"
-                  >
-                    <span>Archived · {archived.length}</span>
-                    <Icon name={archivedShown || q ? 'cd' : 'cr'} size="s" />
-                  </button>
+                  <div className="sx-archived-r">
+                    <button
+                      type="button"
+                      className="sx-archived-h"
+                      aria-expanded={archivedShown || q !== ''}
+                      aria-controls="archived-list"
+                      onClick={() => {
+                        if (archivedShown) ui.setPicked(null);
+                        ui.setArchivedOpen(!archivedShown);
+                      }}
+                      data-testid="archived-toggle"
+                    >
+                      <span>Archived · {archived.length}</span>
+                      <Icon name={archivedShown || q ? 'cd' : 'cr'} size="s" />
+                    </button>
+                    {(archivedShown || q !== '') && (
+                      <ArchiveActions
+                        picked={ui.picked}
+                        shownIds={archived.map((s) => s.id)}
+                        onPick={ui.setPicked}
+                        onDelete={(ids) => onDelete(ids)}
+                      />
+                    )}
+                  </div>
                   {(archivedShown || q !== '') && (
                     // biome-ignore lint/a11y/useSemanticElements: tree group, not a form fieldset
                     <div id="archived-list" role="group">

@@ -88,6 +88,14 @@ export const sessionMethods = {
    * Archiving takes its children along; prompting an archived session unarchives it.
    */
   'session.archive': def<SessionSummary>()(z.object({ sessionId, archived: z.boolean() }).strict(), 'device'),
+  /**
+   * Delete archived sessions for good (chat, images, pastes), their children too. Sessions that are not
+   * archived, or have an active session below them, are left alone. Returns how many were removed.
+   */
+  'session.delete': def<{ deleted: number }>()(
+    z.object({ sessionIds: z.array(sessionId).min(1).max(5000) }).strict(),
+    'device',
+  ),
   'session.setMode': def<SessionSummary>()(
     /** Switching to yolo needs `confirmYolo: true` (ag-yolo-confirm): enforced in the daemon. */
     z

@@ -1382,6 +1382,49 @@ button.sx {
 .sx-archived-h:hover {
   color: var(--text-2);
 }
+/* Heading row: the toggle, then Select / Delete all (or the selection's actions). */
+.sx-archived-r {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sx-archived-r .sx-archived-h {
+  flex: 1;
+  min-width: 0;
+}
+.sx-archived-a {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.sx-archived-a button {
+  padding: 3px 6px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.sx-archived-a button:hover:not(:disabled) {
+  color: var(--text-2);
+  background: var(--hover);
+}
+.sx-archived-a button.bad:hover:not(:disabled) {
+  color: var(--bad);
+}
+.sx-archived-a button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sx-archived-a button:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+}
+.sx-l1 .chk {
+  margin-right: 2px;
+}
 .sx-none {
   padding: 10px;
   color: var(--text-3);

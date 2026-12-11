@@ -48,3 +48,20 @@ export function finishedChildren(sessions: SessionSummary[], id: string): Sessio
 export function liveInSubtree(sessions: SessionSummary[], s: SessionSummary): SessionSummary[] {
   return [s, ...descendants(sessions, s.id)].filter(isLive);
 }
+
+/**
+ * The sessions that deleting `ids` removes for good (session.delete): each archived one with nothing
+ * active below it, together with everything below it. Mirrors the daemon's rule, for the confirmation.
+ */
+export function deletionSet(sessions: SessionSummary[], ids: Iterable<string>): Set<string> {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const kids = (id: string) => sessions.filter((c) => c.parentId === id);
+  const activeBelow = (id: string): boolean => kids(id).some((c) => !c.archived || activeBelow(c.id));
+  const out = new Set<string>();
+  const take = (id: string) => {
+    out.add(id);
+    for (const c of kids(id)) take(c.id);
+  };
+  for (const id of ids) if (byId.get(id)?.archived && !activeBelow(id)) take(id);
+  return out;
+}
