@@ -4,6 +4,7 @@ import { fail, RpcFailure } from '../../core/errors.ts';
 import type { Logger } from '../../core/log.ts';
 import type { PromptImage as BackendPromptImage, BackendSession, ErrorClass } from '../agents/backend.ts';
 import { loadImages, saveImages } from './images.ts';
+import { inlinePrompt } from './longPrompt.ts';
 import type { PromptImage, PromptSource } from './registry.ts';
 import type { Entry, PendingPrompt } from './store.ts';
 import { findItem, now, systemItem } from './timeline.ts';
@@ -253,7 +254,13 @@ export class PromptDelivery {
       ...(images?.length ? { files: images } : {}),
       ...(queuedId ? { itemId: queuedId } : {}),
     };
-    live.prompt(notes + text, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
+    let body = text;
+    try {
+      body = inlinePrompt(this.#host.dataDir, e.summary.id, text);
+    } catch (err) {
+      this.#host.log.warn('could not save a long message to a file', { error: String(err) });
+    }
+    live.prompt(notes + body, from, { onStart: started, ...(images?.length ? { images } : {}) }).then(
       () => {
         started();
         // Only the retried prompt ends its retry: another prompt's success leaves the armed retry running.

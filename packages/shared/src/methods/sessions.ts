@@ -11,6 +11,12 @@ import type { GitOpResult } from '../domain/git.ts';
 import { def } from './def.ts';
 import { approvalMode, backendId, effortId, providerId, repoId, sessionId } from './schemas.ts';
 
+/**
+ * Longest user message (a pasted crash log). The daemon sends long ones to the agent as a file; at ~1 byte per
+ * character this stays well under the WebSocket frame limit (server/ws.ts MAX_FRAME, 4 MiB).
+ */
+export const PROMPT_TEXT_MAX = 1_000_000;
+
 export const sessionMethods = {
   /** `refresh` re-probes the CLIs instead of answering from the short cache. */
   'agents.list': def<AgentBackendInfo[]>()(z.object({ refresh: z.boolean().optional() }).strict(), 'device'),
@@ -44,7 +50,7 @@ export const sessionMethods = {
         title: z.string().max(200).optional(),
         model: z.string().max(100).optional(),
         effort: effortId.optional(),
-        prompt: z.string().max(200_000).optional(),
+        prompt: z.string().max(PROMPT_TEXT_MAX).optional(),
       })
       .strict(),
     'device',
@@ -53,7 +59,7 @@ export const sessionMethods = {
     z
       .object({
         sessionId,
-        text: z.string().min(1).max(200_000),
+        text: z.string().min(1).max(PROMPT_TEXT_MAX),
         /** Attached images (base64, no data: prefix), sent to the agent as ACP image blocks. */
         images: z
           .array(

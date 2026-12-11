@@ -23,6 +23,7 @@ import type { SettingsStore } from '../settings/index.ts';
 import { Approvals } from './approvals.ts';
 import { BackendCatalog } from './backendCatalog.ts';
 import { removeImages } from './images.ts';
+import { removePastes } from './longPrompt.ts';
 import { PromptDelivery } from './promptDelivery.ts';
 import {
   type CreateSessionRequest,
@@ -571,6 +572,7 @@ export class LiveSessionRegistry implements SessionRegistry {
     await live?.close().catch((err) => this.#deps.log.warn('close failed', { error: String(err) }));
     await this.#store.remove(sessionId);
     await removeImages(this.#deps.dataDir, sessionId).catch(() => {});
+    await removePastes(this.#deps.dataDir, sessionId).catch(() => {});
     this.#deps.bus.emit('session.removed', { sessionId });
     this.#waiters.notify();
   }

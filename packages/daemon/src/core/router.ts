@@ -58,7 +58,11 @@ export class Router {
       }
       const parsed = def.params.safeParse(params ?? {});
       if (!parsed.success) {
-        throw new RpcFailure('bad_request', 'invalid params', parsed.error.issues.slice(0, 5));
+        // Name the first bad field so the toast says what is wrong (e.g. a message over the size limit).
+        const first = parsed.error.issues[0];
+        const where = first?.path.length ? `${first.path.map(String).join('.')}: ` : '';
+        const detail = first ? ` (${where}${first.message})` : '';
+        throw new RpcFailure('bad_request', `invalid params${detail}`, parsed.error.issues.slice(0, 5));
       }
       const handler = this.#handlers.get(method);
       if (!handler) throw new RpcFailure('not_implemented', `${method} is not implemented yet`);
