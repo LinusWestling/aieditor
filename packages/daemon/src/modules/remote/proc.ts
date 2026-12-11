@@ -1,6 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { access, constants } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = fileURLToPath(import.meta.url);
+const supervisor = path.join(path.dirname(here), `serve-supervisor${path.extname(here)}`);
 
 /**
  * The only way the remote providers touch the system: run a CLI and wait, or keep one running
@@ -23,7 +27,7 @@ export interface ChildHandle {
 
 export interface ProcessRunner {
   exec(cmd: string, args: string[], opts?: { timeoutMs?: number }): Promise<ExecResult>;
-  spawn(cmd: string, args: string[]): ChildHandle;
+  spawn(cmd: string, args: string[], opts?: { stopWithParent?: boolean }): ChildHandle;
   /** First executable found on PATH or in `extra` (absolute paths). */
   which(name: string, extra?: string[]): Promise<string | null>;
   fileExists(file: string): Promise<boolean>;
@@ -48,8 +52,14 @@ export const realRunner: ProcessRunner = {
     });
   },
 
-  spawn(cmd, args) {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  spawn(cmd, args, { stopWithParent = false } = {}) {
+    const child = stopWithParent
+      ? spawn(process.execPath, [supervisor, cmd, ...args], {
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+      : spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const lineCbs: Array<(l: string) => void> = [];
     const exitCbs: Array<(c: number | null) => void> = [];
     let exited = false;
@@ -72,7 +82,7 @@ export const realRunner: ProcessRunner = {
       // Also emitted when a kill fails; only a spawn failure means it is over.
       if (child.pid === undefined) settle(null);
     });
-    child.on('exit', (code) => settle(code));
+    if (!stopWithParent) child.on('exit', (code) => settle(code));
     child.on('close', (code) => settle(code));
     const onExit = (cb: (c: number | null) => void) => {
       if (exited) cb(exitCode);
@@ -85,6 +95,11 @@ export const realRunner: ProcessRunner = {
       stop: () =>
         new Promise<void>((resolve) => {
           if (exited) return resolve();
+          if (stopWithParent) {
+            onExit(() => resolve());
+            child.stdin?.destroy();
+            return;
+          }
           // No pid: it never spawned, and signalling it would hit pid 0, our own process group.
           if (child.pid === undefined) return onExit(() => resolve());
           const kill = setTimeout(() => child.kill('SIGKILL'), 3000);

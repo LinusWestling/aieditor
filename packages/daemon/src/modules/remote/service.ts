@@ -14,6 +14,8 @@ export class RemoteService {
   #appPort = 0;
   #appOrigin: string | null = null;
   #gen = 0;
+  #shutdown = false;
+  #stopping: Promise<void> | null = null;
   /** Resolves when the current enable attempt finishes (tests, shutdown). */
   settled: Promise<void> = Promise.resolve();
 
@@ -70,6 +72,7 @@ export class RemoteService {
   }
 
   async stop(): Promise<void> {
+    this.#shutdown = true;
     this.#gen += 1;
     await this.#stopActive();
   }
@@ -80,6 +83,7 @@ export class RemoteService {
   }
 
   #begin(id: RemoteProviderId, hostname?: string, accessEmail?: string): void {
+    if (this.#shutdown) return;
     const gen = ++this.#gen;
     const provider = this.#providers[id];
     this.#set({
@@ -112,7 +116,7 @@ export class RemoteService {
           },
         });
         if (gen !== this.#gen) {
-          await provider.stop();
+          if (this.#active !== provider) await provider.stop();
           return;
         }
         this.#appOrigin = new URL(res.appUrl).origin;
@@ -128,8 +132,8 @@ export class RemoteService {
         });
       } catch (e) {
         if (gen !== this.#gen) return;
-        this.#active = null;
-        await provider.stop().catch(() => {});
+        await this.#stopActive().catch(() => {});
+        if (gen !== this.#gen) return;
         const error = e instanceof ProviderError ? e.message : 'Could not start remote access';
         if (!(e instanceof ProviderError)) this.#ctx.log.error('remote start failed', { error: String(e) });
         this.#set({
@@ -145,8 +149,10 @@ export class RemoteService {
 
   async #previewChanged(port: number | null): Promise<void> {
     if (!this.#active || this.#status.state !== 'on') return;
+    const gen = this.#gen;
     try {
       const url = await this.#active.setPreviewPort(port);
+      if (gen !== this.#gen) return;
       this.#ctx.remote.setPreviewOrigin(url);
       const { previewUrl: _old, ...rest } = this.#status;
       this.#set(url ? { ...rest, previewUrl: url } : rest);
@@ -159,7 +165,12 @@ export class RemoteService {
     const a = this.#active;
     this.#active = null;
     this.#dropOrigin();
-    await a?.stop();
+    if (a) {
+      this.#stopping = a.stop().finally(() => {
+        this.#stopping = null;
+      });
+    }
+    await this.#stopping;
   }
 
   #dropOrigin(): void {

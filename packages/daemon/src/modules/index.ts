@@ -20,7 +20,7 @@ import { createWorktreeService, registerWorktrees } from './worktrees/index.ts';
  * Every module is listed here once, by the scaffold. Workstreams implement their module's
  * register function and never need to edit this file (keeps parallel merges conflict-free).
  */
-export function registerModules(router: Router, ctx: DaemonContext): void {
+export function registerModules(router: Router, ctx: DaemonContext): { stopRemote: () => Promise<void> } {
   registerRepos(router, ctx);
   registerGit(router, ctx);
   registerFs(router, ctx);
@@ -37,8 +37,9 @@ export function registerModules(router: Router, ctx: DaemonContext): void {
   registerDevServer(router, ctx);
   const terminals = registerTerminal(router, ctx);
   registerAgents(router, ctx, { terminals });
-  registerRemote(router, ctx);
+  const stopRemote = registerRemote(router, ctx);
   registerSkills(router, ctx);
   registerKnowledge(router, ctx);
   registerSettings(router, ctx);
+  return { stopRemote };
 }

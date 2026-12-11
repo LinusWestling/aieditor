@@ -72,7 +72,7 @@ export async function startDaemon(config: DaemonConfig, host?: DaemonHost): Prom
 
   const router = new Router(log.child('rpc'));
   router.register('app.info', (_p, caller) => appInfo(caller.role));
-  registerModules(router, ctx);
+  const { stopRemote } = registerModules(router, ctx);
 
   const appInfo = (role: 'desktop' | 'device') => ({
     name: APP_NAME,
@@ -125,7 +125,12 @@ export async function startDaemon(config: DaemonConfig, host?: DaemonHost): Prom
     url,
     ctx,
     stop: async () => {
+      // Session teardown can take longer than the desktop's shutdown deadline during an update.
+      const remoteStopped = stopRemote().catch((e) =>
+        log.warn('stopping remote access failed', { error: String(e) }),
+      );
       await sessions.stopAll().catch((e) => log.error('stopping sessions failed', { error: String(e) }));
+      await remoteStopped;
       for (const hook of ctx.onStop.splice(0)) {
         try {
           await hook();

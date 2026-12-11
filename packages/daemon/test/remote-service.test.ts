@@ -1,9 +1,11 @@
 import { rm } from 'node:fs/promises';
 import { envVar, type RemoteStatus } from '@aieditor/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type RunningDaemon, startDaemon } from '../src/daemon.ts';
 import { FAKE_TS_HOST } from '../src/modules/remote/fake.ts';
+import { eventually } from './support/eventually.ts';
 import { tempDir } from './support/tmp.ts';
+import { rpcOnce } from './support/ws.ts';
 
 describe('remote service with the mock CLIs (MOCK_REMOTE=1)', () => {
   let d: RunningDaemon;
@@ -82,5 +84,27 @@ describe('remote service with the mock CLIs (MOCK_REMOTE=1)', () => {
     expect(d.ctx.auth.policy.hostOk(FAKE_TS_HOST)).toBe(false);
     expect(d.ctx.remote.previewOrigin).toBeNull();
     sock.close();
+  });
+
+  it('starts remote teardown while session shutdown is still running', async () => {
+    expect(await rpcOnce(d.url, 'x', 'remote.enable', { provider: 'tailscale' })).toMatchObject({ ok: true });
+    const origin = `https://${FAKE_TS_HOST}`;
+    await eventually(() => d.ctx.auth.policy.originOk(origin));
+
+    let finishSessions = () => {};
+    const sessionsDone = new Promise<void>((resolve) => {
+      finishSessions = resolve;
+    });
+    const stopSessions = vi.spyOn(d.ctx.sessions, 'stopAll').mockReturnValue(sessionsDone);
+    const stopping = d.stop();
+    try {
+      expect(stopSessions).toHaveBeenCalled();
+      expect(d.ctx.auth.policy.originOk(origin)).toBe(false);
+      expect(d.ctx.remote.previewOrigin).toBeNull();
+    } finally {
+      finishSessions();
+      await stopping;
+      stopSessions.mockRestore();
+    }
   });
 });

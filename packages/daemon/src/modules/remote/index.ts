@@ -63,7 +63,11 @@ export function mockRunner(ctx: DaemonContext, env: NodeJS.ProcessEnv = process.
  * Remote access providers (tailscale serve in the foreground / cloudflared), QR pairing, device
  * tokens, VAPID web push (D2, D7, D17, D27). Owner: W5.
  */
-export function registerRemote(router: Router, ctx: DaemonContext, opts: RemoteModuleOptions = {}): void {
+export function registerRemote(
+  router: Router,
+  ctx: DaemonContext,
+  opts: RemoteModuleOptions = {},
+): () => Promise<void> {
   const log = ctx.log.child('remote');
   const runner = opts.runner ?? mockRunner(ctx) ?? realRunner;
   const mocked = runner !== realRunner && !opts.runner;
@@ -199,6 +203,8 @@ export function registerRemote(router: Router, ctx: DaemonContext, opts: RemoteM
       { includeConnected: true },
     ),
   );
+
+  return () => service.stop();
 }
 
 /** Web app manifest. No token anywhere: pairing happens inside the installed app (research). */
