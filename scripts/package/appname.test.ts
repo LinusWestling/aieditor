@@ -93,7 +93,7 @@ describe('electron-builder config', () => {
 
   it('unsigned local mac build needs no env; secrets come only from env', () => {
     const none = buildConfig(zebra, { env: {} });
-    expect(none.mac.identity).toBeNull();
+    expect(none.mac.identity).toBe('-');
     expect(none.mac.notarize).toBe(false);
     expect(none.mac.hardenedRuntime).toBe(false);
     expect(none.publish).toBeNull();

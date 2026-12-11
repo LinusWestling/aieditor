@@ -88,7 +88,7 @@ exports[`electron-builder config > matches the snapshot for each platform (fixed
     "category": "public.app-category.developer-tools",
     "gatekeeperAssess": false,
     "hardenedRuntime": false,
-    "identity": null,
+    "identity": "-",
     "notarize": false,
     "target": [
       {

@@ -126,8 +126,9 @@ export function buildConfig(app, { env = process.env, version, electronVersion, 
     mac: {
       target: [{ target: 'dmg' }, { target: 'zip' }], // zip is what auto-update downloads
       category: 'public.app-category.developer-tools',
-      // null = unsigned local build; undefined = electron-builder picks the signing identity.
-      ...(signing ? {} : { identity: null }),
+      // '-' = ad-hoc signature when no certificate is set; undefined = electron-builder picks the signing identity.
+      // Not null: an unsigned download keeps Electron's stale signature and macOS calls it "damaged".
+      ...(signing ? {} : { identity: '-' }),
       hardenedRuntime: signing,
       gatekeeperAssess: false,
       notarize,
