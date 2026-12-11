@@ -18,6 +18,10 @@ export interface FakeScript {
   bins: Record<string, string>;
   files?: Set<string>;
   exec?: (cmd: string, args: string[]) => ExecResult | undefined;
+  /** Local ports that accept connections (`listening`). */
+  listening?: Set<number>;
+  /** Called when the provider kills a process it did not start. */
+  onKill?: (pid: number) => boolean;
   /** Lines a spawned child prints right away (e.g. "Available within your tailnet"). */
   onSpawn?: (child: FakeChild) => void;
 }
@@ -73,6 +77,17 @@ export class FakeRunner implements ProcessRunner {
 
   async fileExists(file: string): Promise<boolean> {
     return this.script.files?.has(file) ?? false;
+  }
+
+  readonly killed: number[] = [];
+
+  async listening(port: number): Promise<boolean> {
+    return this.script.listening?.has(port) ?? false;
+  }
+
+  kill(pid: number): boolean {
+    this.killed.push(pid);
+    return this.script.onKill?.(pid) ?? false;
   }
 
   alive(): FakeChild[] {

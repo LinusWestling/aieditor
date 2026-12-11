@@ -17,7 +17,7 @@ import {
 } from '../src/modules/remote/fake.ts';
 import { isPushEndpoint, MockRemoteRefused, mockRunner } from '../src/modules/remote/index.ts';
 import { approvalNote, PushNotifier } from '../src/modules/remote/notify.ts';
-import { CT_WARNING, TailscaleProvider } from '../src/modules/remote/tailscale.ts';
+import { CT_WARNING, servePids, serveTargets, TailscaleProvider } from '../src/modules/remote/tailscale.ts';
 import { encryptPayload, loadOrCreateVapid, vapidJwt, WebPushSender } from '../src/modules/remote/webpush.ts';
 import { WORDS } from '../src/modules/remote/words.ts';
 import { HelloLimiter } from '../src/server/auth.ts';
@@ -425,7 +425,7 @@ describe('tailscale provider (fake CLI)', () => {
       provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
     ).rejects.toThrow('Stop the existing Serve session, then try turning on remote access again');
     expect(runner.alive()).toEqual([]);
-    expect(runner.calls.every(({ args }) => args[0] === 'status' || args[1] === '--https=443')).toBe(true);
+    expect(runner.calls.every(({ args }) => args[0] === 'status' || args[1] === 'status' || args[1] === '--https=443')).toBe(true);
   });
 
   it('reopens the same URL after the previous daemon’s foreground sessions release their ports', async () => {
@@ -452,6 +452,87 @@ describe('tailscale provider (fake CLI)', () => {
     ]);
     await provider.stop();
     expect(runner.alive()).toEqual([]);
+  });
+
+  it('stops a stale Serve session left by a Cadre that died, then takes port 443', async () => {
+    const status = JSON.stringify({
+      Foreground: {
+        abc: { Web: { [`${FAKE_TS_HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:52237' } } } } },
+      },
+    });
+    const ps = [
+      '  101 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=443 http://127.0.0.1:52237',
+      '  102 /usr/bin/vim notes.txt',
+    ].join('\n');
+    const script = tailscaleScript();
+    const ready = script.onSpawn;
+    const tsExec = script.exec;
+    let stale = true;
+    script.exec = (c, args) => {
+      if (c === 'ps') return { code: 0, stdout: stale ? ps : '', stderr: '' };
+      if (args[0] === 'serve' && args[1] === 'status')
+        return { code: 0, stdout: stale ? status : '{}', stderr: '' };
+      return tsExec?.(c, args);
+    };
+    script.onKill = (pid) => {
+      stale = false;
+      return pid === 101;
+    };
+    script.onSpawn = (child) => {
+      if (stale) {
+        child.emit('listener already exists for port 443');
+        child.exit(1);
+      } else ready?.(child);
+    };
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner, 'darwin');
+    await expect(
+      provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
+    ).resolves.toMatchObject({ appUrl: `https://${FAKE_TS_HOST}` });
+    expect(runner.killed).toEqual([101]);
+    await provider.stop();
+  });
+
+  it('never stops a Serve session whose target still answers', async () => {
+    const status = JSON.stringify({
+      Foreground: {
+        x: { Web: { [`${FAKE_TS_HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } } },
+      },
+    });
+    const script = tailscaleScript();
+    const tsExec = script.exec;
+    script.listening = new Set([3000]);
+    script.exec = (c, args) =>
+      args[0] === 'serve' && args[1] === 'status'
+        ? { code: 0, stdout: status, stderr: '' }
+        : tsExec?.(c, args);
+    script.onSpawn = (child) => {
+      child.emit('listener already exists for port 443');
+      child.exit(1);
+    };
+    const runner = new FakeRunner(script);
+    const provider = new TailscaleProvider(runner, 'darwin');
+    await expect(
+      provider.start({ appPort: 4871, previewPort: null, onStep: noop, onFailure: noop }),
+    ).rejects.toThrow('Stop the existing Serve session');
+    expect(runner.killed).toEqual([]);
+  });
+
+  it('reads Serve targets and matching pids', () => {
+    const status = JSON.stringify({
+      Foreground: {
+        a: { Web: { 'h.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:52237' } } } } },
+        b: { Web: { 'h.ts.net:8443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:5199' } } } } },
+      },
+    });
+    expect(serveTargets(status, 443)).toEqual([52237]);
+    expect(serveTargets('not json', 443)).toEqual([]);
+    const ps = [
+      ' 7 /usr/local/bin/tailscale serve --https=443 http://127.0.0.1:52237',
+      ' 8 /usr/local/bin/tailscale serve --https=443 http://127.0.0.1:1',
+      ' 9 /bin/echo serve --https=443 http://127.0.0.1:52237',
+    ].join('\n');
+    expect(servePids(ps, 443, 52237)).toEqual([7]);
   });
 
   it('cancels a Serve retry during shutdown', async () => {
