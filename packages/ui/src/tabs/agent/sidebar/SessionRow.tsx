@@ -32,8 +32,6 @@ export interface RowEnv {
   now: number;
   /** Active filter text, lower-cased ('' = none). */
   q: string;
-  /** All-repositories scope: archived rows name their repository. */
-  allScope: boolean;
   repoName: ReadonlyMap<string, string>;
   collapsed: ReadonlySet<string>;
   showFin: ReadonlySet<string>;
@@ -107,8 +105,7 @@ export function SessionRow({
   const tone: Tone = pa?.tone ?? toneOf(s, waiting);
   const sub = statusText(s, waiting, parent);
   // Across repositories an archived session says where it came from (live ones sit under their heading).
-  if (s.archived && env.allScope)
-    sub.text = `Archived · ${env.repoName.get(s.repoId) ?? 'unknown repository'}`;
+  if (s.archived) sub.text = `Archived · ${env.repoName.get(s.repoId) ?? 'unknown repository'}`;
   const last = s.recent?.at(-1);
   const cmdFmt = perm
     ? perm.detail.command

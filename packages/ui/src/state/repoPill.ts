@@ -1,7 +1,4 @@
-import type { Scope, TabId } from './app.tsx';
-
-/** Every app start (and sign-in) opens on every repository's sessions, not on one repository. */
-export const START_SCOPE: Scope = 'all';
+import type { TabId } from './app.tsx';
 
 export const ALL_REPOS = 'All repos';
 

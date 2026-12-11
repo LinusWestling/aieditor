@@ -1,6 +1,6 @@
 import type { RecentRepo, SessionSummary } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import { countsText, groupByRepo, isFolded } from './scope.ts';
+import { counterText, countsText, groupByRepo, isFolded } from './scope.ts';
 
 let n = 0;
 const mk = (repoId: string, o: Partial<SessionSummary> = {}): SessionSummary => {
@@ -76,6 +76,19 @@ describe('groupByRepo', () => {
   });
 });
 
+describe('counterText', () => {
+  it('counts active sessions and sub-agents over every non-archived one in the repository', () => {
+    const parent = mk('a', { state: 'idle' });
+    const kid = mk('a', { state: 'running', parentId: parent.id, depth: 1 });
+    const done = mk('a', { state: 'done' });
+    const waiting = mk('a', { state: 'waiting' });
+    const gone = mk('a', { state: 'running', archived: true });
+    const g = groupByRepo([parent, kid, done, waiting, gone], repos)[0];
+    expect(g).toMatchObject({ active: 2 });
+    expect(g && counterText(g)).toBe('2/4');
+  });
+});
+
 describe('countsText', () => {
   it('reads like the heading: running, needs you, else the number of sessions', () => {
     expect(countsText({ running: 1, needs: 1, total: 4 })).toBe('1 running · 1 needs you');
@@ -95,6 +108,7 @@ describe('isFolded', () => {
     running: 0,
     needs: 0,
     total: 1,
+    active: 0,
     updatedAt: '',
     ...o,
   });

@@ -39,14 +39,9 @@ function pickFor(repoId: string, all: SessionSummary[]): string | null {
  * new-session dialog, failure states. Native Claude views live in ./native (W3), hub cards in ./hub (W4).
  */
 export function AgentTab(_props: { status: GitStatus | undefined }) {
-  const { api, repo, setRepo, scope, toast } = useApp();
+  const { api, repo, setRepo, toast } = useApp();
+  // The sidebar shows every repository's sessions; the rest of the tab only deals with the window's repository.
   const { list: all, loaded } = useSessionList();
-  // The sidebar shows this repository's sessions, or every repository's (scope); the rest of the tab only
-  // ever deals with the repository the window is in.
-  const list = useMemo(
-    () => (scope === 'all' ? all : all.filter((s) => s.repoId === repo?.id)),
-    [all, scope, repo?.id],
-  );
   const repoSessions = useMemo(() => all.filter((s) => s.repoId === repo?.id), [all, repo?.id]);
   const allRef = useRef(all);
   allRef.current = all;
@@ -214,10 +209,10 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const mountDraft = showDraft || (draftOpen && draftText);
   const busyRepos = useMemo(() => busyRepoIds(all), [all]);
   const tree = narrow ? (
-    <SessionRail sessions={list} selected={selected} perms={perms} onSelect={select} onNew={openDraft} />
+    <SessionRail sessions={all} selected={selected} perms={perms} onSelect={select} onNew={openDraft} />
   ) : (
     <SessionTree
-      sessions={list}
+      sessions={all}
       selected={selected}
       perms={perms}
       onSelect={select}

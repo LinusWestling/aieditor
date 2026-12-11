@@ -4,8 +4,7 @@ import { buildTree, subCounts } from '../../domains/sessions/list.ts';
 import { repoLabel } from '../../state/repoLabel.ts';
 
 /**
- * The sidebar's "All repositories" scope: sessions grouped under one quiet heading per repository, with a live
- * count. The order is fixed (by name), never by which repository the window is in or what is running, so the list
+ * The sidebar: sessions grouped under one quiet heading per repository, with an "active/total" counter. The order is fixed (by name), never by which repository the window is in or what is running, so the list
  * does not move under the cursor; repositories with nothing running fold by default.
  */
 export interface RepoGroup {
@@ -20,6 +19,8 @@ export interface RepoGroup {
   needs: number;
   /** All top-level sessions. */
   total: number;
+  /** Non-archived sessions and sub-agents that are working or waiting on the user (the counter's first number). */
+  active: number;
   /** Latest activity, for ordering. */
   updatedAt: string;
 }
@@ -33,6 +34,9 @@ export function countsText(g: Pick<RepoGroup, 'running' | 'needs' | 'total'>): s
   if (parts.length > 0) return parts.join(' · ');
   return `${g.total} session${g.total === 1 ? '' : 's'}`;
 }
+
+/** The heading's counter: active sessions and sub-agents over every non-archived one, "1/4". */
+export const counterText = (g: Pick<RepoGroup, 'active' | 'sessions'>) => `${g.active}/${g.sessions.length}`;
 
 /**
  * Group sessions by repository. `perms` is the set of session ids with a pending permission. A repository that is
@@ -69,6 +73,7 @@ export function groupByRepo(
       running,
       needs,
       total: tree.roots.length,
+      active: list.filter(isLive).length,
       updatedAt:
         list
           .map((s) => s.updatedAt)

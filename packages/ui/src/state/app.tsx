@@ -2,12 +2,9 @@ import { APP_NAME, type RecentRepo, type RepoInfo, type ThemePref } from '@aiedi
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ApiClient, type ConnState, readToken } from '../api/client.ts';
 import { type Labelled, repoLabel } from './repoLabel.ts';
-import { START_SCOPE } from './repoPill.ts';
 import { getThemePref, setThemePref } from './theme.ts';
 
 export type TabId = 'agent' | 'review' | 'preview';
-/** What the session list shows: the active repository's sessions, or every repository's. */
-export type Scope = 'repo' | 'all';
 
 interface AppState {
   api: ApiClient;
@@ -20,8 +17,6 @@ interface AppState {
   repos: RecentRepo[];
   /** The one display name of a workspace (see repoLabel), disambiguated against the known workspaces. */
   labelOf: (r: Labelled) => string;
-  scope: Scope;
-  setScope: (s: Scope) => void;
   tab: TabId;
   setTab: (t: TabId) => void;
   theme: ThemePref;
@@ -41,8 +36,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [tab, setTabState] = useState<TabId>(() => (localStorage.getItem(LAST_TAB) as TabId) || 'agent');
   const [repos, setRepos] = useState<RecentRepo[]>([]);
-  // Not remembered: every start opens on all repositories (the Agent tab's top-bar pill is locked to it).
-  const [scope, setScope] = useState<Scope>(START_SCOPE);
   const [theme, setThemeState] = useState<ThemePref>(getThemePref);
   const [toastMsg, setToast] = useState<AppState['toastMsg']>(null);
 
@@ -124,8 +117,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setRepo,
     repos,
     labelOf,
-    scope,
-    setScope,
     tab,
     setTab,
     theme,

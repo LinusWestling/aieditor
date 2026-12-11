@@ -19,20 +19,15 @@ describe('draftRepoItems', () => {
 
 describe('draftRepoId', () => {
   it('keeps the user’s pick while that repository is known', () => {
-    expect(draftRepoId('a', 'b', repos)).toBe('a');
+    expect(draftRepoId('a', repos)).toBe('a');
   });
-  it('falls back to the window’s repository, then the most recent repository', () => {
-    expect(draftRepoId('gone', 'b', repos)).toBe('b');
-    expect(draftRepoId(null, undefined, repos)).toBe('b');
-    expect(draftRepoId(null, undefined, [])).toBeUndefined();
+  it('starts empty unless the + of a repository picked one', () => {
+    expect(draftRepoId(null, repos)).toBeUndefined();
+    expect(draftRepoId('gone', repos)).toBeUndefined();
+    expect(draftRepoId(null, [])).toBeUndefined();
   });
-  it('viewing all repositories, starts empty unless the + of a repository picked one', () => {
-    expect(draftRepoId(null, 'b', repos, 'all')).toBeUndefined();
-    expect(draftRepoId('a', 'b', repos, 'all')).toBe('a');
-    expect(draftRepoId('gone', 'b', repos, 'all')).toBeUndefined();
-  });
-  it('viewing all repositories with only one, starts in it', () => {
-    expect(draftRepoId(null, undefined, [r('only')], 'all')).toBe('only');
+  it('with only one repository, starts in it', () => {
+    expect(draftRepoId(null, [r('only')])).toBe('only');
   });
 });
 

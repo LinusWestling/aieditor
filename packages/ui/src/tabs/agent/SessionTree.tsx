@@ -11,7 +11,7 @@ import { useChecklist } from '../../domains/onboarding/data.ts';
 import { groupArchived, isLive } from '../../domains/sessions/archive.ts';
 import { buildTree, keeps, sameTitleTags } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
-import { countsText, groupByRepo, isFolded } from './scope.ts';
+import { counterText, countsText, groupByRepo, isFolded } from './scope.ts';
 import { ArchiveActions } from './sidebar/ArchiveActions.tsx';
 import { clampSide, parseSideWidth, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, WIDTH_KEY } from './sidebar/layout.ts';
 import { type RowEnv, SessionRow } from './sidebar/SessionRow.tsx';
@@ -90,7 +90,7 @@ export function SessionTree({
   /** Delete these archived sessions for good (the caller confirms). */
   onDelete: (ids: string[]) => void;
 }) {
-  const { scope, setScope, repos, repo, labelOf } = useApp();
+  const { repos, repo, labelOf } = useApp();
   const now = useNow(sessions.some(isLive) ? 5000 : 30_000);
   const { active, archived } = useMemo(() => groupArchived(sessions), [sessions]);
   const archTree = useMemo(() => buildTree(archived), [archived]);
@@ -100,9 +100,8 @@ export function SessionTree({
   );
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
   const permSet = useMemo(() => new Set(perms.map((p) => p.sessionId)), [perms]);
-  /* One heading per repository in a fixed order, quiet ones folded (choice kept per repo). "This repository"
-     scope shows its one heading too, so the list always says which repository or folder a session works in. */
-  const allScope = scope === 'all';
+  /* One heading per repository in a fixed order, quiet ones folded (choice kept per repo), so the list always
+     says which repository or folder a session works in. */
   const groups = useMemo(
     () => groupByRepo(sessions, repos, permSet).map((g) => ({ g, tree: buildTree(g.sessions) })),
     [sessions, repos, permSet],
@@ -182,7 +181,6 @@ export function SessionTree({
     tags,
     now,
     q,
-    allScope,
     repoName,
     collapsed: ui.collapsed,
     showFin: ui.showFin,
@@ -232,13 +230,7 @@ export function SessionTree({
   return (
     <div className={`sx-wrap${side.dragging ? ' drag' : ''}`} style={{ width: side.size }}>
       <aside className="panel side sx" data-testid="session-tree">
-        <SidebarHead
-          allScope={allScope}
-          onScope={() => setScope(allScope ? 'repo' : 'all')}
-          filter={ui.filter}
-          onNew={onNew}
-          onPlusMenu={plusMenu}
-        />
+        <SidebarHead filter={ui.filter} onNew={onNew} onPlusMenu={plusMenu} />
         <div className="sx-list" role="tree" aria-label="Sessions" onKeyDown={listKeys}>
           {draft && !draftGroup && draftRow}
           {none ? (
@@ -261,22 +253,20 @@ export function SessionTree({
                         type="button"
                         className="sx-rgh"
                         aria-expanded={!folded}
-                        title={`${g.name}: ${sum}`}
+                        title={`${g.name}: ${g.active} active of ${g.sessions.length} · ${sum}`}
                         data-testid="repo-group-toggle"
                         onClick={() => ui.toggleGroup(g.repoId, folded)}
                       >
                         <Icon name={folded ? 'cr' : 'cd'} size="s" />
                         <span className="n">{g.name}</span>
                         <span className="sp" />
-                        {/* Counts only while folded: open, the rows say it themselves. */}
-                        {folded && (
-                          <span className="c" data-testid="repo-group-count">
-                            {g.running > 0 && <span className="run">{g.running} running</span>}
-                            {g.running > 0 && g.needs > 0 && ' · '}
-                            {g.needs > 0 && <span className="need">{g.needs} needs you</span>}
-                            {g.running === 0 && g.needs === 0 && sum}
-                          </span>
-                        )}
+                        {/* Active over all non-archived sessions and sub-agents, folded or open. */}
+                        <span
+                          className={`c${g.needs > 0 ? ' need' : g.active > 0 ? ' run' : ''}`}
+                          data-testid="repo-group-count"
+                        >
+                          {counterText(g)}
+                        </span>
                       </button>
                       <IconButton
                         icon="plus"

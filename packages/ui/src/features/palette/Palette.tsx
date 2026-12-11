@@ -37,7 +37,7 @@ export function PaletteButton() {
 
 /** Global shortcuts: ⌘K / Ctrl K palette, ⌘, settings, ⌘N new session. */
 export function useGlobalShortcuts(): void {
-  const { setTab, scope, setScope } = useApp();
+  const { setTab } = useApp();
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -48,10 +48,6 @@ export function useGlobalShortcuts(): void {
       } else if (e.key === ',') {
         e.preventDefault();
         overlays.openSettings();
-      } else if (e.key.toLowerCase() === 'a' && e.shiftKey) {
-        // ⌘⇧A: the session list across all repositories, and back.
-        e.preventDefault();
-        setScope(scope === 'all' ? 'repo' : 'all');
       } else if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
         e.preventDefault();
         overlays.closeSettings();
@@ -61,7 +57,7 @@ export function useGlobalShortcuts(): void {
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [setTab, scope, setScope]);
+  }, [setTab]);
 }
 
 /** Build the command list from what the daemon currently knows. Only real, runnable actions are listed. */
