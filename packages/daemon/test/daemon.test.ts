@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type GitStatus, PROTOCOL_VERSION, type RepoInfo } from '@aieditor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,7 +21,11 @@ describe('daemon over WebSocket', () => {
     repo.git('add', '.');
     repo.git('commit', '-qm', 'init');
     await repo.write('README.md', '# hi there\n');
-    d = await startDaemon(testConfig(dataDir));
+    const uiDir = path.join(dataDir, 'ui');
+    await mkdir(path.join(uiDir, 'assets'), { recursive: true });
+    await writeFile(path.join(uiDir, 'index.html'), '<!doctype html><title>Test shell</title>');
+    await writeFile(path.join(uiDir, 'assets', 'index-current.js'), 'export {};');
+    d = await startDaemon({ ...testConfig(dataDir), uiDir });
   });
   afterAll(async () => {
     await d.stop();
@@ -32,6 +36,17 @@ describe('daemon over WebSocket', () => {
   it('answers health without auth', async () => {
     const r = await fetch(`${d.url}/api/health`);
     expect(await r.json()).toMatchObject({ ok: true, protocol: PROTOCOL_VERSION });
+  });
+
+  it('serves the app shell for routes but never substitutes it for a missing build asset', async () => {
+    const route = await fetch(`${d.url}/session/example`);
+    expect(await route.text()).toContain('Test shell');
+    const asset = await fetch(`${d.url}/assets/index-current.js`);
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toBe('export {};');
+    const oldAsset = await fetch(`${d.url}/assets/index-previous.js`);
+    expect(oldAsset.status).toBe(404);
+    expect(oldAsset.headers.get('cache-control')).toBe('no-store');
   });
 
   it('rejects a wrong token', async () => {
