@@ -1,6 +1,7 @@
 /**
  * The contract between the Electron preload (`window.desktopBridge`) and the UI. Types only, free of Electron:
  * the sandboxed preload imports them with `import type`. The bridge is absent in a browser and on the phone.
+ * `KeepAwakeMessage` is the one daemon → main message, which does not pass through the bridge.
  */
 
 /** Sent to the UI through `DesktopBridge.onUpdate`. */
@@ -42,4 +43,13 @@ export interface DesktopBridge {
    * (otherwise it quits at once), so a subscriber must handle `{action:'quit'}`. Returns the unsubscribe function.
    */
   onMenu(cb: (e: MenuEvent) => void): () => void;
+}
+
+/**
+ * Daemon → Electron main over the utility-process port (never through the renderer): whether the
+ * computer must stay awake. True while remote access is starting or on (D47).
+ */
+export interface KeepAwakeMessage {
+  type: 'keepAwake';
+  on: boolean;
 }

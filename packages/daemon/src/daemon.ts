@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
-import { APP_NAME, PROTOCOL_VERSION } from '@aieditor/shared';
+import { APP_NAME, type EventMap, PROTOCOL_VERSION } from '@aieditor/shared';
 import type { DaemonConfig } from './core/config.ts';
 import type { DaemonContext } from './core/context.ts';
 import { EventBus } from './core/events.ts';
@@ -24,10 +24,26 @@ export interface RunningDaemon {
   stop(): Promise<void>;
 }
 
+/** What the process hosting the daemon (the Electron shell) wants to hear about. */
+export interface DaemonHost {
+  /** Remote access started needing, or stopped needing, an awake computer (D47). */
+  keepAwake(on: boolean): void;
+}
+
 /** Start the daemon: one loopback HTTP server carrying the UI, the API WebSocket and module routes. */
-export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> {
+export async function startDaemon(config: DaemonConfig, host?: DaemonHost): Promise<RunningDaemon> {
   const log = createLogger('daemon', config.quiet);
   const bus = new EventBus();
+  // Subscribed before any module starts: a saved provider re-enables while the daemon is starting.
+  let awake = false;
+  bus.onAny((topic, data) => {
+    if (topic !== 'remote.status') return;
+    const { state } = data as EventMap['remote.status'];
+    const on = state === 'starting' || state === 'on';
+    if (on === awake) return;
+    awake = on;
+    host?.keepAwake(on);
+  });
   const settings = new SettingsStore(config.dataDir);
   const repos = new RepoRegistry(config.dataDir);
   await Promise.all([settings.load(), repos.load()]);

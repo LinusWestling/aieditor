@@ -10,9 +10,10 @@ import {
   type UpdateEvent,
 } from '@aieditor/shared';
 import { versionFromGit } from '@aieditor/shared/version';
-import { app, dialog, powerMonitor } from 'electron';
+import { app, dialog, powerMonitor, powerSaveBlocker } from 'electron';
 import { markQuitting, requestDaemonShutdown, startDaemon, stopDaemon } from './daemon.ts';
 import { registerIpc } from './ipc.ts';
+import { createKeepAwake } from './keepAwake.ts';
 import { adoptLegacyData } from './legacyData.ts';
 import { installMenu } from './menu.ts';
 import { confirmQuit, guardWindowClose, isQuitConfirmed, quitNow, requestQuit } from './quit.ts';
@@ -74,7 +75,8 @@ app.whenReady().then(async () => {
     quit: requestQuit,
   });
   try {
-    port = await startDaemon({ token, version: appVersion });
+    const keepAwake = createKeepAwake(powerSaveBlocker, process.platform);
+    port = await startDaemon({ token, version: appVersion, keepAwake });
   } catch (e) {
     dialog.showErrorBox(APP_NAME, `Could not start: ${(e as Error).message}`);
     app.exit(1);

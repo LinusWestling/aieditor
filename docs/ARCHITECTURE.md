@@ -24,6 +24,7 @@ Phase 2a, 2026-12-08. The code lives in `aieditor/app` (git, branch `main`); sin
 
 - **One daemon per app launch.** Electron forks it as a utility process and passes `AIEDITOR_DESKTOP_TOKEN`, `AIEDITOR_DATA_DIR` (Electron `userData`), `AIEDITOR_UI_DIR` and `AIEDITOR_PORT=0`. The env names come from `APP_ENV_PREFIX` (D20). The daemon posts `{type:'ready', port}` and the window loads `http://127.0.0.1:<port>/#token=…`.
 - **Lifecycle (D14).** Quitting the app sends `shutdown` to the daemon and kills it. Everything the daemon started (agent CLIs, dev servers, the tunnel, PTYs) is its child process and must be stopped in the module's `stop()`. Nothing runs after quit (verified: one SIGTERM ends Electron and the daemon).
+- **Awake while remote (D47).** The daemon posts `{type:'keepAwake', on}` when remote access starts or stops needing the computer; Electron main holds one `powerSaveBlocker` for it (macOS, Windows) and releases it when the daemon stops or exits.
 - **Bind address.** The daemon always binds `127.0.0.1`. Remote access never binds a public interface. `tailscale serve` (foreground child, never `--bg`, never Funnel) or `cloudflared` proxies to loopback.
 - **Mock agents (dev/QA only).** With `AIEDITOR_MOCK_AGENTS=1`, every backend launches `packages/mock-agent` instead of the real CLI, through the same code path (§7).
 - **Development.** `npm run dev` runs the daemon from TS source (`node --conditions=development --watch`, Node 24 type stripping, port 4870) and Vite on 5173 with `/ws` and `/api` proxied. Vite injects that run's desktop token as `<meta name="dev-token">` in dev only. `npm run serve` runs the built daemon on 4871 and prints a `#token=` URL.
@@ -90,7 +91,7 @@ packages/ui/src/                (imports @aieditor/shared only)
 packages/mock-agent/src/  mock ACP agent (acp/), fake Claude TUI (tui/), transport-neutral scenarios (scenario/),
                     hub client (hub/), QA fixtures (dev/QA only, §7)
 apps/desktop/src/   main.ts (thin composition root) · daemon.ts (daemon lifecycle) · window.ts, navigation.ts ·
-                    ipc.ts, menu.ts, quit.ts, shutdown.ts, updater.ts, updateReplay.ts · preload.cts (sandboxed bridge)
+                    keepAwake.ts (idle-sleep blocker, D47) · ipc.ts, menu.ts, quit.ts, shutdown.ts, updater.ts, updateReplay.ts · preload.cts (sandboxed bridge)
 apps/desktop/electron-builder.yml   packaging config
 ```
 

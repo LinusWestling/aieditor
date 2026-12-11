@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME, envVar } from '@aieditor/shared';
 import { app, dialog, utilityProcess } from 'electron';
+import type { KeepAwake } from './keepAwake.ts';
 import { shutdownProcess } from './shutdown.ts';
 
 /**
@@ -17,6 +18,7 @@ let port = 0;
 /** Set once the app is on its way out: the daemon exiting is then expected, not an error. */
 let quitting = false;
 let stopPromise: Promise<void> | null = null;
+let keepAwake: KeepAwake | null = null;
 
 // Daemon entry: the bundled file next to the app resources when packaged, the workspace build in dev.
 function daemonEntry(): string {
@@ -26,7 +28,8 @@ function daemonEntry(): string {
 }
 
 /** Forks the daemon and resolves with its loopback port once it reports ready. */
-export function startDaemon(opts: { token: string; version: string }): Promise<number> {
+export function startDaemon(opts: { token: string; version: string; keepAwake: KeepAwake }): Promise<number> {
+  keepAwake = opts.keepAwake;
   const entry = daemonEntry();
   const uiDir = app.isPackaged
     ? path.join(process.resourcesPath, 'ui')
@@ -53,7 +56,8 @@ export function startDaemon(opts: { token: string; version: string }): Promise<n
   });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('daemon did not start in 15 s')), 15_000);
-    daemon?.on('message', (m: { type?: string; port?: number }) => {
+    daemon?.on('message', (m: { type?: string; port?: number; on?: boolean }) => {
+      if (m?.type === 'keepAwake') opts.keepAwake.set(m.on === true);
       if (m?.type === 'ready' && m.port) {
         clearTimeout(timer);
         port = m.port;
@@ -63,6 +67,7 @@ export function startDaemon(opts: { token: string; version: string }): Promise<n
     daemon?.on('exit', (code) => {
       clearTimeout(timer);
       daemon = null;
+      opts.keepAwake.close();
       if (quitting) return;
       if (!app.isReady() || port === 0) reject(new Error(`daemon exited with ${code}`));
       else
@@ -79,6 +84,7 @@ export function markQuitting(): void {
 /** Ask the daemon to shut down, allowing async cleanup before the bounded kill. */
 export function requestDaemonShutdown(): Promise<void> {
   quitting = true;
+  keepAwake?.close();
   if (!stopPromise) {
     const child = daemon;
     stopPromise = child
