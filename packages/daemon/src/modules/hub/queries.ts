@@ -30,6 +30,8 @@ export function childPermissions(
     .permissions()
     .filter((p) => {
       if (onlySession && p.sessionId !== onlySession) return false;
+      // Questions (AskUserQuestion) are the user's to answer.
+      if (p.questions) return false;
       const s = deps.sessions.get(p.sessionId);
       return !!s && s.parentId === caller.id && (s.provider !== 'kimi' || kimiOk);
     })

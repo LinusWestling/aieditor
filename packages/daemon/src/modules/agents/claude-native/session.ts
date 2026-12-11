@@ -1,5 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { type ApprovalMode, CLAUDE_EFFORTS, type NativeAttention, type SessionState } from '@aieditor/shared';
+import {
+  type ApprovalMode,
+  CLAUDE_EFFORTS,
+  type NativeAttention,
+  type QuestionAnswers,
+  type SessionState,
+} from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
 import { type Pty, ptyEnv, spawnPty, type TerminalHost } from '../../terminal/index.ts';
@@ -476,8 +482,8 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#flushPending(true);
   }
 
-  async respond(requestId: string, optionId: string): Promise<void> {
-    this.#tools.respond(requestId, optionId);
+  async respond(requestId: string, optionId: string, answers?: QuestionAnswers): Promise<void> {
+    this.#tools.respond(requestId, optionId, answers);
   }
 
   /** Hub text (already in the registry's envelope) goes out through asyncRewake, never the keyboard. */

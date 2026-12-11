@@ -17,6 +17,7 @@ import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
 import { useModels } from '../../domains/agents/data.ts';
 import { rememberMode } from '../../domains/agents/picks.ts';
+import { QuestionCard } from '../../domains/sessions/components/QuestionCard.tsx';
 import { SpawnCards } from '../../domains/sessions/components/SpawnCard.tsx';
 import { useSessionActions, useSpawnRequests, useTranscript } from '../../domains/sessions/data.ts';
 import {
@@ -303,16 +304,20 @@ export function Chat({
                 onOpenChild: onSelect,
               }}
             >
-              {myPerms.map((p, i) => (
-                <PermissionCard
-                  key={p.id}
-                  req={p}
-                  provider={s.provider}
-                  cwdLabel={wtLabel(s, repoPath)}
-                  keys={i === 0}
-                  onDenyWithNote={() => composer.current?.focus(`Tell ${label} why…`)}
-                />
-              ))}
+              {myPerms.map((p, i) =>
+                p.questions ? (
+                  <QuestionCard key={p.id} req={p} provider={s.provider} keys={i === 0} />
+                ) : (
+                  <PermissionCard
+                    key={p.id}
+                    req={p}
+                    provider={s.provider}
+                    cwdLabel={wtLabel(s, repoPath)}
+                    keys={i === 0}
+                    onDenyWithNote={() => composer.current?.focus(`Tell ${label} why…`)}
+                  />
+                ),
+              )}
               <SpawnCards requests={spawnReqs} />
             </Timeline>
           </div>

@@ -1,6 +1,6 @@
 // The UI kit. Imports nothing from the app; see README.md for when to use what.
 
-export { Checkbox, IconButton, Segmented, type SegmentOption, Toggle } from './controls.tsx';
+export { Checkbox, ChoiceRow, IconButton, Segmented, type SegmentOption, Toggle } from './controls.tsx';
 export { Dot, type DotTone } from './Dot.tsx';
 export { useDialogFocus } from './hooks/useDialogFocus.ts';
 export { useDragResize } from './hooks/useDragResize.ts';

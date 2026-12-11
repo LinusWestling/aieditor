@@ -279,10 +279,24 @@ export class ScenarioSteps {
     return;
   }
 
+  /**
+   * AskUserQuestion like Claude Code 2.1: the dialog and the PermissionRequest hook race. A hook
+   * allow carries the answers in `updatedInput.answers` (question → label); a hook deny skips them.
+   */
   async #question(step: Extract<Step, { type: 'question' }>, signal: AbortSignal, agent?: SubagentCtx) {
     const h = this.#host;
     const input = {
-      questions: [{ question: step.question, options: step.options.map((label) => ({ label })) }],
+      questions: [
+        {
+          question: step.question,
+          header: step.header ?? 'Question',
+          options: step.options.map((label, i) => ({
+            label,
+            description: step.descriptions?.[i] ?? `Use ${label}.`,
+          })),
+          multiSelect: step.multiSelect === true,
+        },
+      ],
     };
     const id = toolUseId();
     (agent?.t ?? h.transcript).toolUse(id, 'AskUserQuestion', input, MODEL.id);
@@ -291,31 +305,91 @@ export class ScenarioSteps {
       { ...h.common(), tool_name: 'AskUserQuestion', tool_input: input, tool_use_id: id },
       { target: 'AskUserQuestion' },
     );
+    const hookAbort = new AbortController();
+    const hook = h.hooks
+      .fire(
+        'PermissionRequest',
+        { ...h.common(), tool_name: 'AskUserQuestion', tool_input: input },
+        { target: 'AskUserQuestion', signal: hookAbort.signal },
+      )
+      .then((rs) => {
+        for (const r of rs) {
+          const d = (
+            r.output?.hookSpecificOutput as
+              | { decision?: { behavior?: string; updatedInput?: { answers?: Record<string, string> } } }
+              | undefined
+          )?.decision;
+          if (d?.behavior === 'deny') return { deny: true as const };
+          const answer = d?.updatedInput?.answers?.[step.question];
+          if (d?.behavior === 'allow' && typeof answer === 'string') return { answer };
+        }
+        return null;
+      });
+    let dialogDone = false;
+    const terminal = h
+      .ask({
+        kind: 'question',
+        lines: [sgr.bold(step.question), ''],
+        options: [...step.options, 'Type something.'],
+        approving: step.options.map((_, i) => i),
+      })
+      .then((c) => {
+        dialogDone = true;
+        return c;
+      });
     const onAbort = () => h.cancelDialog();
     signal.addEventListener('abort', onAbort, { once: true });
-    const choice = await h.ask({
-      kind: 'question',
-      lines: [sgr.bold(step.question), ''],
-      options: [...step.options, 'Type something.'],
-      approving: step.options.map((_, i) => i),
-    });
+    const winner = await Promise.race([
+      terminal.then((c) => ({ from: 'terminal' as const, c })),
+      hook.then((r) => (r ? { from: 'hook' as const, r } : new Promise<never>(() => {}))),
+    ]);
     signal.removeEventListener('abort', onAbort);
-    if (choice < 0) throw new Interrupted();
-    const answer = step.options[choice] ?? '(typed answer)';
+    let answer: string;
+    if (winner.from === 'hook') {
+      if (!dialogDone) h.dropDialog();
+      if ('deny' in winner.r) {
+        h.print(`${sgr.cyan('⏺')} ${sgr.bold('User declined to answer questions')}`, '');
+        (agent?.t ?? h.transcript).toolResult(
+          id,
+          'User declined to answer questions',
+          'User declined to answer questions',
+        );
+        await h.hooks.fire(
+          'PostToolUseFailure',
+          {
+            ...h.common(),
+            tool_name: 'AskUserQuestion',
+            tool_input: input,
+            tool_use_id: id,
+            error: 'User declined to answer questions',
+          },
+          { target: 'AskUserQuestion' },
+        );
+        h.render();
+        return 'declined';
+      }
+      answer = winner.r.answer;
+    } else {
+      hookAbort.abort();
+      if (winner.c < 0) throw new Interrupted();
+      answer = step.options[winner.c] ?? '(typed answer)';
+    }
+    h.render();
+    const answers = { [step.question]: answer };
     h.print(
       `${sgr.cyan('⏺')} ${sgr.bold('User answered Claude’s questions:')}`,
       `  ⎿  · ${step.question} → ${answer}`,
       '',
     );
-    (agent?.t ?? h.transcript).toolResult(id, answer, { answers: { [step.question]: answer } });
+    (agent?.t ?? h.transcript).toolResult(id, answer, { answers });
     await h.hooks.fire(
       'PostToolUse',
       {
         ...h.common(),
         tool_name: 'AskUserQuestion',
-        tool_input: input,
+        tool_input: { ...input, answers },
         tool_use_id: id,
-        tool_response: { answers: { [step.question]: answer } },
+        tool_response: { ...input, answers },
         duration_ms: 0,
       },
       { target: 'AskUserQuestion' },

@@ -12,6 +12,7 @@ import { Empty } from '../../../design/layout.tsx';
 import { useAgents } from '../../../domains/agents/data.ts';
 import { LimitCard } from '../../../domains/sessions/components/LimitCard.tsx';
 import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
+import { QuestionCard } from '../../../domains/sessions/components/QuestionCard.tsx';
 import { SpawnCards } from '../../../domains/sessions/components/SpawnCard.tsx';
 import {
   usePermissions,
@@ -126,9 +127,13 @@ export function PhoneChat({
             <Item key={it.id} it={it} nav={nav} providerOf={providerOf} sessionId={sessionId} />
           ))}
           {stale && <StaleCard />}
-          {mine.map((p) => (
-            <AskCard key={p.id} p={p} />
-          ))}
+          {mine.map((p) =>
+            p.questions ? (
+              <QuestionCard key={p.id} req={p} provider={s?.provider ?? 'claude'} layout="stack" />
+            ) : (
+              <AskCard key={p.id} p={p} />
+            ),
+          )}
           {spawns.length > 0 && <SpawnCards requests={spawns} phone />}
           {native && <NativeAsk attention={attention} onTerminal={() => {}} onCancelQueued={stop} />}
           {limited && u && <LimitCard s={s} usage={u} onHandoff={(p) => void handoff(p)} />}

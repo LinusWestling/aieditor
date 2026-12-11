@@ -29,6 +29,7 @@ const WHAT: Record<PermissionRequest['kind'], string> = {
   edit: 'edit files',
   mcp: 'use a tool',
   spawn: 'start a session',
+  question: 'ask you something',
   other: 'do something that needs your OK',
 };
 
@@ -43,9 +44,12 @@ const hhmm = (iso?: string) => {
 };
 
 export function approvalNote(req: PermissionRequest, s: SessionSummary | undefined, repo: string): PushNote {
+  const where = s ? ` in “${clip(s.title)}”` : '';
   return {
-    title: `Approval needed · ${repo}`,
-    body: `${label(s?.provider)} wants to ${WHAT[req.kind] ?? WHAT.other}${s ? ` in “${clip(s.title)}”` : ''}.`,
+    title: req.questions ? `Question · ${repo}` : `Approval needed · ${repo}`,
+    body: req.questions
+      ? `${label(s?.provider)} asks${where}: ${clip(req.title, 100)}`
+      : `${label(s?.provider)} wants to ${WHAT[req.kind] ?? WHAT.other}${where}.`,
     // `req` lets the phone say "already handled" when it was answered elsewhere (ph-stale).
     path: `/?session=${encodeURIComponent(req.sessionId)}&req=${encodeURIComponent(req.id)}`,
     topic: req.id,

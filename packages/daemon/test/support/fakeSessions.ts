@@ -196,6 +196,9 @@ export class FakeSessionRegistry implements SessionRegistry {
   async respondPermission(requestId: string): Promise<void> {
     if (!this.#perms.delete(requestId)) fail('not_found', 'no such permission request');
   }
+  async answerQuestion(requestId: string): Promise<void> {
+    await this.respondPermission(requestId);
+  }
   async unsent(): Promise<void> {
     fail('not_found', 'this message was already sent or discarded');
   }

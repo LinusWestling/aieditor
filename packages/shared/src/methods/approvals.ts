@@ -20,4 +20,14 @@ export const approvalMethods = {
       .strict(),
     'device',
   ),
+  /** Answer an AskUserQuestion request (`questions` set): question text → answer. */
+  'permission.answer': def<null>()(
+    z
+      .object({
+        requestId: z.string(),
+        answers: z.record(z.string().max(1000), z.string().max(10_000)),
+      })
+      .strict(),
+    'device',
+  ),
 } as const;

@@ -573,3 +573,9 @@ fieldset.seg{margin:0;min-inline-size:0}
 .upd-notes{padding-left:18px;display:flex;flex-direction:column;gap:3px}
 .upd-chip{height:26px;cursor:pointer}
 .pop .it.danger{color:var(--bad)}
+/* ChoiceRow: a selectable option row (radio / checkbox mark, label, description) */
+.choice{all:unset;box-sizing:border-box;display:flex;align-items:flex-start;gap:var(--s2);width:100%;padding:var(--s2) var(--s3);border-radius:var(--r1);border:1px solid var(--line-2);cursor:pointer;min-width:0}
+.choice:hover{background:var(--hover)}.choice:focus-visible{outline:2px solid var(--ac-line);outline-offset:1px}
+.choice.on{border-color:var(--ac-line);background:var(--ac-soft)}.choice[disabled]{opacity:.55;cursor:default}
+.choice>.chk,.choice>.radio{margin-top:2px}.choice-txt{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.choice-lbl{font-size:var(--t-md);font-weight:550;overflow-wrap:anywhere}.choice-desc{font-size:var(--t-sm);color:var(--text-2);overflow-wrap:anywhere}

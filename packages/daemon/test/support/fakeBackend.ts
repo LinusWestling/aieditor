@@ -1,3 +1,4 @@
+import type { QuestionAnswers } from '@aieditor/shared';
 import type {
   AgentBackend,
   BackendSession,
@@ -11,6 +12,8 @@ export type Reply = (text: string) => Promise<void>;
 export class FakeLive implements BackendSession {
   closes = 0;
   prompts: { text: string; from: string; images?: PromptImage[] }[] = [];
+  /** Answers the registry passed on (`respond`). */
+  responses: { requestId: string; optionId: string; answers?: QuestionAnswers }[] = [];
   reply: Reply | undefined;
   readonly sink: BackendSink;
   constructor(sink: BackendSink) {
@@ -22,7 +25,9 @@ export class FakeLive implements BackendSession {
   }
   async cancel() {}
   async setMode() {}
-  async respond() {}
+  async respond(requestId: string, optionId: string, answers?: QuestionAnswers) {
+    this.responses.push({ requestId, optionId, ...(answers ? { answers } : {}) });
+  }
   async deliverHubMessage() {}
   async close() {
     this.closes++;

@@ -366,6 +366,34 @@ describe('hub MCP server through the stdio shim', () => {
     expect(r.sessions.permissions(kid.id)).toHaveLength(1);
   });
 
+  it("a child's AskUserQuestion is the user's: the parent cannot see or answer it", async () => {
+    const r = await rig();
+    const parent = await r.session({});
+    const kid = await r.session({ provider: 'claude', parentId: parent.id, origin: 'hub' });
+    r.sessions.addPermission({
+      id: 'perm-q',
+      sessionId: kid.id,
+      title: 'Which station?',
+      kind: 'question',
+      detail: { tool: 'AskUserQuestion' },
+      options: [
+        { id: 'allow_once', kind: 'allow_once', label: 'Submit answers' },
+        { id: 'reject_once', kind: 'reject_once', label: 'Skip' },
+      ],
+      questions: [
+        { question: 'Which station?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false },
+      ],
+      source: 'claude-hook',
+      createdAt: new Date().toISOString(),
+    });
+    const p = connect(r.rt.launchFor(parent));
+    expect((await p.tool('list_permissions', {})).data).toEqual({ permissions: [] });
+    expect(
+      (await p.tool('answer_permission', { request_id: 'perm-q', option_id: 'reject_once' })).isError,
+    ).toBe(true);
+    expect(r.sessions.permissions(kid.id)).toHaveLength(1);
+  });
+
   it('refuses spawns past depth 2 as a tool error', async () => {
     const r = await rig();
     const root = await r.session({ autoDelegate: true });

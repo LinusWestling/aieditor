@@ -78,6 +78,11 @@ export type Step =
       type: 'question';
       question: string;
       options: string[];
+      /** Chip label (Claude's `header`); default "Question". */
+      header?: string;
+      /** One per option; default "Use <label>.". */
+      descriptions?: string[];
+      multiSelect?: boolean;
     }
   | {
       /** Failure (drop 2): crash | auth | rate | quota | usage-limit. */
