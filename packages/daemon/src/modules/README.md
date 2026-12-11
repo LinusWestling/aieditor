@@ -28,7 +28,7 @@ arguments. Those two files are the only places that construct module implementat
 | `settings` | `settings.json` (validated, one writer) | `registerSettings`; `SettingsStore` | — |
 
 Shared infrastructure lives in `../core/`: `config.ts` (`isPackaged`), `paths.ts` (`resolveInside`, `homeDir`,
-`claudeConfigDir`), `jsonFile.ts` (atomic serialized writes), `signing.ts`, `events.ts` (bus), `router.ts`, `log.ts`.
+`claudeConfigDir`), `jsonFile.ts` (atomic serialized writes), `signing.ts`, `events.ts` (bus), `router.ts`, `log.ts`, `shellPath.ts` (the user's PATH in an installed app).
 
 Run-time edges that are not imports: hub → `sessions.setHubLauncher`, usage → `sessions.setUsageListener`,
 remote → `auth.devices`, remote and devserver share `ctx.remote` (RemoteLink).

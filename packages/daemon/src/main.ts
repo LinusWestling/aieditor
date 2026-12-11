@@ -1,4 +1,5 @@
-import { configFromEnv } from './core/config.ts';
+import { configFromEnv, isPackaged } from './core/config.ts';
+import { adoptShellPath } from './core/shellPath.ts';
 import { startDaemon } from './daemon.ts';
 
 /**
@@ -10,6 +11,9 @@ interface ParentPort {
   on(ev: 'message', cb: (e: { data: unknown }) => void): void;
 }
 const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPort;
+
+// An installed app is not started from a shell: take the user's PATH before anything looks for a CLI.
+if (isPackaged()) await adoptShellPath();
 
 const config = configFromEnv(process.argv);
 const daemon = await startDaemon(config);
