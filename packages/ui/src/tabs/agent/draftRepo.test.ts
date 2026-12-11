@@ -26,6 +26,14 @@ describe('draftRepoId', () => {
     expect(draftRepoId(null, undefined, repos)).toBe('b');
     expect(draftRepoId(null, undefined, [])).toBeUndefined();
   });
+  it('viewing all repositories, starts empty unless the + of a repository picked one', () => {
+    expect(draftRepoId(null, 'b', repos, 'all')).toBeUndefined();
+    expect(draftRepoId('a', 'b', repos, 'all')).toBe('a');
+    expect(draftRepoId('gone', 'b', repos, 'all')).toBeUndefined();
+  });
+  it('viewing all repositories with only one, starts in it', () => {
+    expect(draftRepoId(null, undefined, [r('only')], 'all')).toBe('only');
+  });
 });
 
 describe('busyRepoIds', () => {

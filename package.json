@@ -2,7 +2,7 @@
   "name": "aieditor-workspace",
   "private": true,
   "version": "0.0.0",
-  "repository": "github:LinusWestling/aieditor",
+  "repository": "github:LinusWestling/cadre",
   "type": "module",
   "workspaces": [
     "packages/shared",

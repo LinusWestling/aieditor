@@ -1852,3 +1852,51 @@ button.sx {
 .ag-branch-list {
   max-height: 320px;
 }
+
+/* Draft composer (D44): "Where" strip above the text; agent and mode chips left, Start right. */
+.cmp.ag-cmp .ag-cmp-hd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  margin: calc(var(--s3) * -1) calc(var(--s3) * -1) 0 calc(var(--s4) * -1);
+  padding: var(--s2) var(--s3) var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r3) var(--r3) 0 0;
+  background: var(--hover);
+}
+.ag-cmp-where {
+  color: var(--text-3);
+  margin-right: var(--s1);
+}
+.ag-cmp-busy {
+  margin-left: auto;
+  min-width: 0;
+}
+button.mode.ag-wt.need {
+  border-color: var(--ac);
+  color: var(--ac-text);
+}
+.ag-cmp-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line-2);
+  margin: 0 var(--s1);
+  flex: none;
+}
+.ag-send-hint {
+  white-space: nowrap;
+}
+.btn.ag-send-l {
+  gap: 6px;
+}
+.ag-ml-effort {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s2) var(--s1);
+  border-top: 1px solid var(--line);
+}
+.ag-ml-effort .seg {
+  align-self: stretch;
+}

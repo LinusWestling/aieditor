@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampEffort, effortLabel } from './effort.ts';
+import { agentChip, clampEffort, effortLabel, effortName } from './effort.ts';
 
 describe('clampEffort', () => {
   it('keeps a supported effort', () => {
@@ -23,5 +23,16 @@ describe('clampEffort', () => {
 describe('effortLabel', () => {
   it('shortens long names', () => {
     expect(['low', 'medium', 'xhigh'].map(effortLabel)).toEqual(['Low', 'Med', 'XHigh']);
+  });
+});
+
+describe('agent chip', () => {
+  it('names the effort in full next to the model', () => {
+    expect(agentChip('Opus', 'medium')).toBe('Opus · Medium effort');
+    expect(agentChip('Opus', 'xhigh')).toBe('Opus · X-High effort');
+    expect(effortName('max')).toBe('Max');
+  });
+  it('shows the model alone when the backend takes no effort', () => {
+    expect(agentChip('K3.1 Pro', undefined)).toBe('K3.1 Pro');
   });
 });

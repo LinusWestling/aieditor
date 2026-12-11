@@ -21,7 +21,7 @@ import { STARTER_TASKS } from '../../domains/onboarding/logic.ts';
 import { resolveDraftMode } from '../../domains/sessions/logic.ts';
 import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
-import { AgentPicker, EffortControl } from './AgentPicker.tsx';
+import { AgentPicker } from './AgentPicker.tsx';
 import { Composer, type ComposerHandle, type ComposerImage } from './Composer.tsx';
 import { DraftRepoPicker } from './DraftRepoPicker.tsx';
 import { draftRepoId } from './draftRepo.ts';
@@ -60,7 +60,7 @@ export function DraftChat({
   wantRepo?: { id: string; n: number } | undefined;
   autoFocus?: boolean;
 }) {
-  const { api, repo, repos, toast } = useApp();
+  const { api, repo, repos, toast, scope } = useApp();
   const { settings } = useSettings();
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => {
@@ -116,7 +116,7 @@ export function DraftChat({
   useEffect(() => {
     if (wantRepo) setPickedRepo(wantRepo.id);
   }, [wantRepo]);
-  const repoId = draftRepoId(pickedRepo, repo?.id, repos);
+  const repoId = draftRepoId(pickedRepo, repo?.id, repos, scope);
   useEffect(() => onRepo?.(repoId), [repoId, onRepo]);
   const target = repos.find((r) => r.id === repoId);
   const inWindow = !!repo && repo.id === repoId;
@@ -159,7 +159,7 @@ export function DraftChat({
     <section className="panel grow ag-main ag-draft rel" data-testid="agent-tab">
       <div className="ag-draft-hero">
         <div className="ag-draft-h">What should we work on?</div>
-        {!repoId ? (
+        {repos.length === 0 ? (
           <div className="t3 sm">Open a project first</div>
         ) : !st.ok ? (
           <div className="t3 sm">Connect an agent to start: it does the work, you approve it.</div>
@@ -192,46 +192,44 @@ export function DraftChat({
           info={info}
           provider={provider}
           working={false}
-          disabled={!repoId || !st.ok}
+          disabled={repos.length === 0 || !st.ok}
           attach
           picker={
-            <span className="ag-modelbar">
-              <AgentPicker
-                agents={agents}
-                provider={provider}
-                model={model}
-                infoFor={infoFor}
-                onBackend={(p, b) => {
-                  if (b === infoFor(p)?.backend) return;
-                  if (p === provider) setPick({ provider, model: undefined, effort: wanted });
-                  const own = b === providerStatus(p, agents).backend ? undefined : b;
-                  setChosen((c) => ({ ...c, [p]: own }));
-                  rememberBackend(p, own);
-                }}
-                onPick={(p, m) => {
-                  // A pick becomes the default for the next new chat. The model's own last effort wins,
-                  // else the effort stays (another harness starts on its own).
-                  const prev = lastPickFor(p);
-                  const e =
-                    (m ? prev.efforts?.[m] : undefined) ??
-                    (p === provider ? wanted : (prev.effort ?? settings?.defaultEfforts?.[p] ?? wanted));
-                  setPick({ provider: p, model: m, effort: e });
-                  const to = infoFor(p);
-                  rememberPick(p, m, clampEffort(e, to?.efforts, to?.defaultEffort));
-                }}
-              />
-              <EffortControl
-                info={info}
-                value={effort}
-                onChange={(e) => {
+            <AgentPicker
+              agents={agents}
+              provider={provider}
+              model={model}
+              infoFor={infoFor}
+              onBackend={(p, b) => {
+                if (b === infoFor(p)?.backend) return;
+                if (p === provider) setPick({ provider, model: undefined, effort: wanted });
+                const own = b === providerStatus(p, agents).backend ? undefined : b;
+                setChosen((c) => ({ ...c, [p]: own }));
+                rememberBackend(p, own);
+              }}
+              onPick={(p, m) => {
+                // A pick becomes the default for the next new chat. The model's own last effort wins,
+                // else the effort stays (another harness starts on its own).
+                const prev = lastPickFor(p);
+                const e =
+                  (m ? prev.efforts?.[m] : undefined) ??
+                  (p === provider ? wanted : (prev.effort ?? settings?.defaultEfforts?.[p] ?? wanted));
+                setPick({ provider: p, model: m, effort: e });
+                const to = infoFor(p);
+                rememberPick(p, m, clampEffort(e, to?.efforts, to?.defaultEffort));
+              }}
+              effort={{
+                value: effort,
+                onChange: (e) => {
                   setPick({ provider, model, effort: e });
                   rememberPick(provider, model, e);
-                }}
-              />
-            </span>
+                },
+              }}
+            />
           }
-          extra={
+          header={
             <>
+              <span className="cap ag-cmp-where">Where</span>
               <DraftRepoPicker
                 repoId={repoId}
                 onPick={(id) => {
@@ -257,8 +255,17 @@ export function DraftChat({
                 <Icon name="wt" size="s" />
                 {folder ? 'In the folder' : ownWt ? 'Own worktree' : 'Main checkout'}
               </button>
+              {mainBusy && !folder && (
+                <span className="xs warn-t ell ag-cmp-busy">
+                  {ownWt
+                    ? 'Another session is working in the main checkout'
+                    : 'Another session is working here'}
+                </span>
+              )}
             </>
           }
+          sendLabel="Start"
+          blocked={repoId ? undefined : 'Choose a project first'}
           onText={onText}
           {...(onDiscard ? { onEscapeEmpty: onDiscard } : {})}
           onMode={(m) => (m === 'yolo' ? setYoloAsk(true) : chooseMode(m))}

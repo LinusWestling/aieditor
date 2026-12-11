@@ -28,3 +28,15 @@ const SHORT: Record<string, string> = { minimal: 'Min', medium: 'Med', xhigh: 'X
 export function effortLabel(level: string): string {
   return SHORT[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
 }
+
+const LONG: Record<string, string> = { xhigh: 'X-High' };
+
+/** Full name for prose and the agent chip: "Medium", "X-High". */
+export function effortName(level: string): string {
+  return LONG[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/** The draft's agent chip: the model, plus the effort when the backend takes one ("Opus · Medium effort"). */
+export function agentChip(model: string, effort: string | undefined): string {
+  return effort ? `${model} · ${effortName(effort)} effort` : model;
+}

@@ -24,15 +24,15 @@ export function DraftRepoPicker({
     <>
       <button
         type="button"
-        className="mode ag-wt"
+        className={`mode ag-wt${cur ? '' : ' need'}`}
         aria-haspopup="menu"
         aria-expanded={!!anchor}
-        title={cur ? `New session in ${cur.path}` : 'Choose a repository'}
+        title={cur ? `New session in ${cur.path}` : 'Choose the project this session works in'}
         onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
         data-testid="draft-repo"
       >
         <Icon name={icon(cur)} size="s" />
-        <span className="ell ag-draft-repo">{cur ? labelOf(cur) : 'Choose a repository'}</span>
+        <span className="ell ag-draft-repo">{cur ? labelOf(cur) : 'Choose a project'}</span>
         <Icon name="cd" size="s" />
       </button>
       {anchor && (

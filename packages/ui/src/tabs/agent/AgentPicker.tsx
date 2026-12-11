@@ -5,7 +5,7 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Segmented } from '../../design/controls.tsx';
 import { useEscape } from '../../design/hooks/useEscape.ts';
 import { usePopover } from '../../design/hooks/usePopover.ts';
@@ -20,7 +20,7 @@ import { useHiddenModels } from '../../domains/agents/modelPrefs.ts';
 import { providerStatus } from '../../domains/agents/providerStatus.ts';
 import { agentParts } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
-import { effortLabel } from './effort.ts';
+import { agentChip, effortLabel, effortName } from './effort.ts';
 
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
 /** Width of the menu (agent.css .ag-model-pop). */
@@ -41,6 +41,7 @@ export function AgentPicker({
   infoFor,
   onBackend,
   onPick,
+  effort,
 }: {
   agents: AgentBackendInfo[] | null;
   provider: ProviderId;
@@ -49,9 +50,14 @@ export function AgentPicker({
   infoFor: (p: ProviderId) => AgentBackendInfo | undefined;
   onBackend: (p: ProviderId, backend: BackendId) => void;
   onPick: (provider: ProviderId, model: string | undefined) => void;
+  /** Effort lives in the same menu (the chip says "Opus · Medium effort"). */
+  effort?: { value: string | undefined; onChange: (effort: string) => void };
 }) {
-  const models = useModels(infoFor(provider));
+  const info = infoFor(provider);
+  const models = useModels(info);
   const label = PROVIDERS[provider].label;
+  const takesEffort = !!effort && (info?.efforts?.length ?? 0) > 0;
+  const modelName = agentParts({ provider, model }, models ?? undefined).model;
   return (
     <ModelPicker
       providers={IDS}
@@ -61,7 +67,16 @@ export function AgentPicker({
       infoFor={infoFor}
       onBackend={onBackend}
       onPick={onPick}
-      chip={agentParts({ provider, model }, models ?? undefined).model}
+      chip={agentChip(modelName, takesEffort ? effort?.value : undefined)}
+      footer={
+        takesEffort && effort ? (
+          <div className="ag-ml-effort">
+            <span className="cap">Effort</span>
+            <EffortControl info={info} value={effort.value} onChange={effort.onChange} full />
+            <span className="xs t3">Higher effort thinks longer and uses more of your plan.</span>
+          </div>
+        ) : undefined
+      }
       chipClass="ag-picker"
       chipTestId="agent-picker"
       menuTestId="agent-menu"
@@ -88,6 +103,7 @@ export function ModelPicker({
   menuTestId,
   ariaLabel,
   title,
+  footer,
 }: {
   providers: ProviderId[];
   agents: AgentBackendInfo[] | null;
@@ -103,6 +119,8 @@ export function ModelPicker({
   menuTestId: string;
   ariaLabel?: string;
   title?: string;
+  /** Under the list, e.g. the effort control. */
+  footer?: ReactNode;
 }) {
   // Outside click closes it; Escape closes it and gives the focus back to the chip.
   const { open, setOpen, ref } = usePopover<HTMLSpanElement>();
@@ -110,7 +128,9 @@ export function ModelPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ bottom?: string; right?: number; maxHeight?: number }>({});
+  const [place, setPlace] = useState<{ bottom?: string; left?: number; right?: number; maxHeight?: number }>(
+    {},
+  );
 
   // Open above the whole composer, not over its text, and stay inside the window.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ref` is usePopover's stable ref; run on open only
@@ -121,7 +141,10 @@ export function ModelPicker({
     const top = ref.current?.closest('.cmp')?.getBoundingClientRect().top ?? me.top;
     setPlace({
       bottom: `calc(100% + ${Math.max(0, me.top - top) + 6}px)`,
-      right: Math.min(0, me.right - MENU_W - 8),
+      // Opens rightward from the chip when it fits (the draft's chip sits on the left), else leftward.
+      ...(me.left + MENU_W + 8 <= window.innerWidth
+        ? { left: 0 }
+        : { right: Math.min(0, me.right - MENU_W - 8) }),
       maxHeight: Math.min(480, Math.max(220, top - 16)),
     });
     search.current?.focus();
@@ -226,6 +249,7 @@ export function ModelPicker({
               />
             ))}
           </div>
+          {footer}
         </div>
       )}
     </span>
@@ -365,10 +389,13 @@ export function EffortControl({
   info,
   value,
   onChange,
+  full,
 }: {
   info: AgentBackendInfo | undefined;
   value: string | undefined;
   onChange: (effort: string) => void;
+  /** Full names ("Medium") where there is room, as in the agent menu. */
+  full?: boolean;
 }) {
   const levels = info?.efforts ?? [];
   if (levels.length === 0) return null;
@@ -382,7 +409,7 @@ export function EffortControl({
       onChange={onChange}
       options={levels.map((l) => ({
         value: l,
-        label: effortLabel(l),
+        label: full ? effortName(l) : effortLabel(l),
         title: `Effort: ${l}${unverified}`,
         testid: `effort-${l}`,
       }))}
