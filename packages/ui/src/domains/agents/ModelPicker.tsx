@@ -19,7 +19,7 @@ import { agentParts } from '../sessions/list.ts';
 import { INSTALL } from './AgentConnect.tsx';
 import { useModels } from './data.ts';
 import { agentChip, effortLabel, effortName } from './effort.ts';
-import { filterModelGroup } from './logic.ts';
+import { closesOnPick, filterModelGroup } from './logic.ts';
 import { useHiddenModels } from './modelPrefs.ts';
 import { providerStatus } from './providerStatus.ts';
 import './ModelPicker.css';
@@ -89,7 +89,7 @@ export function AgentPicker({
 
 /**
  * A chip that opens one list of models under their harness names. Headers and the Advanced rows keep
- * it open. Type to filter, arrows to move, Enter to pick, Esc to close.
+ * it open, and so does a model pick when the effort footer is there to set next. Type to filter, arrows to move, Enter to pick, Esc to close.
  */
 export function ModelPicker({
   providers,
@@ -218,7 +218,7 @@ export function ModelPicker({
             lockedReason={p === provider ? modelLockedReason : undefined}
             onBackend={onBackend}
             onPick={(m) => {
-              close();
+              if (closesOnPick(!!footer, newChat && p !== provider)) close();
               onPick(p, m);
             }}
           />
@@ -323,7 +323,7 @@ function ProviderGroup({
   const row = (id: string | undefined, name: string, hint?: string) => {
     const on = selected === (id ?? null);
     return (
-      // biome-ignore lint/a11y/useSemanticElements: a menu choice that closes on pick, not a form radio
+      // biome-ignore lint/a11y/useSemanticElements: a menu choice, not a form radio
       <button
         key={id ?? ''}
         type="button"
