@@ -24,7 +24,7 @@ lives in a screen, move it into its domain.
 | `git` | `useBranches` (`data.ts`), `useWorktrees`, `useWorktreeActions` (`worktrees.ts`) | `logic.ts`: `baseName`, `dirName`; `tree.ts` (file tree rows); `mergeBack.ts` | `DiffView`, `highlight.tsx`, `FileTree` (+`indent`, `onTreeKeys`), `WorktreeBanner` |
 | `usage` | `useUsage` (`data.ts`) | `format.ts` (`fmtTokens`, `orderWindows`, `resetLabel` …), `statusbar.ts` (meter/cache/activity text) | `UsageStrip` (+`UsagePanel`, `ActivityView`, `stripParts`), `ProviderUsageRows`, `ProviderLimits`, `handoff.tsx` (`useHandoff`, `HandoffConfirm`) |
 | `remote` | `useRemoteStatus`, `useDevices`, `useProviders`, `usePendingPairings` (`data.ts`) | `ago` | — |
-| `preview` | `useSignedUrl`, `useFetched` (`useSignedUrl.ts`) | `runConfigRows.ts` | `DevServerPane` (+`RunConfigModal`), `FileViewer` (+`viewers/`) |
+| `preview` | `useSignedUrl`, `useFetched` (`useSignedUrl.ts`), `useLinkedPreview` (`data.ts`: the item a `preview:` link names) | `runConfigRows.ts`, `linked.ts` (`linkedPreview`) | `DevServerPane` (+`RunConfigModal`), `FileViewer` (+`viewers/`) |
 | `terminal` | — | — | `XtermView` |
 
 Adding a domain: create `domains/<name>/` with `data.ts` and/or `logic.ts` (+ test), add a row here.

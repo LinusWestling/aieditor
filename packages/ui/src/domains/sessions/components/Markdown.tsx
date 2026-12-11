@@ -1,13 +1,14 @@
 import { marked, type Token, type Tokens } from 'marked';
-import { memo, type ReactNode, useState } from 'react';
+import { memo, type ReactNode, useContext, useState } from 'react';
 import { Icon } from '../../../design/Icon.tsx';
 import { useAppOptional } from '../../../state/app.tsx';
-import { PREVIEW_SCHEME, requestPreview } from '../../../state/previewLink.ts';
+import { PREVIEW_SCHEME, PreviewOpener, previewPath, requestPreview } from '../../../state/previewLink.ts';
 
 /**
  * Agent text as GitHub-flavoured Markdown, built from marked's token tree straight into React elements.
  * Nothing goes through innerHTML: raw HTML in the text shows as literal text, links are limited to
- * http(s)/mailto and open outside the app, `preview:<path>` links open a repo file in the Preview tab,
+ * http(s)/mailto and open outside the app, `preview:<path>` links open a repo file in the Preview tab (or where a
+ * `PreviewOpener` says: the phone chat's temporary sheet),
  * and images show as links (no remote loads from agent text).
  */
 export const Markdown = memo(function Markdown({
@@ -211,15 +212,17 @@ function inl(t: Token, key: number, rel: Rel): ReactNode {
   }
 }
 
-/** A `preview:<path>` link: switches to the Preview tab with that file selected. */
+/** A `preview:<path>` link: opens it through the `PreviewOpener` if one is set, else in the Preview tab. */
 function PreviewLink({ href, children }: { href: string; children: ReactNode }) {
   const app = useAppOptional();
+  const open = useContext(PreviewOpener);
   return (
     <a
       href={href}
       title={`Open ${href.replace(PREVIEW_SCHEME, '')} in Preview`}
       onClick={(e) => {
         e.preventDefault();
+        if (open) return open(previewPath(href));
         requestPreview(href);
         app?.setTab('preview');
       }}

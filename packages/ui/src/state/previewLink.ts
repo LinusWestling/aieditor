@@ -1,8 +1,16 @@
+import { createContext } from 'react';
+
 /**
  * "Open this file in Preview" requests from anywhere (a `preview:` link in agent text).
  * The Preview tab may not be mounted yet, so the request waits here until it takes it.
  */
 let pending: string | null = null;
+
+/**
+ * Overrides where a `preview:` link opens. Unset (desktop), a link selects the file in the Preview tab; the phone
+ * chat provides one that shows the file in a temporary sheet over the chat. Receives `previewPath(href)`.
+ */
+export const PreviewOpener = createContext<((path: string) => void) | null>(null);
 const subs = new Set<() => void>();
 
 /** Links written as `[label](preview:docs/x.html)` or `[label](preview:/abs/path/x.html)`. */
