@@ -26,7 +26,7 @@ import { classifyStartError } from './errors.ts';
 import { EFFORT_RANK, readEfforts, readModels } from './options.ts';
 import { AgentProcess, withTimeout } from './process.ts';
 import { type AcpProfile, nativeMode } from './profiles.ts';
-import { AcpSession } from './session.ts';
+import { AcpSession, UnavailableResumeModel } from './session.ts';
 import type { AcpAuthMethod, AcpAuthStatus, AcpInitializeResult, AcpSessionSetup } from './types.ts';
 
 export { classify } from './errors.ts';
@@ -91,6 +91,18 @@ export function loginCommand(
   if (term) return [launch.command, ...launch.args, ...(term.args ?? [])];
   // No terminal auth method advertised: the harness registry's sign-in.
   return harnessLogin(profile.backend, launch);
+}
+
+/** codex-acp merges CODEX_CONFIG into the app-server thread resume config. */
+function codexResumeConfig(config: string | undefined, model: string): string | undefined {
+  try {
+    const inherited: unknown = config ? JSON.parse(config) : {};
+    if (!inherited || typeof inherited !== 'object' || Array.isArray(inherited)) return;
+    if ('model' in inherited && inherited.model === model) return;
+    return JSON.stringify({ ...inherited, model });
+  } catch {
+    // Let the adapter report an existing invalid CODEX_CONFIG as usual.
+  }
 }
 
 /** One ACP backend (Claude API key, Codex, Gemini CLI, Antigravity, Kimi Code). */
@@ -345,15 +357,34 @@ export class AcpBackend implements AgentBackend {
       ...(launch.env ?? {}),
       ...(native && this.profile.launchModeEnv ? this.profile.launchModeEnv(native) : {}),
     };
-    const proc = this.#spawn(launch, opts.cwd, env);
-    const session = new AcpSession(this, proc, opts, sink, this.#deps.log);
+    const resumeModel = this.id === 'codex-acp' && opts.resumeExternalId ? opts.model : undefined;
+    const override = resumeModel ? codexResumeConfig(env.CODEX_CONFIG, resumeModel) : undefined;
+    const start = async (config?: string): Promise<BackendSession> => {
+      const proc = this.#spawn(launch, opts.cwd, config ? { ...env, CODEX_CONFIG: config } : env);
+      const session = new AcpSession(this, proc, opts, sink, this.#deps.log);
+      try {
+        await session.open(
+          this.#initParams(),
+          this.#deps.timeouts?.initialize ?? 30_000,
+          config ? resumeModel : undefined,
+        );
+      } catch (e) {
+        if (e instanceof UnavailableResumeModel) {
+          await session.close();
+          throw e;
+        }
+        session.abandon();
+        await proc.kill();
+        throw classifyStartError(e, proc);
+      }
+      return session;
+    };
     try {
-      await session.open(this.#initParams(), this.#deps.timeouts?.initialize ?? 30_000);
+      return await start(override);
     } catch (e) {
-      session.abandon();
-      await proc.kill();
-      throw classifyStartError(e, proc);
+      if (!(e instanceof UnavailableResumeModel)) throw e;
+      // Reopen with the user's original config. The ordinary startup switch reports an unavailable model.
+      return start();
     }
-    return session;
   }
 }
