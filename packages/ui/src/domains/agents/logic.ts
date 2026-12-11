@@ -35,3 +35,11 @@ export function mergeModelLists(lists: readonly ModelOption[][]): ModelOption[] 
   }
   return [...models.values()];
 }
+
+/**
+ * Whether picking a model closes the model menu. With an effort control under the list the menu stays
+ * open so effort can be set next; a pick that starts a new chat with another harness still closes it.
+ */
+export function closesOnPick(hasEffort: boolean, startsNewChat: boolean): boolean {
+  return startsNewChat || !hasEffort;
+}

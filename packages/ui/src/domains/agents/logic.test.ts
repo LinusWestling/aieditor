@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterModelGroup, mergeModelLists, visibleModels } from './logic.ts';
+import { closesOnPick, filterModelGroup, mergeModelLists, visibleModels } from './logic.ts';
 
 const opus = { id: 'opus-4', label: 'Opus' };
 const sonnet = { id: 'sonnet-4', label: 'Sonnet' };
@@ -37,5 +37,17 @@ describe('model visibility', () => {
         [{ ...opus, label: 'Opus 4' }, haiku],
       ]),
     ).toEqual(models);
+  });
+});
+
+describe('closesOnPick', () => {
+  it('keeps the menu open when effort can be set next', () => {
+    expect(closesOnPick(true, false)).toBe(false);
+  });
+  it('closes without an effort control', () => {
+    expect(closesOnPick(false, false)).toBe(true);
+  });
+  it('closes when the pick starts a new chat with another harness', () => {
+    expect(closesOnPick(true, true)).toBe(true);
   });
 });
