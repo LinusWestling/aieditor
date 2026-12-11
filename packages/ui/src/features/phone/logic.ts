@@ -39,3 +39,22 @@ export function providerLine(
   if (a && !a.installed) return 'not found on this computer';
   return a?.login.method === 'api-key' ? 'API key' : (a?.login.plan ?? (a ? 'signed in' : ''));
 }
+
+/** Preserve follow mode when layout grows and an earlier scroll event arrives at the same offset. */
+export function followsTranscriptEnd(
+  {
+    scrollHeight,
+    clientHeight,
+    scrollTop,
+  }: { scrollHeight: number; clientHeight: number; scrollTop: number },
+  previousTop = scrollTop + 1,
+  following = false,
+): boolean {
+  const nearEnd = scrollHeight - clientHeight - scrollTop <= 24;
+  return nearEnd || (following && scrollTop >= previousTop);
+}
+
+/** The visual viewport contracts for the keyboard and for pinch zoom. Keep native zoom behavior. */
+export function keyboardOccludesPhone(layoutHeight: number, visibleHeight: number, scale: number): boolean {
+  return Math.abs(scale - 1) < 0.01 && layoutHeight - visibleHeight > 120;
+}

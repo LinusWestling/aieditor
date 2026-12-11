@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { envVar, type UpdateEvent } from '@aieditor/shared';
-import { app } from 'electron';
+import { app, autoUpdater as squirrel } from 'electron';
+import { createInstaller, squirrelStage } from './install.ts';
 
 interface UpdateSupport {
   enabled: boolean;
@@ -65,7 +66,7 @@ type AppUpdater = import('electron-updater').AppUpdater;
 export type Updater = ReturnType<typeof createUpdater>;
 
 /** Wires electron-updater to the UI. `emit` is called for every state change. */
-export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () => void | Promise<void>) {
+export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () => Promise<void>) {
   const support = updateSupport();
   let last: UpdateEvent = { state: 'none' };
   let updater: AppUpdater | null = null;
@@ -75,6 +76,18 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     last = e;
     emit(e);
   };
+
+  let stage: (() => Promise<void>) | null = null;
+  const installer = createInstaller({
+    prepare: async () => stage?.(),
+    shutdown: beforeInstall,
+    quitAndInstall: () => updater?.quitAndInstall(),
+    failed: (installError) => set({ ...last, installing: false, installError }),
+    recover: () => {
+      app.relaunch();
+      app.exit(0);
+    },
+  });
 
   async function load(): Promise<AppUpdater | null> {
     if (!support.enabled) return null;
@@ -98,7 +111,9 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
     u.on('update-downloaded', (i) =>
       set({ state: 'downloaded', version: i.version, notes: notesOf(i.releaseNotes) }),
     );
+    if (process.platform === 'darwin') stage = squirrelStage(squirrel);
     u.on('error', (err) => {
+      if (installer.error()) return; // the downloaded update stays offered
       set({ state: 'error', error: String(err?.message ?? err), releasesUrl: releasesUrl() });
       if (isAccessError(err) && timer) {
         clearInterval(timer);
@@ -132,10 +147,9 @@ export function createUpdater(emit: (e: UpdateEvent) => void, beforeInstall: () 
       timer.unref();
     },
     async restart(): Promise<void> {
-      const u = updater;
-      if (last.state !== 'downloaded' || !u) return;
-      await beforeInstall();
-      u.quitAndInstall();
+      if (last.state !== 'downloaded' || !updater || last.installing) return;
+      set({ ...last, installing: true, installError: undefined });
+      await installer.install();
     },
   };
 }

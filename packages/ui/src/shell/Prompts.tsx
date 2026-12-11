@@ -10,6 +10,7 @@ import { useApp } from '../state/app.tsx';
 import { desktop } from '../state/desktop.ts';
 import { overlays, useOverlays } from '../state/overlays.ts';
 import { useUpdate } from '../state/update.ts';
+import { updateChip } from '../state/updateChip.ts';
 
 interface Running {
   sessions: number;
@@ -125,19 +126,27 @@ export function QuitModal() {
   );
 }
 
-/** The quiet “Update ready” chip in the top bar. */
+/** The “Update ready” chip in the top bar: one click installs the downloaded update and restarts. */
 export function UpdateChip() {
   const u = useUpdate();
-  if (u.state !== 'downloaded') return null;
+  const { toast } = useApp();
+  useEffect(() => {
+    if (u.installError) toast(`Could not install the update: ${u.installError}`, 'error');
+  }, [u.installError, toast]);
+  const chip = updateChip(u);
+  if (!chip) return null;
   return (
     <button
       type="button"
-      className="chip ac upd-chip"
-      onClick={() => overlays.setUpdate(true)}
+      className={`chip ${chip.tone} upd-chip`}
+      disabled={chip.busy}
+      title={chip.title}
+      aria-live="polite"
+      onClick={() => (desktop ? desktop.restartForUpdate() : overlays.setUpdate(true))}
       data-testid="update-chip"
     >
       <Icon name="download" size="s" />
-      Update ready
+      {chip.label}
     </button>
   );
 }
@@ -166,6 +175,7 @@ export function UpdatePrompt() {
       const s = await api.call('session.list', {}).catch(() => null);
       if (s && !s.some((x) => x.state === 'running' || x.state === 'waiting' || x.state === 'starting')) {
         clearInterval(t);
+        setIdleRestart(false);
         desktop?.restartForUpdate?.();
       }
     }, 3000);
@@ -212,6 +222,9 @@ export function UpdatePrompt() {
           ))}
         </ul>
       )}
+      {ready && u.installError && (
+        <div className="card pad t2 xs">Could not install the update: {u.installError}</div>
+      )}
       {ready && (
         <div className="card pad t2 xs">
           Restarting stops {busy?.sessions ?? 0} running session{busy?.sessions === 1 ? '' : 's'} and any dev
@@ -224,7 +237,7 @@ export function UpdatePrompt() {
             <button
               type="button"
               className="btn pri"
-              disabled={idleRestart}
+              disabled={idleRestart || u.installing}
               onClick={() => {
                 setIdleRestart(true);
                 toast('Will restart when no session is running');
@@ -236,12 +249,13 @@ export function UpdatePrompt() {
             <button
               type="button"
               className="btn"
+              disabled={u.installing}
               onClick={() => {
                 close();
                 desktop?.restartForUpdate?.();
               }}
             >
-              Restart now
+              {u.installing ? 'Restarting…' : 'Restart now'}
             </button>
           </>
         ) : (

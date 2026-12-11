@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEVICE_TOKEN_KEY } from '../../api/client.ts';
 import { useApp } from '../../state/app.tsx';
+import { keyboardOccludesPhone } from './logic.ts';
 import { ConfirmPage, InstallPage, OfflinePage, PairPage, RevokedPage, rememberHost } from './PhoneGate.tsx';
 import { PhoneMain } from './PhoneMain.tsx';
 import { registerSw, resyncPush } from './push.ts';
@@ -19,11 +20,37 @@ export function PhoneApp() {
     location.pathname === '/install' && !paired() ? 'install' : paired() ? 'main' : 'pair',
   );
   const hadToken = useRef(paired());
+  const appRef = useRef<HTMLDivElement>(null);
   const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.add('phone-ui');
     registerSw();
+  }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const app = appRef.current;
+    if (!viewport || !app) return;
+    // On iOS the keyboard resizes and can pan the visual viewport without resizing 100dvh.
+    function fitVisibleViewport() {
+      if (!viewport || !app) return;
+      const keyboard = keyboardOccludesPhone(window.innerHeight, viewport.height, viewport.scale);
+      app.toggleAttribute('data-keyboard', keyboard);
+      if (keyboard) {
+        app.style.setProperty('--phone-height', `${viewport.height}px`);
+        app.style.setProperty('--phone-top', `${viewport.offsetTop}px`);
+      } else {
+        app.style.removeProperty('--phone-height');
+        app.style.removeProperty('--phone-top');
+      }
+    }
+    fitVisibleViewport();
+    viewport.addEventListener('resize', fitVisibleViewport);
+    viewport.addEventListener('scroll', fitVisibleViewport);
+    return () => {
+      viewport.removeEventListener('resize', fitVisibleViewport);
+      viewport.removeEventListener('scroll', fitVisibleViewport);
+    };
   }, []);
   // Show "offline" only after a short grace, so a quick reconnect doesn't flash it.
   useEffect(() => {
@@ -71,7 +98,7 @@ export function PhoneApp() {
   else body = <PhoneMain onUnpaired={toPair} />;
 
   return (
-    <div className="phone app">
+    <div className="phone app" ref={appRef}>
       {phase === 'main' && conn === 'open' ? body : <div className="pbody">{body}</div>}
       {toastMsg && (
         <div className={`toast app ${toastMsg.level} ptoast`} role="status">

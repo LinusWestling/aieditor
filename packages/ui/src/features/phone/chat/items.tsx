@@ -41,6 +41,7 @@ function ToolCard({ t, nav }: { t: ToolCall; nav: PhoneNav }) {
       <button
         type="button"
         className="bare h"
+        aria-expanded={canOpen ? open : undefined}
         style={canOpen ? undefined : { cursor: 'default' }}
         onClick={() => canOpen && setOpen(!open)}
       >
@@ -162,6 +163,14 @@ export function Item({
       );
     }
     case 'system':
+      if (it.code === 'yolo-on' || it.code === 'yolo-off') {
+        return (
+          <div className={`pmode-event${it.code === 'yolo-on' ? ' warn-t' : ''}`}>
+            <Icon name="bolt" size="s" />
+            <span>{it.text}</span>
+          </div>
+        );
+      }
       return (
         <div className={`tc ${it.level === 'error' ? 'bad' : it.level === 'warn' ? 'warn' : ''}`}>
           <div className="h">

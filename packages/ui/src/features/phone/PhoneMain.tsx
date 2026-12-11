@@ -101,15 +101,12 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   const me = (
     <button
       type="button"
-      className="me-btn"
+      className="btn icon ghost paccount"
       onClick={() => push({ v: 'profile' })}
       aria-label="Account"
       data-testid="ph-me"
     >
-      <span className="ring" />
-      <span className="face">
-        <Icon name="user" />
-      </span>
+      <Icon name="user" size="l" />
     </button>
   );
   const nav: PhoneNav = {
@@ -142,7 +139,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
   const changed = status?.entries.length ?? 0;
   const tabs: Array<[TabId, string, string, number]> = useMemo(
     () => [
-      ['agent', 'agent', 'Agent', needs],
+      ['agent', 'agent', 'Sessions', needs],
       ['review', 'commit', 'Review', changed],
       ['preview', 'eye', 'Preview', 0],
     ],
@@ -159,11 +156,20 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
     else
       page = (
         <>
-          <div className="phd">
+          <div className="phd psessions-header">
             <div className="grow">
-              <label className="ttl row rel gap-1">
-                {repo ? labelOf(repo) : 'No repository'}
-                <Icon name="cd" size="s" />
+              <h1>Sessions</h1>
+              <label className="prepo rel">
+                <span className="row gap-1 ttl">
+                  <span className="ell">{repo ? labelOf(repo) : 'No repository'}</span>
+                  <Icon name="cd" size="s" />
+                </span>
+                {status && (
+                  <span className="psessions-branch ell">
+                    {branchLine(status)}
+                    {changed ? ` · ${changed} changed` : ''}
+                  </span>
+                )}
                 <select
                   aria-label="Repository"
                   value={repo?.id ?? ''}
@@ -177,14 +183,10 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
                   ))}
                 </select>
               </label>
-              <div className="t3 xs mono ell">
-                {branchLine(status)}
-                {changed ? ` · ${changed} changed` : ''}
-              </div>
             </div>
             <button
               type="button"
-              className="btn icon"
+              className="btn icon pri"
               onClick={() => nav.newSession()}
               aria-label="New session"
               disabled={!repo}
@@ -213,7 +215,7 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
     <>
       {page}
       {showTabs && (
-        <div className="ptabs" role="tablist">
+        <div className="ptabs" role="tablist" aria-label="Main navigation">
           {tabs.map(([id, icon, label, badge]) => (
             <button
               type="button"
@@ -226,7 +228,9 @@ export function PhoneMain({ onUnpaired }: { onUnpaired: () => void }) {
                 setTab(id);
               }}
             >
-              <Icon name={icon} size="l" />
+              <span className="ptab-icon">
+                <Icon name={icon} size="l" />
+              </span>
               {label}
               {badge > 0 && <span className="badge ac">{badge}</span>}
             </button>

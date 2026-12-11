@@ -11,6 +11,10 @@ export interface UpdateEvent {
   error?: string;
   /** Set on an error: the page to download the latest build from by hand. */
   releasesUrl?: string;
+  /** With `downloaded`: installing is under way; the app restarts by itself. */
+  installing?: boolean;
+  /** With `downloaded`: why the last install failed. Nothing was stopped; it can be tried again. */
+  installError?: string;
 }
 
 /** `quit`: the user asked to quit (Quit item, window close): show the confirm modal, then call `quit()`. */

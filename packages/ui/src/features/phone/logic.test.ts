@@ -1,6 +1,15 @@
 import type { AgentBackendInfo, ProviderUsage } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
-import { backendLine, backendName, inWorktree, phoneStateDot, providerLine, shortPath } from './logic.ts';
+import {
+  backendLine,
+  backendName,
+  followsTranscriptEnd,
+  inWorktree,
+  keyboardOccludesPhone,
+  phoneStateDot,
+  providerLine,
+  shortPath,
+} from './logic.ts';
 
 const info = (backend: AgentBackendInfo['backend'], over: Partial<AgentBackendInfo> = {}): AgentBackendInfo =>
   ({
@@ -38,6 +47,22 @@ describe('phone logic', () => {
       backendLine(info('codex-acp', { login: { status: 'signed-out' } as AgentBackendInfo['login'] })),
     ).toBe('not signed in');
     expect(backendLine(info('codex-acp'))).toBe('signed in');
+  });
+
+  it('follows new transcript content only when the reader is near the end', () => {
+    const scroll = { scrollHeight: 1400, clientHeight: 500, scrollTop: 900 };
+    expect(followsTranscriptEnd(scroll)).toBe(true);
+    expect(followsTranscriptEnd({ ...scroll, scrollTop: 877.5 })).toBe(true);
+    expect(followsTranscriptEnd({ ...scroll, scrollTop: 875 })).toBe(false);
+    expect(followsTranscriptEnd({ ...scroll, scrollHeight: 400, scrollTop: 0 })).toBe(true);
+    expect(followsTranscriptEnd({ ...scroll, scrollHeight: 2000 }, 900, true)).toBe(true);
+    expect(followsTranscriptEnd({ ...scroll, scrollTop: 600 }, 900, true)).toBe(false);
+  });
+
+  it('fits a keyboard-sized viewport reduction at normal scale', () => {
+    expect(keyboardOccludesPhone(844, 510, 1)).toBe(true);
+    expect(keyboardOccludesPhone(844, 780, 1)).toBe(false);
+    expect(keyboardOccludesPhone(844, 510, 1.65)).toBe(false);
   });
 
   it('describes a provider tile', () => {
