@@ -18,7 +18,7 @@ export function ModePill({
   return (
     <button
       type="button"
-      className="mode"
+      className={`mode${mode === 'yolo' ? ' yolo' : ''}`}
       title="Approval mode for this session (⇧⇥)"
       onClick={onClick}
       data-testid="mode-pill"
@@ -26,7 +26,7 @@ export function ModePill({
       aria-busy={pending}
     >
       <Icon name={MODES[mode].icon} size="s" />
-      {pending ? 'Switching…' : MODES[mode].label}
+      {pending ? 'Switching…' : mode === 'yolo' ? `${MODES[mode].label} · no approvals` : MODES[mode].label}
       <Icon name="cd" size="s" />
     </button>
   );

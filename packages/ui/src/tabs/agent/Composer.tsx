@@ -72,8 +72,14 @@ export const Composer = forwardRef<
     disabled?: boolean;
     modePending?: boolean;
     picker?: ReactNode;
-    /** More quiet controls after the mode pill (the draft chat's workspace choice). */
+    /** More quiet controls after the mode pill. */
     extra?: ReactNode;
+    /** A strip above the text (the draft chat's "Where": project and workspace). */
+    header?: ReactNode;
+    /** A labelled send button ("Start") with its key hint, instead of the round arrow. */
+    sendLabel?: string;
+    /** Why sending is not possible yet (e.g. no project chosen); typing still works. */
+    blocked?: string | undefined;
     /**
      * Keeps unsent text under this key (a session id, or "new:<repoId>" for the draft chat) so it survives
      * the composer being redrawn, another chat being opened, or the app reloading. Cleared on send.
@@ -226,7 +232,7 @@ export const Composer = forwardRef<
   }, [hasTokens]);
   const send = async () => {
     const t = text.trim();
-    if (!t || p.disabled || p.modePending || sendInFlight.current) return;
+    if (!t || p.disabled || p.blocked || p.modePending || sendInFlight.current) return;
     sendInFlight.current = true;
     setSending(true);
     const key = draftKey.current;
@@ -277,6 +283,7 @@ export const Composer = forwardRef<
           ))}
         </div>
       )}
+      {p.header && <div className="ag-cmp-hd">{p.header}</div>}
       {imgErr && <div className="xs t2 ag-attach-err">{imgErr}</div>}
       {slashItems && (
         <SlashMenu
@@ -411,6 +418,8 @@ export const Composer = forwardRef<
             edit(insertSlash(text, from, to));
           }}
         />
+        {p.picker && <span className="ag-cmp-sep" aria-hidden="true" />}
+        {p.picker}
         <span ref={modeMenu.ref} className="row">
           <ModePill mode={p.mode} pending={p.modePending} onClick={modeMenu.toggle} />
           {modeMenu.open && (
@@ -433,7 +442,7 @@ export const Composer = forwardRef<
         )}
         {p.extra}
         <span className="sp" />
-        {p.picker ?? (
+        {!p.picker && (
           <span className="pill ghost sm ag-cmp-agent">
             <ProviderDot provider={p.provider} />
             <span className="xs t2 ell" title={p.model || 'CLI default model'}>
@@ -446,16 +455,35 @@ export const Composer = forwardRef<
             <i />
           </button>
         )}
-        <button
-          type="button"
-          className={`send${text.trim() && !p.disabled && !p.modePending && !sending ? '' : ' off'}`}
-          disabled={p.disabled || p.modePending || sending || !text.trim()}
-          title="Send (⏎)"
-          onClick={() => void send()}
-          data-testid="send"
-        >
-          <Icon name="send" size="s" />
-        </button>
+        {p.sendLabel ? (
+          <>
+            <span className="xs t3 ag-send-hint" aria-hidden="true">
+              {p.blocked ?? '⏎'}
+            </span>
+            <button
+              type="button"
+              className="btn sm pri ag-send-l"
+              disabled={!!p.disabled || !!p.blocked || p.modePending || sending || !text.trim()}
+              title={p.blocked ?? `${p.sendLabel} (⏎)`}
+              onClick={() => void send()}
+              data-testid="send"
+            >
+              {p.sendLabel}
+              <Icon name="send" size="s" />
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={`send${text.trim() && !p.disabled && !p.modePending && !sending ? '' : ' off'}`}
+            disabled={p.disabled || p.modePending || sending || !text.trim()}
+            title="Send (⏎)"
+            onClick={() => void send()}
+            data-testid="send"
+          >
+            <Icon name="send" size="s" />
+          </button>
+        )}
       </div>
     </div>
   );
