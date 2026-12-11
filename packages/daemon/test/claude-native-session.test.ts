@@ -179,6 +179,49 @@ describe('launch (rule 10)', () => {
     expect(env.FROM_LAUNCH).toBe('1');
   });
 
+  it('keeps colour on: drops NO_COLOR and FORCE_COLOR=0 (the placeholder is told from a draft by dim)', async () => {
+    const r = await rig({ env: { NO_COLOR: '1', FORCE_COLOR: '0', PATH: '/bin' } });
+    const env = r.pty.spawned?.env ?? {};
+    expect(env.NO_COLOR).toBeUndefined();
+    expect(env.FORCE_COLOR).toBeUndefined();
+    expect(env.PATH).toBe('/bin');
+  });
+
+  it('resumes only a conversation Claude saved; an unsaved one starts fresh under the same id', async () => {
+    const cfg = tempDirSync();
+    const project = path.join(cfg, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    writeFileSync(path.join(project, 'ext-saved.jsonl'), '');
+    const env = { CLAUDE_CONFIG_DIR: cfg };
+    const saved = (await rig({ env, resumeExternalId: 'ext-saved' })).pty.spawned?.args ?? [];
+    expect(saved.slice(saved.indexOf('--resume'), saved.indexOf('--resume') + 2)).toEqual([
+      '--resume',
+      'ext-saved',
+    ]);
+    const gone = (await rig({ env, resumeExternalId: 'ext-gone' })).pty.spawned?.args ?? [];
+    expect(gone).not.toContain('--resume');
+    expect(gone.slice(gone.indexOf('--session-id'), gone.indexOf('--session-id') + 2)).toEqual([
+      '--session-id',
+      'ext-gone',
+    ]);
+  });
+
+  it('a restart before the first prompt starts fresh (--resume would exit 1); after one it resumes', async () => {
+    const r = await rig({ env: { CLAUDE_CONFIG_DIR: tempDirSync() } });
+    await start(r.session);
+    await r.session.setMode('plan');
+    await until(() => r.pty.killed);
+    expect(r.pty.spawned?.args).not.toContain('--resume');
+    expect(r.pty.spawned?.args).toContain('--session-id');
+    r.pty.killed = false;
+    await start(r.session);
+    await r.session.onHook({ hook_event_name: 'UserPromptSubmit', prompt: 'work' }, signal());
+    await r.session.onHook({ hook_event_name: 'Stop', last_assistant_message: 'done' }, signal());
+    await r.session.setMode('ask');
+    await until(() => r.pty.killed);
+    expect(r.pty.spawned?.args).toContain('--resume');
+  });
+
   it('settings route every hook to our endpoint with the token header from env, and add asyncRewake', async () => {
     const r = await rig();
     const args = r.pty.spawned?.args ?? [];
@@ -1152,7 +1195,12 @@ describe('a restart waits for running sub-agents', () => {
   const source = { method: 'session.setEffort', role: 'desktop' };
 
   it('setEffort while a sub-agent runs kills nothing until it stops; then restarts once and logs it', async () => {
-    const r = await rig();
+    // The conversation is saved (resumable): `claude-1` is the id SessionStart reports.
+    const cfg = tempDirSync();
+    const project = path.join(cfg, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+    mkdirSync(project, { recursive: true });
+    writeFileSync(path.join(project, 'claude-1.jsonl'), '');
+    const r = await rig({ env: { CLAUDE_CONFIG_DIR: cfg } });
     await start(r.session);
     await startAgent(r, 'ag1');
     await r.session.setEffort('medium', { source });

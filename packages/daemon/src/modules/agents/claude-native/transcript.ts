@@ -1,4 +1,6 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import path from 'node:path';
 import { CLAUDE_MODEL_ALIASES } from '@aieditor/shared';
 
 /**
@@ -59,6 +61,22 @@ export function modelAlias(id: string): string {
 /** True for prompts Claude Code injects itself (background task completion), not the user's. */
 export function isSyntheticPrompt(prompt: string): boolean {
   return prompt.trimStart().startsWith('<task-notification>');
+}
+
+/**
+ * Does Claude have a saved conversation `id`? It writes `<config>/projects/<cwd, non-alphanumerics
+ * as ->/<id>.jsonl` only once the first prompt is submitted, and `--resume` of an id without one exits 1.
+ * Long paths get a shortened folder name, so every project folder is searched as a fallback.
+ */
+export function hasTranscript(configDir: string, cwd: string, id: string): boolean {
+  const projects = path.join(configDir, 'projects');
+  const file = `${id}.jsonl`;
+  if (existsSync(path.join(projects, cwd.replace(/[^a-zA-Z0-9]/g, '-'), file))) return true;
+  try {
+    return readdirSync(projects).some((dir) => existsSync(path.join(projects, dir, file)));
+  } catch {
+    return false;
+  }
 }
 
 const MAX_CHUNK = 8 * 1024 * 1024;
