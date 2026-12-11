@@ -1,7 +1,7 @@
-import { APP_NAME, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import { APP_NAME, type ApprovalMode, type BackendId, PROVIDERS, type ProviderId } from '@aieditor/shared';
 import { providerStatus } from './providerStatus.ts';
 
-/* The agent · model · effort picked by hand for new sessions, kept per provider in localStorage. */
+/* The agent · model · effort · permission mode picked by hand for new sessions, kept per provider in localStorage. */
 const PICK_KEY = `${APP_NAME}.agentPick`;
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 
@@ -13,6 +13,8 @@ type Pick = {
   efforts?: Record<string, string>;
   /** Backend chosen by hand under Advanced. */
   backend?: BackendId;
+  /** Last permission mode picked for this provider. */
+  mode?: ApprovalMode;
 };
 type Stored = { provider?: ProviderId; picks: Partial<Record<ProviderId, Pick>> };
 
@@ -43,7 +45,7 @@ export function lastPick(): { provider?: ProviderId; model?: string; effort?: st
   return { provider: s.provider, ...pick, ...(model ? { model } : {}) };
 }
 
-/** The last model · effort picked for one provider. */
+/** The last model · effort · permission mode picked for one provider. */
 export function lastPickFor(provider: ProviderId): Pick {
   return readPicks().picks[provider] ?? {};
 }
@@ -56,6 +58,16 @@ export function rememberPick(provider: ProviderId, model: string | undefined, ef
     const next: Pick = { ...prev, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
     if (model && effort) next.efforts = { ...prev.efforts, [model]: effort };
     localStorage.setItem(PICK_KEY, JSON.stringify({ provider, picks: { ...s.picks, [provider]: next } }));
+  } catch {}
+}
+
+/** Remember a manual permission-mode pick without changing the provider or model defaults. */
+export function rememberMode(provider: ProviderId, mode: ApprovalMode) {
+  try {
+    const s = readPicks();
+    const prev = s.picks[provider] ?? {};
+    const next: Pick = { ...prev, mode };
+    localStorage.setItem(PICK_KEY, JSON.stringify({ ...s, picks: { ...s.picks, [provider]: next } }));
   } catch {}
 }
 

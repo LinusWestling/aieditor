@@ -12,6 +12,7 @@ import { Dot } from '../../../design/Dot.tsx';
 import { usePref } from '../../../design/hooks/usePref.ts';
 import { Avatar, Icon } from '../../../design/Icon.tsx';
 import { Empty } from '../../../design/layout.tsx';
+import { rememberMode } from '../../../domains/agents/picks.ts';
 import { NativeAsk, useAttention } from '../../../domains/sessions/components/NativeAttention.tsx';
 import { usePermissions, useSessionActions, useTranscript } from '../../../domains/sessions/data.ts';
 import { failedPrompt, stateDot, toolCalls, worktreeLabel } from '../../../domains/sessions/logic.ts';
@@ -63,7 +64,7 @@ export function NativeSessionView({
   const stop = () => void actions.cancel();
   const setMode = async (m: ApprovalMode, confirmYolo = false) => {
     if (m === 'yolo' && !confirmYolo) return setYoloAsk(true);
-    await actions.setMode(m, { confirmYolo });
+    if (await actions.setMode(m, { confirmYolo })) rememberMode(s.provider, m);
   };
   const children = useMemo(() => sessions.filter((x) => x.parentId === s.id), [sessions, s.id]);
   const perms = usePermissions(

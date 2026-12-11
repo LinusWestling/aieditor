@@ -8,8 +8,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import type { useAgentList } from '../../domains/agents/data.ts';
-import { draftProvider, lastPickFor, rememberBackend, rememberPick } from '../../domains/agents/picks.ts';
+import {
+  draftProvider,
+  lastPickFor,
+  rememberBackend,
+  rememberMode,
+  rememberPick,
+} from '../../domains/agents/picks.ts';
 import { providerStatus } from '../../domains/agents/providerStatus.ts';
+import { resolveDraftMode } from '../../domains/sessions/logic.ts';
 import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { AgentPicker, EffortControl } from './AgentPicker.tsx';
@@ -81,13 +88,18 @@ export function DraftChat({
   const effort = clampEffort(wanted, info?.efforts, info?.defaultEffort);
   useEffect(() => onProvider(provider), [provider, onProvider]);
   const def = useDefaultMode(info?.backend);
-  const [picked, setPicked] = useState<ApprovalMode | null>(null);
+  const [picked, setPicked] = useState<{ provider: ProviderId; mode: ApprovalMode } | null>(null);
+  const mode = resolveDraftMode(
+    picked?.provider === provider ? picked.mode : null,
+    last.mode,
+    def,
+    info?.modes,
+  );
+  const chooseMode = (m: ApprovalMode) => {
+    setPicked({ provider, mode: m });
+    rememberMode(provider, m);
+  };
   const modeRow = (m: ApprovalMode) => info?.modes.find((r) => r.mode === m);
-  // A mode this backend lacks falls back to Accept edits.
-  const mode: ApprovalMode = (() => {
-    const m = picked ?? def;
-    return modeRow(m)?.native === null ? 'accept-edits' : m;
-  })();
   const [yoloAsk, setYoloAsk] = useState(false);
   const [wt, setWt] = useState<boolean | null>(null);
   const folder = repo?.kind === 'folder';
@@ -198,7 +210,7 @@ export function DraftChat({
           }
           onText={onText}
           {...(onDiscard ? { onEscapeEmpty: onDiscard } : {})}
-          onMode={(m) => (m === 'yolo' ? setYoloAsk(true) : setPicked(m))}
+          onMode={(m) => (m === 'yolo' ? setYoloAsk(true) : chooseMode(m))}
           onSend={send}
         />
       </div>
@@ -210,7 +222,7 @@ export function DraftChat({
           onCancel={() => setYoloAsk(false)}
           onConfirm={() => {
             setYoloAsk(false);
-            setPicked('yolo');
+            chooseMode('yolo');
           }}
         />
       )}

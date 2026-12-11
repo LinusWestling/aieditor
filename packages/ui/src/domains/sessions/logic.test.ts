@@ -1,6 +1,7 @@
 import type {
   ChatItem,
   FileChange,
+  ModeMapping,
   PermissionRequest,
   SessionSummary,
   ToolCall,
@@ -14,6 +15,7 @@ import {
   MODE_ORDER,
   MODES,
   permissionActions,
+  resolveDraftMode,
   sessionChangedFiles,
   stateDot,
   toolCalls,
@@ -78,6 +80,28 @@ describe('MODES', () => {
   it('has one entry per mode in display order', () => {
     expect(MODE_ORDER).toEqual(Object.keys(MODES));
     expect(MODES.plan.short).toBe('Plan');
+  });
+});
+
+describe('resolveDraftMode', () => {
+  const modes: ModeMapping[] = [
+    { mode: 'ask', native: 'default' },
+    { mode: 'accept-edits', native: 'acceptEdits' },
+    { mode: 'plan', native: null },
+    { mode: 'yolo', native: 'bypassPermissions' },
+  ];
+
+  it('uses the remembered provider mode instead of the configured default', () => {
+    expect(resolveDraftMode(null, 'yolo', 'accept-edits', modes)).toBe('yolo');
+  });
+
+  it('keeps an explicit pick ahead of the remembered and configured modes', () => {
+    expect(resolveDraftMode('ask', 'yolo', 'accept-edits', modes)).toBe('ask');
+  });
+
+  it('falls back when the remembered or configured mode is unavailable', () => {
+    expect(resolveDraftMode(null, 'plan', 'yolo', modes)).toBe('yolo');
+    expect(resolveDraftMode(null, undefined, 'plan', modes)).toBe('accept-edits');
   });
 });
 

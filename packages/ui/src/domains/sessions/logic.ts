@@ -1,10 +1,12 @@
-import type {
-  ApprovalMode,
-  ChatItem,
-  PermissionRequest,
-  SessionState,
-  SessionSummary,
-  ToolCall,
+import {
+  type ApprovalMode,
+  type ChatItem,
+  DEFAULT_APPROVAL_MODE,
+  type ModeMapping,
+  type PermissionRequest,
+  type SessionState,
+  type SessionSummary,
+  type ToolCall,
 } from '@aieditor/shared';
 
 /** Pure sessions-domain logic shared by the desktop agent tab and the phone. No React, no I/O. */
@@ -66,6 +68,18 @@ export const MODES: Record<ApprovalMode, ModeInfo> = {
   yolo: { icon: 'bolt', label: 'Yolo', desc: 'No prompts at all: edits, commands, network', short: 'Yolo' },
 };
 export const MODE_ORDER: ApprovalMode[] = ['ask', 'accept-edits', 'plan', 'yolo'];
+
+/** A draft's explicit pick, else its provider's remembered pick, else Settings; unavailable modes fall through. */
+export function resolveDraftMode(
+  picked: ApprovalMode | null,
+  remembered: ApprovalMode | undefined,
+  configured: ApprovalMode,
+  modes: ModeMapping[] | undefined,
+): ApprovalMode {
+  const supported = (m: ApprovalMode | null | undefined): m is ApprovalMode =>
+    m !== null && m !== undefined && modes?.find((row) => row.mode === m)?.native !== null;
+  return [picked, remembered, configured, DEFAULT_APPROVAL_MODE].find(supported) ?? DEFAULT_APPROVAL_MODE;
+}
 
 /* ---------------- where a session works ---------------- */
 

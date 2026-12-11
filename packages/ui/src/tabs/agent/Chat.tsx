@@ -16,6 +16,7 @@ import { Icon } from '../../design/Icon.tsx';
 import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
 import { useModels } from '../../domains/agents/data.ts';
+import { rememberMode } from '../../domains/agents/picks.ts';
 import { SpawnCards } from '../../domains/sessions/components/SpawnCard.tsx';
 import { useSessionActions, useSpawnRequests, useTranscript } from '../../domains/sessions/data.ts';
 import {
@@ -111,7 +112,7 @@ export function Chat({
       return;
     }
     setModePending(true);
-    await actions.setMode(m, { confirmYolo });
+    if (await actions.setMode(m, { confirmYolo })) rememberMode(s.provider, m);
     setModePending(false);
   };
   const send = async (text: string, images?: ComposerImage[]) => {
