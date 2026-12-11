@@ -22,8 +22,8 @@ import { tempDir } from './support/tmp.ts';
 const FIXTURE = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
 const log = createLogger('test', true);
 
-async function setup(env: Record<string, string> = {}) {
-  const dataDir = await tempDir();
+async function setup(env: Record<string, string> = {}, existingDataDir?: string) {
+  const dataDir = existingDataDir ?? (await tempDir());
   const bus = new EventBus();
   const events: Array<{ topic: EventTopic; data: unknown }> = [];
   bus.onAny((topic, data) => events.push({ topic, data }));
@@ -80,8 +80,8 @@ describe('ACP sessions against the fixture agent', () => {
   });
   afterAll(() => repo.cleanup());
 
-  const make = async (env: Record<string, string> = {}) => {
-    const s = await setup(env);
+  const make = async (env: Record<string, string> = {}, dataDir?: string) => {
+    const s = await setup(env, dataDir);
     regs.push(s.reg);
     return s;
   };
@@ -398,6 +398,63 @@ describe('ACP sessions against the fixture agent', () => {
     await reg2.load();
     expect(reg2.get(s.id)).toMatchObject({ state: 'stopped', statusLine: 'app closed' });
     expect(texts(reg2.items(s.id))).toContain('agent:Hello (workspace-write)');
+  });
+
+  it.each(['resume', 'load'])(
+    'opens a restarted Codex thread on the saved model via session/%s',
+    async (method) => {
+      const defaults = {
+        CODEX_CONFIG: JSON.stringify({ model: 'gpt-6.1-sol', model_provider: 'fixture' }),
+        FIXTURE_MODELS: 'gpt-6.1-sol,gpt-6.2-sol',
+      };
+      const { reg, dataDir } = await make(defaults);
+      const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex' });
+      await waitIdle(reg, s.id);
+      await reg.setModel(s.id, 'gpt-6.2-sol');
+      await reg.stopAll();
+
+      const { reg: restarted, events } = await make(
+        { ...defaults, ...(method === 'load' ? { FIXTURE_LOAD_ONLY: '1' } : {}) },
+        dataDir,
+      );
+      expect(restarted.get(s.id)?.model).toBe('gpt-6.2-sol');
+      await restarted.retry(s.id);
+      expect(restarted.get(s.id)).toMatchObject({ state: 'idle', model: 'gpt-6.2-sol' });
+      if (method === 'resume') {
+        expect(texts(restarted.items(s.id))).toContain(
+          'agent:resume opened with gpt-6.2-sol (provider: fixture)',
+        );
+      }
+      const updates = events.filter((e) => e.topic === 'session.updated').map((e) => e.data);
+      expect(updates).not.toContainEqual(expect.objectContaining({ model: 'gpt-6.1-sol' }));
+      expect(texts(restarted.items(s.id))).not.toContain('agent:old answer');
+
+      await restarted.prompt(s.id, 'continue', 'desktop');
+      await waitIdle(restarted, s.id);
+      expect(texts(restarted.items(s.id))).toContainEqual(
+        expect.stringContaining('Hello (workspace-write) on gpt-6.2-sol'),
+      );
+    },
+  );
+
+  it('retains the configured Codex fallback when the saved model is no longer available', async () => {
+    const { reg, dataDir } = await make({ FIXTURE_MODELS: 'gpt-6.1-sol,gpt-6.2-sol' });
+    const s = await reg.create({ repoId: 'r', cwd: repo.dir, provider: 'codex', model: 'gpt-6.2-sol' });
+    await waitIdle(reg, s.id);
+    await reg.stopAll();
+
+    const { reg: restarted } = await make({ FIXTURE_MODELS: 'gpt-6.1-sol' }, dataDir);
+    await restarted.retry(s.id);
+    expect(restarted.get(s.id)).toMatchObject({ state: 'idle', model: 'gpt-6.1-sol' });
+    expect(texts(restarted.items(s.id))).toContain(
+      'system:Could not switch to model "gpt-6.2-sol": unknown model. It runs on gpt-6.1-sol.',
+    );
+    expect(texts(restarted.items(s.id))).toContain(
+      'agent:resume opened with gpt-6.1-sol (provider: undefined)',
+    );
+    expect(texts(restarted.items(s.id))).not.toContainEqual(
+      expect.stringContaining('resume opened with gpt-6.2-sol'),
+    );
   });
 
   it('hub delivery records an untrusted item and prompts with the fixed envelope', async () => {

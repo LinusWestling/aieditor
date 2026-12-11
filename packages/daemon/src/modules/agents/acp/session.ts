@@ -43,6 +43,8 @@ interface RateMeta {
   maxAttempts?: number;
 }
 
+export class UnavailableResumeModel extends Error {}
+
 export class AcpSession implements BackendSession {
   #backend: AcpBackend;
   #proc: AgentProcess;
@@ -96,7 +98,7 @@ export class AcpSession implements BackendSession {
     return this.#config.modes;
   }
 
-  async open(initParams: object, timeoutMs: number): Promise<void> {
+  async open(initParams: object, timeoutMs: number, resumeModel?: string): Promise<void> {
     const peer = this.#proc.peer;
     peer.onNotification((m, p) => this.#onNotification(m, p));
     peer.onRequest((m, p) => this.#onRequest(m, p));
@@ -129,11 +131,16 @@ export class AcpSession implements BackendSession {
       this.#acpId = resumeId;
       this.#root = this.#transcript(resumeId, this.#opts.sessionId, this.#sink);
       const params = { sessionId: resumeId, cwd: this.#opts.cwd, mcpServers };
+      // Keep updates from a tentative open until we know this process can use the configured model.
+      const updates: Array<[string, unknown]> = [];
+      if (resumeModel) {
+        peer.onNotification((method, params) => {
+          if (method !== 'session/update' || this.#byAcp.has(resumeId)) updates.push([method, params]);
+        });
+      }
       if (this.#opts.replayHistory && caps?.loadSession) {
         this.#replaying = true;
         setup = await peer.request<AcpSessionSetup>('session/load', params);
-        this.#root.endTurn();
-        this.#replaying = false;
       } else if (caps?.sessionCapabilities?.resume) {
         setup = await peer.request<AcpSessionSetup>('session/resume', params);
       } else if (caps?.loadSession) {
@@ -143,10 +150,23 @@ export class AcpSession implements BackendSession {
         this.#byAcp.delete(resumeId);
         setup = await peer.request<AcpSessionSetup>('session/load', params);
         this.#byAcp.set(resumeId, mute);
-        this.#replaying = false;
       } else {
         throw new RpcFailure('unsupported', 'this CLI cannot resume sessions');
       }
+      peer.onNotification((m, p) => this.#onNotification(m, p));
+      // Codex includes the configured current model in its select options even if unavailable.
+      // Its legacy list contains only catalog entries, with the reasoning effort in brackets.
+      const catalog = setup.models?.availableModels;
+      if (
+        resumeModel &&
+        catalog &&
+        !catalog.some(({ modelId }) => modelId === resumeModel || modelId.startsWith(`${resumeModel}[`))
+      ) {
+        throw new UnavailableResumeModel();
+      }
+      for (const [method, params] of updates) this.#onNotification(method, params);
+      if (this.#opts.replayHistory && caps?.loadSession) this.#root.endTurn();
+      this.#replaying = false;
     } else {
       setup = await peer.request<AcpSessionSetup>('session/new', { cwd: this.#opts.cwd, mcpServers });
       if (!setup.sessionId) throw new Error('agent returned no sessionId');

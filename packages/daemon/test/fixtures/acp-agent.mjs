@@ -13,6 +13,38 @@ const askFree = new Set(
   (process.env.FIXTURE_ASK_FREE ?? 'agent-full-access,bypassPermissions,yolo').split(','),
 );
 let mode = process.env.INITIAL_AGENT_MODE ?? modes[0];
+const codexConfig = JSON.parse(process.env.CODEX_CONFIG || '{}');
+const availableModels = process.env.FIXTURE_MODELS?.split(',');
+let model = codexConfig.model ?? availableModels?.[0];
+const modelSetup = () =>
+  availableModels
+    ? {
+        // Codex includes the configured model in the select, even if its model catalog omits it.
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            type: 'select',
+            currentValue: model,
+            options: [...new Set([model, ...availableModels])].map((value) => ({ value })),
+          },
+        ],
+        models: {
+          currentModelId: `${model}[medium]`,
+          availableModels: availableModels.map((id) => ({ modelId: `${id}[medium]` })),
+        },
+      }
+    : {};
+function resumeModel(sessionId, method) {
+  if (!availableModels) return;
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: {
+      type: 'text',
+      text: `${method} opened with ${model} (provider: ${codexConfig.model_provider})`,
+    },
+  });
+}
 let cwd = process.cwd();
 let sid = null;
 let cancelled = false;
@@ -161,7 +193,7 @@ async function prompt(params) {
     return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
   }
   update(s, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } });
-  for (const w of ['Hel', 'lo ', `(${mode})`])
+  for (const w of ['Hel', 'lo ', `(${mode})`, ...(model ? [` on ${model}`] : [])])
     update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: w } });
   update(s, { sessionUpdate: 'usage_update', used: 1000, size: 200000 });
   return { stopReason: 'end_turn' };
@@ -173,7 +205,7 @@ const handlers = {
     ...(process.env.FIXTURE_STEERING ? { _meta: { steering: { supported: true } } } : {}),
     agentCapabilities: {
       loadSession: true,
-      sessionCapabilities: { list: {}, resume: {}, close: {} },
+      sessionCapabilities: { list: {}, close: {}, ...(process.env.FIXTURE_LOAD_ONLY ? {} : { resume: {} }) },
       auth: { status: {} },
     },
     authMethods: [{ id: 'login', name: 'Log in', type: 'terminal', args: ['--login'] }],
@@ -189,20 +221,33 @@ const handlers = {
     sid = `sess-${Date.now()}`;
     return {
       sessionId: sid,
+      ...modelSetup(),
       modes: { currentModeId: mode, availableModes: modes.map((id) => ({ id, name: id })) },
     };
   },
   'session/resume': (p) => {
     cwd = p.cwd;
     sid = p.sessionId;
-    return { modes: { currentModeId: mode, availableModes: modes.map((id) => ({ id, name: id })) } };
+    resumeModel(sid, 'resume');
+    return {
+      ...modelSetup(),
+      modes: { currentModeId: mode, availableModes: modes.map((id) => ({ id, name: id })) },
+    };
   },
   'session/load': (p) => {
     cwd = p.cwd;
     sid = p.sessionId;
     update(sid, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } });
     update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old answer' } });
-    return {};
+    resumeModel(sid, 'load');
+    return modelSetup();
+  },
+  'session/set_config_option': ({ configId, value }) => {
+    if (configId !== 'model' || !availableModels?.includes(value)) {
+      throw { code: -32602, message: 'unknown model' };
+    }
+    model = value;
+    return { configOptions: modelSetup().configOptions };
   },
   'session/list': () => ({
     sessions: [{ sessionId: 'past-1', cwd, title: 'Earlier work', updatedAt: '2026-12-01T10:00:00Z' }],
