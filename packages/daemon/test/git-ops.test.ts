@@ -100,6 +100,14 @@ describe('diff modes', () => {
     r.git('commit', '-qm', 'second');
     const vsBase = await ops.diffFiles(r.ref, { base: 'main' });
     expect(vsBase.map((f) => f.path).sort()).toEqual(['a.txt', 'new.txt']);
+    // Work not added yet (an agent's new file) is part of what the branch changed since its base.
+    await r.write('fresh.txt', 'new work\n');
+    const withFresh = await ops.diffFiles(r.ref, { base: 'main' });
+    expect(withFresh.map((f) => [f.path, f.status]).sort()).toEqual([
+      ['a.txt', 'modified'],
+      ['fresh.txt', 'untracked'],
+      ['new.txt', 'added'],
+    ]);
 
     const commit = await ops.diffFiles(r.ref, { commit: 'HEAD' });
     expect(commit.map((f) => f.path).sort()).toEqual(['a.txt', 'new.txt']);

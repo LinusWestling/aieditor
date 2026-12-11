@@ -1,7 +1,7 @@
 import type { GitFileState, GitStatusEntry } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
 import { changedFiles } from './changes.ts';
-import { keepSelection, type ReviewItem, requested, stageStep, step } from './selection.ts';
+import { keepSelection, openStep, type ReviewItem, requested, stageStep, step } from './selection.ts';
 
 const entry = (path: string, index: GitFileState, worktree: GitFileState): GitStatusEntry =>
   ({ path, index, worktree }) as GitStatusEntry;
@@ -90,5 +90,17 @@ describe('requested', () => {
       side: 'staged',
     });
     expect(requested({ paths: ['nope.ts'], side: 'staged' }, byPath)).toBeNull();
+  });
+});
+
+describe('openStep', () => {
+  const want = { repoId: 'wt1', branch: 'wt/feature', base: 'main' };
+  it('compares with the base only once the requested repo and branch are shown', () => {
+    expect(openStep(want, 'main-repo', 'main')).toBe('wait');
+    expect(openStep(want, 'wt1', null)).toBe('wait');
+    expect(openStep(want, 'wt1', 'wt/feature')).toBe('base');
+  });
+  it('treats a files request as files, whatever repo is shown', () => {
+    expect(openStep({ paths: ['a.ts'], side: 'unstaged' }, undefined, null)).toBe('files');
   });
 });
