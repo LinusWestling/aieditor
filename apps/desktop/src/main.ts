@@ -42,7 +42,7 @@ let daemonStopRequested = false;
 const updater = createUpdater(
   (e: UpdateEvent) => send('desktop:update', e),
   async () => {
-    confirmQuit(); // the UI already showed its prompt; the installer restart must not be intercepted
+    confirmQuit(); // the user asked for this restart; it must not be intercepted
     await requestDaemonShutdown();
     daemonStopped = true;
   },
