@@ -2,6 +2,7 @@
   "name": "aieditor-workspace",
   "private": true,
   "version": "0.0.0",
+  "license": "FSL-1.1-ALv2",
   "repository": "github:LinusWestling/cadre",
   "type": "module",
   "workspaces": [

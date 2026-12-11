@@ -7,7 +7,7 @@ There are two ways to run it:
 - **Install a release** (simplest, updates itself): [Windows](#install-on-windows) · [macOS](#install-on-macos) · [Linux](#install-on-linux)
 - **[Run from source](#run-from-source)**: clone this repository and build the app on your own computer.
 
-Then: [Before you start](#before-you-start) · [First run](#first-run) · [Updating](#updating) · [Develop](#develop)
+Then: [Before you start](#before-you-start) · [First run](#first-run) · [Updating](#updating) · [Develop](#develop) · [License](#license)
 
 ## Install on Windows
 
@@ -109,3 +109,13 @@ Contributing: `main` is protected. Changes come in through a pull request that n
 Versions and releases: the version is the latest `vX.Y.Z` git tag (between tags a checkout shows e.g. `0.1.1-3-gabc1234`); the `version` fields in package.json are unused placeholders. Every merge to `main` tags the next patch version and builds the installers in GitHub Actions (`.github/workflows/version.yml`, `release.yml`). Put `Version: X.Y.Z` in a PR description to release a different version.
 
 Packaging by hand: `npm run package:win` (NSIS installer), `package:mac`, `package:linux`, `package:win:store` (Microsoft Store), `package:dir` (unpacked app, what `npm run app` uses).
+
+## License
+
+Cadre is licensed under the [Functional Source License 1.1, Apache 2.0 future license](LICENSE.md) (`FSL-1.1-ALv2`).
+
+- **You may** use it, clone it, build it, change it and share your changes, for yourself or at work. That covers your company's internal use, education, research and consulting for clients who use it.
+- **You may not** offer it, or something built from it, as a commercial product or service that competes with Cadre.
+- **Two years after each version is released**, that version is also available under the Apache License 2.0, with no restrictions on competing use.
+
+The name "Cadre" and its logo are not covered by the license.
