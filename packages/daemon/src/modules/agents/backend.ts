@@ -18,8 +18,6 @@ import type {
  * ACP (agents/acp, W2) and Claude native PTY + hooks (agents/claude-native, W3).
  * The registry owns ids, persistence, events and the approval queue; a backend only
  * translates between one CLI and these callbacks. No backend runs an agent loop of its own.
- *
- * Contract owner: W2. Changes are announced to W3 and W4 in docs/archive/handover/W2.md.
  */
 export interface AgentBackend {
   readonly id: BackendId;

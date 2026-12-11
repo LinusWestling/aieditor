@@ -210,7 +210,7 @@ html[data-theme=light] .ln .kw{color:#7a3bd6}html[data-theme=light] .ln .str{col
 .split>div{min-width:0}
 .split>div+div{border-left:1px solid var(--line)}
 
-/* ---------- status bar (docs/ui-rework/wireframe-statusbar-v2.html) ---------- */
+/* ---------- status bar ---------- */
 html[data-theme=dark]{--us-bg:#0b0e12}html[data-theme=light]{--us-bg:#fff}
 .sb-wrap{position:relative;flex:none;container:sb/inline-size;min-width:0;margin:0 var(--s4)}
 .sb{display:flex;align-items:center;gap:var(--s5);height:40px;padding:0 var(--s2) 0 14px;border-radius:12px;background:var(--us-bg);background-image:var(--glass);border:1px solid var(--line-2);font-size:var(--t-sm);white-space:nowrap;position:relative;min-width:0}

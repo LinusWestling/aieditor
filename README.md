@@ -69,7 +69,7 @@ npm run qa:serve   # seeded demo repo with mock agents, for clicking through the
 
 Layout: `packages/shared` (API types, `APP_NAME`), `packages/daemon` (Node service), `packages/ui` (React), `apps/desktop` (Electron). The product name lives only in `packages/shared/src/app.ts`.
 
-Docs: `docs/` holds the brief, architecture, decisions (D1…), research notes and the current UI designs (`docs/ui-rework/`, open the `.html` wireframes in the app's Preview tab). `docs/archive/` (handovers and screenshots from the first build phases) stays on disk only and is git-ignored.
+Docs: `docs/` holds the architecture, the decisions (D1…) and background research notes. Screenshots and wireframes are not kept in the repo.
 
 Working on aieditor in aieditor: open this folder (the one with `package.json`) as the repository, not its parent, so agents see the git history.
 

@@ -51,7 +51,7 @@ interface Props {
 }
 
 /**
- * The status bar above the composer (docs/ui-rework/wireframe-statusbar-v2.html): what the agent is doing on the
+ * The status bar above the composer: what the agent is doing on the
  * left; on the right the 5h and 7d windows, context and (when it is not working) the prompt cache, all as the same
  * ring + number + label. Hover or focus a meter for exact figures; click the bar for the full panel.
  */
