@@ -8,6 +8,7 @@ import {
 } from '@aieditor/shared';
 import { RpcFailure } from '../../../core/errors.ts';
 import type { Logger } from '../../../core/log.ts';
+import { claudeConfigDir } from '../../../core/paths.ts';
 import { type Pty, ptyEnv, spawnPty, type TerminalHost } from '../../terminal/index.ts';
 import type {
   BackendSession,
@@ -32,7 +33,7 @@ import { SubagentSessions } from './subagentSessions.ts';
 import { DEFAULT_TIMING, type NativeTiming } from './timing.ts';
 import { ToolHooks } from './toolHooks.ts';
 import { OPT_ALLOW, oneLine } from './tools.ts';
-import { isSyntheticPrompt, modelAlias } from './transcript.ts';
+import { hasTranscript, isSyntheticPrompt, modelAlias } from './transcript.ts';
 
 /** `--permission-mode` per app mode (ARCHITECTURE §5). */
 export const NATIVE_MODE_FLAG: Record<ApprovalMode, string> = {
@@ -95,7 +96,8 @@ export class NativeSession implements BackendSession, HookTarget {
   readonly #tools: ToolHooks;
   readonly #subagents: SubagentSessions;
   #claudeId: string;
-  #resume: boolean;
+  /** Claude has this conversation: a prompt was submitted to it (its transcript exists from then on). */
+  #prompted = false;
   #mode: ApprovalMode;
   #pty: Pty | null = null;
   #generation = 0;
@@ -121,7 +123,6 @@ export class NativeSession implements BackendSession, HookTarget {
     this.#timing = { ...DEFAULT_TIMING, ...deps.timing };
     this.#log = deps.log;
     this.#mode = opts.mode;
-    this.#resume = Boolean(opts.resumeExternalId);
     this.#claudeId = opts.resumeExternalId ?? randomUUID();
     this.#cols = deps.cols ?? 120;
     this.#rows = deps.rows ?? 32;
@@ -226,9 +227,14 @@ export class NativeSession implements BackendSession, HookTarget {
   #args(): string[] {
     const l = this.#deps.launch;
     const files = this.#files as SessionFiles;
+    // `--resume` of a conversation Claude never saved (no prompt yet: a restart for a mode switch, or
+    // the app restarted before the first prompt went in) exits 1. Then the same id starts fresh.
+    const resume =
+      this.#prompted ||
+      hasTranscript(claudeConfigDir({ ...process.env, ...this.#opts.env }), this.#opts.cwd, this.#claudeId);
     return [
       ...l.args,
-      ...(this.#resume ? ['--resume', this.#claudeId] : ['--session-id', this.#claudeId]),
+      ...(resume ? ['--resume', this.#claudeId] : ['--session-id', this.#claudeId]),
       '--settings',
       files.settings,
       ...(files.mcp ? ['--mcp-config', files.mcp] : []),
@@ -242,11 +248,16 @@ export class NativeSession implements BackendSession, HookTarget {
   #spawn(): void {
     const gen = ++this.#generation;
     const l = this.#deps.launch;
-    const env = {
+    const env: Record<string, string> = {
       ...ptyEnv({ ...process.env, ...this.#opts.env }),
       ...(l.env ?? {}),
       [HOOK_TOKEN_ENV]: this.token,
     };
+    // The gate tells the input box's placeholder from a draft only by its dim attribute: without
+    // colour (NO_COLOR leaks in when the app is started from an agent's shell) every first prompt is
+    // refused as "unsent draft".
+    delete env.NO_COLOR;
+    if (env.FORCE_COLOR === '0') delete env.FORCE_COLOR;
     const pty = (this.#deps.spawn ?? spawnPty)({
       command: l.command,
       args: this.#args(),
@@ -436,7 +447,6 @@ export class NativeSession implements BackendSession, HookTarget {
     old.kill();
     // The old process's rows (its dialogs included) must not outlive it in the gate's screen.
     this.#screen.write('\x1bc');
-    this.#resume = true;
     this.gate.ready = false;
     this.#setState('starting', statusLine);
     this.#spawn();
@@ -599,14 +609,15 @@ export class NativeSession implements BackendSession, HookTarget {
   #onSessionStart(p: HookPayload): unknown {
     const sid = str(p.session_id);
     if (sid && sid !== this.#claudeId) {
+      // `/clear` starts a new conversation: it is saved only once a prompt goes in.
       this.#claudeId = sid;
+      this.#prompted = false;
       this.#sink.externalId(sid);
     }
     const tp = str(p.transcript_path);
     if (tp) this.#transcript.follow(tp);
     this.gate.clearDialogs();
     this.gate.ready = true;
-    this.#resume = true; // any later restart continues this conversation
     this.#setState('idle', undefined);
     return {};
   }
@@ -614,6 +625,7 @@ export class NativeSession implements BackendSession, HookTarget {
   #onPrompt(p: HookPayload): unknown {
     const prompt = str(p.prompt) ?? '';
     if (this.#delivery.confirmSide(prompt)) return {};
+    this.#prompted = true;
     const tp = str(p.transcript_path);
     if (tp) this.#transcript.follow(tp);
     this.#transcript.turnStarted();
