@@ -31,9 +31,8 @@ the other files listed in `modules/README.md` as contracts (`agents/backend.ts`,
 ## Dependency direction
 - `shared` imports no workspace package. `ui` imports `shared` only. Biome `noRestrictedImports` enforces both.
 - UI: `design` ← `api` ← `domains` ← screens ← `shell/` (the shell mounts screens). Domains never import screens.
-  Screens never import each other: a piece two screens need moves into `domains/<domain>/`. One edge is kept on
-  purpose (`features/onboarding` → `features/settings/remoteSlot.tsx`, the build-time slot for the optional remote
-  UI; see `scripts/boundaries-allowlist.json`); don't add new ones. `design/` imports only React, `react-dom` and
+  Screens never import each other: a piece two screens need moves into `domains/<domain>/`. The allowlist
+  (`scripts/boundaries-allowlist.json`) is empty; keep it that way. `design/` imports only React, `react-dom` and
   `@aieditor/shared` types.
 - Daemon: modules talk through `DaemonContext`, the event bus and the declared entry points. A module never imports
   another module's internals. Construction and wiring happen only in `daemon.ts` and `modules/index.ts`.

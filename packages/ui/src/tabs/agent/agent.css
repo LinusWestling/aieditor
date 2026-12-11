@@ -1546,15 +1546,34 @@ button.sx {
 .ag-draft-hero {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  padding: var(--s4);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* safe: a tall checklist scrolls instead of being cut off at the top */
+  justify-content: safe center;
   gap: 6px;
 }
 .ag-draft-h {
   font-size: 17px;
   font-weight: 600;
+}
+/* Example first tasks under the heading: a click fills the composer. */
+.ag-starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  max-width: 560px;
+}
+.ag-starters .chip {
+  cursor: pointer;
+}
+.ag-starters .chip:hover {
+  border-color: var(--ac);
+  color: var(--text);
 }
 .ag-draft-cmp {
   width: min(760px, 100%);
@@ -1709,6 +1728,31 @@ button.sx {
 .sx-count.act {
   background: var(--run-soft);
   color: var(--run-text);
+}
+
+/* The way back to Getting started (D42), under the session list. */
+.sx-gs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--t-sm);
+  cursor: pointer;
+  text-align: left;
+}
+.sx-gs:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sx-gs:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: -2px;
 }
 
 /* All repositories: one outlined box per repository holding its heading (with a + for a new session there)

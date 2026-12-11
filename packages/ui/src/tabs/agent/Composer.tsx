@@ -52,6 +52,8 @@ function readImage(f: File): Promise<ComposerImage> {
 
 export interface ComposerHandle {
   focus: (placeholder?: string) => void;
+  /** Replace the text (an example task), caret at the end. */
+  fill: (text: string) => void;
 }
 
 /**
@@ -188,6 +190,7 @@ export const Composer = forwardRef<
       if (placeholder) setPh(placeholder);
       ta.current?.focus();
     },
+    fill: (t) => edit({ text: t, caret: t.length }),
   }));
   // The chip layer lies exactly under the textarea's text: same box, same scroll.
   const syncMirror = () => {

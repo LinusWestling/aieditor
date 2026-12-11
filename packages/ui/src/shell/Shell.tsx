@@ -46,6 +46,17 @@ function useFirstRun(): { show: boolean; done: () => void } {
   };
 }
 
+/** Getting started (D42): the Code review and Preview steps count once their tab has been opened. */
+function useChecklistVisits(tab: string): void {
+  const { settings, patch } = useSettings();
+  const c = settings?.checklist;
+  useEffect(() => {
+    if (!c || c.dismissed) return;
+    if (tab === 'review' && !c.reviewed) void patch({ checklist: { reviewed: true } });
+    if (tab === 'preview' && !c.previewed) void patch({ checklist: { previewed: true } });
+  }, [tab, c, patch]);
+}
+
 /** App frame: top bar + the active tab's body (or settings), plus the shell's overlays. */
 export function Shell() {
   const { api, conn, repo, restoring, tab, toastMsg } = useApp();
@@ -53,6 +64,7 @@ export function Shell() {
   const statusRpc = useRpc('git.status', repo && repo.kind === 'repo' ? { repoId: repo.id } : null);
   const [status, setStatus] = useState<GitStatus | undefined>();
   const firstRun = useFirstRun();
+  useChecklistVisits(api.role === 'desktop' ? tab : '');
   useEffect(() => setStatus(statusRpc.data), [statusRpc.data]);
   useEvent('git.changed', (s) => s.repoId === repo?.id && setStatus(s));
   useGlobalShortcuts();

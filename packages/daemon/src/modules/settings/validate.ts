@@ -43,6 +43,7 @@ const hostname = z.string().min(1).max(253);
 /** Full value of each key, as stored. */
 const FULL = {
   onboarded: z.boolean(),
+  checklist: z.object({ dismissed: z.boolean(), reviewed: z.boolean(), previewed: z.boolean() }).strict(),
   theme: z.enum(['system', 'dark', 'light']),
   defaultMode: mode,
   perProviderMode: z.object(shape(PROVIDER_IDS, mode)).partial().strict(),
@@ -77,7 +78,7 @@ function shape<K extends string, T extends z.ZodType>(keys: readonly K[], value:
 }
 
 /** Keys of nested records: a patch deep-merges them one level and `null` deletes an entry. */
-const NESTED = ['backends', 'perProviderMode', 'hub', 'remote'] as const;
+const NESTED = ['backends', 'perProviderMode', 'hub', 'remote', 'checklist'] as const;
 type Nested = (typeof NESTED)[number];
 const isNested = (k: string): k is Nested => (NESTED as readonly string[]).includes(k);
 
@@ -99,6 +100,7 @@ const PATCH_NESTED: Record<Nested, z.ZodType> = {
     .object({ provider: FULL.remote.shape.provider, hostname: hostname.nullable() })
     .partial()
     .strict(),
+  checklist: FULL.checklist.partial().strict(),
 };
 
 export const SETTING_KEYS = Object.keys(FULL) as Array<keyof Settings>;
@@ -112,7 +114,7 @@ function describe(key: string, err: z.ZodError): string {
 
 /**
  * Validate a patch against `current` and return the next settings. Unknown keys and invalid values throw
- * `bad_request` naming the key. Top-level keys replace, except backends/perProviderMode/hub/remote which
+ * `bad_request` naming the key. Top-level keys replace, except backends/perProviderMode/hub/remote/checklist which
  * merge one level (a `null` entry in backends/perProviderMode, or `remote.hostname`, deletes it).
  */
 export function applyPatch(current: Settings, patch: Record<string, unknown>): Settings {

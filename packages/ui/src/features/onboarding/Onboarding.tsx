@@ -9,17 +9,16 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
+import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
 import { useAgentStatus } from '../../domains/agents/data.ts';
-import { useRemoteStatus } from '../../domains/remote/data.ts';
 import { useApp } from '../../state/app.tsx';
 import { desktop } from '../../state/desktop.ts';
 
-type StepProps = { onBack: () => void; onNext: () => void; onSkip: () => void };
-
-import { ConnectButtons, useConnect } from '../../domains/agents/AgentConnect.tsx';
-import { RemoteOnboardingPair, RemoteOnboardingRemote } from '../settings/remoteSlot.tsx';
-
-const STEPS = ['Repository', 'Agents', 'Remote access', 'Phone'] as const;
+/**
+ * Two steps, then straight into the app (D42): everything else (first task, review, preview, phone) is taught
+ * in place by the Getting started checklist, once there is something to show.
+ */
+const STEPS = ['Project', 'Agents'] as const;
 
 function Frame({
   step,
@@ -110,8 +109,8 @@ function RepoStep({ onNext }: { onNext: () => void }) {
   return (
     <Frame
       step={0}
-      title="Open a repository"
-      sub={`${APP_NAME} works on folders already on this computer.`}
+      title="Pick a project"
+      sub="A folder with code on this computer. Agents work on it right where it is."
       footer={
         <>
           {!path && (
@@ -143,7 +142,9 @@ function RepoStep({ onNext }: { onNext: () => void }) {
         <div className="grow">
           <b>Choose a folder…</b>
           <div className="t3 sm">
-            {picked && !found.some((f) => f.path === picked) ? picked : 'Any local Git repository'}
+            {picked && !found.some((f) => f.path === picked)
+              ? picked
+              : 'Any project folder, usually a Git repository'}
           </div>
         </div>
         <Icon name="folder" />
@@ -164,7 +165,7 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           />
         </label>
       )}
-      {found.length > 0 && <div className="cap mt-2">Found nearby</div>}
+      {found.length > 0 && <div className="cap mt-2">Projects found on this computer</div>}
       {found.map((r) => (
         <button
           type="button"
@@ -204,33 +205,36 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           {error}
         </div>
       )}
-      <div className="t3 sm">
-        Folder isn’t a repository yet? {APP_NAME} offers <span className="mono">git init</span> after asking.
-      </div>
+      {!needsInit && (
+        <div className="t3 sm">
+          Not a Git repository yet? {APP_NAME} can set one up after asking, so every change can be reviewed
+          and undone.
+        </div>
+      )}
     </Frame>
   );
 }
 
 /* ---------------- ob-agents ---------------- */
+/** How each way in is paid for, in the user's words (not the transport). */
 const BACKEND_NAME: Record<string, string> = {
-  'claude-native': 'Native · subscription',
-  'claude-acp': 'ACP · API key',
-  'codex-acp': 'ACP adapter',
-  'antigravity-acp': 'Antigravity · Google account',
-  'gemini-cli-acp': 'Gemini CLI · API key / enterprise',
-  'kimi-acp': 'ACP',
+  'claude-native': 'Claude subscription',
+  'claude-acp': 'API key',
+  'codex-acp': 'ChatGPT account',
+  'antigravity-acp': 'Google account',
+  'gemini-cli-acp': 'API key',
+  'kimi-acp': 'Kimi account',
 };
 
 function loginText(a: AgentBackendInfo): string {
   const l = a.login;
-  if (l.status === 'signed-in')
-    return `${l.plan ? `${l.plan} · ` : ''}signed in, as reported by ${PROVIDERS[a.provider].label}`;
-  if (l.status === 'expired') return 'login expired';
-  if (l.status === 'signed-out') return 'not signed in';
-  return 'sign-in status unknown';
+  if (l.status === 'signed-in') return `signed in${l.plan ? ` · ${l.plan}` : ''}`;
+  if (l.status === 'expired') return 'sign-in expired';
+  if (l.status === 'signed-out') return 'not signed in yet';
+  return 'sign-in not checked yet';
 }
 
-function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+function AgentsStep({ onBack, onNext, again }: { onBack: () => void; onNext: () => void; again?: boolean }) {
   const { agents, pending, recheck } = useAgentStatus();
   const connect = useConnect(recheck);
   const providers = Object.keys(PROVIDERS) as ProviderId[];
@@ -240,15 +244,27 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
   return (
     <Frame
       step={1}
-      title="Your coding agents"
-      sub="Found on your PATH. Use any one, or all four."
+      title="Connect your coding agents"
+      sub={`${APP_NAME} runs the coding agents you already use. One is enough to start; add more any time.`}
       footer={
         <>
-          <button type="button" className="btn lg ghost" onClick={onBack}>
-            Back
-          </button>
-          <button type="button" className="btn pri lg" onClick={onNext} data-testid="ob-continue">
-            {count > 0 ? `Continue with ${count} agent${count === 1 ? '' : 's'}` : 'Continue'}
+          {!again && (
+            <button type="button" className="btn lg ghost" onClick={onBack}>
+              Back
+            </button>
+          )}
+          {count === 0 && agents !== undefined && (
+            <span className="t3 sm" data-testid="ob-no-agent">
+              You can set one up later from Getting started
+            </span>
+          )}
+          <button
+            type="button"
+            className={`btn lg${count > 0 ? ' pri' : ''}`}
+            onClick={onNext}
+            data-testid="ob-continue"
+          >
+            {count > 0 ? `Start with ${count} agent${count === 1 ? '' : 's'}` : 'Continue without an agent'}
           </button>
         </>
       }
@@ -274,8 +290,8 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
                   {found.length
                     ? found.map((a) => `${BACKEND_NAME[a.backend]}: ${loginText(a)}`).join(' · ')
                     : agents
-                      ? 'Not found on your PATH. Install it, then re-check.'
-                      : 'Detection unavailable'}
+                      ? 'Not installed yet. Install it, then sign in.'
+                      : 'Checking…'}
                 </div>
               </div>
               {ready(p) ? (
@@ -294,63 +310,8 @@ function AgentsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
         );
       })}
       <div className="t3 sm">
-        Detection only. Each CLI keeps its own login and config; {APP_NAME} never handles subscription tokens.
+        Each agent keeps its own sign-in. {APP_NAME} never sees your password or tokens.
       </div>
-    </Frame>
-  );
-}
-
-/* ---------------- ob-remote, ob-pair (W5's RemoteOnboardingRemote and RemoteOnboardingPair) ---------------- */
-function RemoteStep({ kind, onBack, onNext, onSkip }: StepProps & { kind: 'remote' | 'pair' }) {
-  const remote = useRemoteStatus();
-  const on = remote.state === 'on';
-  const Body = kind === 'remote' ? RemoteOnboardingRemote : RemoteOnboardingPair;
-  return (
-    <Frame
-      step={kind === 'remote' ? 2 : 3}
-      title={kind === 'remote' ? 'Reach it from your phone' : 'Pair your phone'}
-      sub={
-        kind === 'remote'
-          ? `Optional. Works only while ${APP_NAME} is open on this computer.`
-          : 'Scan the code with your phone, then add the app to your home screen.'
-      }
-      footer={
-        <>
-          <button type="button" className="btn lg ghost" onClick={onBack}>
-            Back
-          </button>
-          {/* Enabling remote access is optional, so Continue always advances. */}
-          {kind === 'remote' ? (
-            // Pairing a phone needs remote access, so without it this is the last step.
-            <button
-              type="button"
-              className="btn pri lg"
-              onClick={on ? onNext : onSkip}
-              data-testid="ob-continue"
-            >
-              {on ? 'Continue' : 'Finish'}
-            </button>
-          ) : (
-            <button type="button" className="btn pri lg" onClick={onSkip} data-testid="ob-finish">
-              Finish
-            </button>
-          )}
-        </>
-      }
-    >
-      {kind === 'pair' && !on ? (
-        <div className="note-k" data-testid="ob-pair-needs-remote">
-          <Icon name="warn" size="s" />
-          Turn on remote access first. A phone can only reach this computer through Tailscale or Cloudflare.
-        </div>
-      ) : Body ? (
-        <Body onBack={onBack} onNext={onNext} onSkip={onSkip} />
-      ) : (
-        <div className="note-k">
-          <Icon name="warn" size="s" />
-          Remote access is set up by its own module, which is not part of this build. You can skip this step.
-        </div>
-      )}
     </Frame>
   );
 }
@@ -364,12 +325,8 @@ export function Onboarding({ onDone, again }: { onDone: () => void; again?: bool
   const body =
     step === 0 ? (
       <RepoStep onNext={() => setStep(1)} />
-    ) : step === 1 ? (
-      <AgentsStep onBack={() => setStep(0)} onNext={() => setStep(2)} />
-    ) : step === 2 ? (
-      <RemoteStep kind="remote" onBack={() => setStep(1)} onNext={() => setStep(3)} onSkip={onDone} />
     ) : (
-      <RemoteStep kind="pair" onBack={() => setStep(2)} onNext={onDone} onSkip={onDone} />
+      <AgentsStep onBack={() => setStep(0)} onNext={onDone} again={again} />
     );
   if (!again) return body;
   return (

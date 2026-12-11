@@ -226,6 +226,11 @@ export interface AgentBackendSettings {
 export interface Settings {
   /** false until the first-run flow (ob-*) has been finished or skipped. */
   onboarded: boolean;
+  /**
+   * The in-app "Getting started" checklist (D42): hidden for good once dismissed. `reviewed`/`previewed` record
+   * the two steps only a visit shows; the others are read from live state.
+   */
+  checklist: { dismissed: boolean; reviewed: boolean; previewed: boolean };
   theme: ThemePref;
   /** App default approval mode (D34). */
   defaultMode: ApprovalMode;

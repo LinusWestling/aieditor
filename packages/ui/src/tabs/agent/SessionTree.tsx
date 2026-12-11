@@ -7,6 +7,7 @@ import { readPref, writePref } from '../../design/hooks/usePref.ts';
 import { Icon } from '../../design/Icon.tsx';
 import { Menu, type MenuItem } from '../../design/Popover.tsx';
 import { ProviderDot } from '../../design/ProviderDot.tsx';
+import { useChecklist } from '../../domains/onboarding/data.ts';
 import { groupArchived, isLive } from '../../domains/sessions/archive.ts';
 import { buildTree, keeps, sameTitleTags } from '../../domains/sessions/list.ts';
 import { useApp } from '../../state/app.tsx';
@@ -107,6 +108,7 @@ export function SessionTree({
   const ui = useSidebarState(selected, byId);
   const { q } = ui;
   const archivedShown = ui.archivedOpen || archived.some((s) => s.id === selected);
+  const checklist = useChecklist();
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -305,6 +307,16 @@ export function SessionTree({
             </>
           )}
         </div>
+        {/* Getting started lives on the new-session screen; this brings it back from any chat. */}
+        {checklist.visible && !draft?.selected && (
+          <button type="button" className="sx-gs" onClick={onNew} data-testid="sx-getting-started">
+            <Icon name="spark" size="s" />
+            <span className="grow">Getting started</span>
+            <span className="t3">
+              {checklist.done} of {checklist.required}
+            </span>
+          </button>
+        )}
         {menu && <Menu items={menu.items} at={menu.at} onClose={closeMenu} testId={menu.testid} />}
       </aside>
       {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter, <hr> cannot take focus or the pointer */}

@@ -16,6 +16,8 @@ import {
   rememberPick,
 } from '../../domains/agents/picks.ts';
 import { providerStatus } from '../../domains/agents/providerStatus.ts';
+import { GettingStarted } from '../../domains/onboarding/GettingStarted.tsx';
+import { STARTER_TASKS } from '../../domains/onboarding/logic.ts';
 import { resolveDraftMode } from '../../domains/sessions/logic.ts';
 import { useDefaultMode, useSettings } from '../../domains/settings/data.ts';
 import { useApp } from '../../state/app.tsx';
@@ -157,7 +159,29 @@ export function DraftChat({
     <section className="panel grow ag-main ag-draft rel" data-testid="agent-tab">
       <div className="ag-draft-hero">
         <div className="ag-draft-h">What should we work on?</div>
-        {!repoId && <div className="t3 sm">Open a repository first</div>}
+        {!repoId ? (
+          <div className="t3 sm">Open a project first</div>
+        ) : !st.ok ? (
+          <div className="t3 sm">Connect an agent to start: it does the work, you approve it.</div>
+        ) : (
+          <>
+            <div className="t3 sm">Describe a task in plain words, or start from an example.</div>
+            <div className="ag-starters" data-testid="starter-tasks">
+              {STARTER_TASKS.map((t) => (
+                <button
+                  type="button"
+                  key={t.label}
+                  className="chip"
+                  title={t.text}
+                  onClick={() => composer.current?.fill(t.text)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <GettingStarted onTask={() => composer.current?.focus()} />
       </div>
       <div className="ag-draft-cmp">
         <Composer

@@ -1,8 +1,1 @@
-[
-  {
-    "from": "packages/ui/src/features/onboarding/Onboarding.tsx",
-    "to": "packages/ui/src/features/settings/remoteSlot.tsx",
-    "rule": "screen-imports-screen",
-    "why": "Kept on purpose: onboarding embeds the optional remote (W5) steps through Settings' build-time slot (import.meta.glob on features/remote), the one switch for whether remote is in the build. A domain cannot hold it (it would reach into a screen) and a second slot would duplicate the switch."
-  }
-]
+[]

@@ -29,6 +29,7 @@ describe('settings.set validation', () => {
     const patch = {
       theme: 'dark',
       onboarded: true,
+      checklist: { dismissed: false, reviewed: true, previewed: false },
       defaultMode: 'plan',
       perProviderMode: { claude: 'ask', kimi: 'yolo' },
       defaultProvider: 'codex',
@@ -159,6 +160,13 @@ describe('settings patch semantics', () => {
     expect(h.ctx.settings.get().remote).toEqual({ provider: 'cloudflare' });
     await set({ remote: { provider: null } });
     expect(h.ctx.settings.get().remote).toEqual({ provider: null });
+  });
+
+  it('records Getting started steps one at a time and rejects anything else in it', async () => {
+    await set({ checklist: { reviewed: true } });
+    await set({ checklist: { dismissed: true } });
+    expect(h.ctx.settings.get().checklist).toEqual({ dismissed: true, reviewed: true, previewed: false });
+    await bad({ checklist: { done: true } }, 'checklist');
   });
 
   it('an empty patch is a harmless no-op that still answers', async () => {

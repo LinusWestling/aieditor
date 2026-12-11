@@ -26,5 +26,6 @@ lives in a screen, move it into its domain.
 | `remote` | `useRemoteStatus`, `useDevices`, `useProviders`, `usePendingPairings` (`data.ts`) | `ago` | — |
 | `preview` | `useSignedUrl`, `useFetched` (`useSignedUrl.ts`), `useLinkedPreview` (`data.ts`: the item a `preview:` link names) | `runConfigRows.ts`, `linked.ts` (`linkedPreview`) | `DevServerPane` (+`RunConfigModal`), `FileViewer` (+`viewers/`) |
 | `terminal` | — | — | `XtermView` |
+| `onboarding` | `useChecklist` (`data.ts`: live facts + dismiss) | `logic.ts`: `checklist` (steps done, next), `STARTER_TASKS` | `GettingStarted` (+`onboarding.css`) |
 
 Adding a domain: create `domains/<name>/` with `data.ts` and/or `logic.ts` (+ test), add a row here.

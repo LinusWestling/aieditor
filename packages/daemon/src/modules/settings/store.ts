@@ -6,6 +6,7 @@ import { applyPatch, normalizeStored } from './validate.ts';
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
+  checklist: { dismissed: false, reviewed: false, previewed: false },
   theme: 'system',
   defaultMode: DEFAULT_APPROVAL_MODE,
   perProviderMode: {},

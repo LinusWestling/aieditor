@@ -1,0 +1,70 @@
+/* Getting started checklist (D42) on the new-session screen */
+.gs {
+  width: min(560px, 100%);
+  margin-top: var(--s5, 20px);
+  padding: var(--s3) var(--s4) var(--s2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--sunk);
+  text-align: left;
+}
+.gs-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.gs-bar {
+  height: 3px;
+  margin: var(--s2) 0 var(--s1);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--ac) var(--v), var(--line-2) var(--v));
+}
+.gs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gs-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  min-width: 0;
+}
+.gs-step + .gs-step {
+  border-top: 1px solid var(--line-2);
+}
+.gs-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-2);
+  display: grid;
+  place-items: center;
+  color: var(--ac-ink);
+}
+.gs-step.next .gs-mark {
+  border-color: var(--ac);
+}
+.gs-step.done .gs-mark {
+  background: var(--ac);
+  border-color: var(--ac);
+}
+.gs-txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.gs-t {
+  font-weight: 550;
+}
+.gs-step.done .gs-t {
+  color: var(--text-3);
+  font-weight: 450;
+}
+.gs-step .btn {
+  flex: none;
+}
