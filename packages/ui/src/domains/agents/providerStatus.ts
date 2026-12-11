@@ -24,7 +24,8 @@ export function providerStatus(p: ProviderId, agents: AgentBackendInfo[] | null)
       mock: ready.mock,
     };
   }
-  if (any) return { backend: any.backend, line: 'not signed in', ok: true, mock: any.mock };
+  // Installed but signed out: it can't start a session until the user signs in (same rule as onboarding).
+  if (any) return { backend: any.backend, line: 'not signed in', ok: false, signedOut: true, mock: any.mock };
   if (!mine.length) return { backend: undefined, line: 'not available yet', ok: false };
   return { backend: undefined, line: 'not installed', ok: false };
 }

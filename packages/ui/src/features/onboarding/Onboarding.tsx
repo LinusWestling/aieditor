@@ -5,7 +5,7 @@ import {
   PROVIDERS,
   type ProviderId,
 } from '@aieditor/shared';
-import { useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useRpc } from '../../api/hooks.ts';
 import { Avatar, Icon } from '../../design/Icon.tsx';
@@ -20,6 +20,9 @@ import { desktop } from '../../state/desktop.ts';
  */
 const STEPS = ['Project', 'Agents'] as const;
 
+/** What the shell docks under every step (the terminal drawer that Install / Sign in run in, toasts). */
+const Dock = createContext<ReactNode>(null);
+
 function Frame({
   step,
   title,
@@ -33,6 +36,10 @@ function Frame({
   children: React.ReactNode;
   footer: React.ReactNode;
 }) {
+  const dock = useContext(Dock);
+  // A new step moves focus to its title, so a screen reader announces where the user is.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   return (
     <div className="win app" data-testid={`onboarding-${STEPS[step]?.toLowerCase().split(' ')[0]}`}>
       <div className="top" style={{ gridTemplateColumns: '1fr auto 1fr' }}>
@@ -43,17 +50,23 @@ function Frame({
         <div className="r" />
       </div>
       <div className="ob">
-        <div className="steps2">
+        <ol className="steps2" aria-label="Setup steps">
           {STEPS.map((s, i) => (
-            <span key={s} className={i === step ? 'on' : i < step ? 'done' : ''}>
-              <i>{i < step ? '✓' : i + 1}</i>
+            <li
+              key={s}
+              className={i === step ? 'on' : i < step ? 'done' : ''}
+              aria-current={i === step ? 'step' : undefined}
+            >
+              <i aria-hidden>{i < step ? '✓' : i + 1}</i>
               {s}
-            </span>
+            </li>
           ))}
-        </div>
-        <div className="panel obcard">
+        </ol>
+        <section className="panel obcard" aria-labelledby="ob-title">
           <div>
-            <div className="xxl">{title}</div>
+            <h1 id="ob-title" className="xxl" ref={heading} tabIndex={-1}>
+              {title}
+            </h1>
             <div className="t2" style={{ marginTop: 4 }}>
               {sub}
             </div>
@@ -62,8 +75,9 @@ function Frame({
             {children}
           </div>
           <div className="ft">{footer}</div>
-        </div>
+        </section>
       </div>
+      {dock}
     </div>
   );
 }
@@ -136,9 +150,13 @@ function RepoStep({ onNext }: { onNext: () => void }) {
         style={{ textAlign: 'left', width: '100%' }}
         onClick={choose}
         disabled={!desktop}
+        aria-pressed={!!picked && !found.some((f) => f.path === picked)}
         data-testid="ob-choose"
       >
-        <span className={`radio${picked && !found.some((f) => f.path === picked) ? ' on' : ''}`} />
+        <span
+          aria-hidden
+          className={`radio${picked && !found.some((f) => f.path === picked) ? ' on' : ''}`}
+        />
         <div className="grow">
           <b>Choose a folder…</b>
           <div className="t3 sm">
@@ -172,6 +190,7 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           key={r.path}
           className={`opt${picked === r.path ? ' on' : ''}`}
           style={{ alignItems: 'center', textAlign: 'left', width: '100%' }}
+          aria-pressed={picked === r.path}
           onClick={() => {
             setPicked(r.path);
             setNeedsInit(false);
@@ -179,7 +198,7 @@ function RepoStep({ onNext }: { onNext: () => void }) {
           }}
           data-testid="ob-found"
         >
-          <span className={`radio${picked === r.path ? ' on' : ''}`} />
+          <span aria-hidden className={`radio${picked === r.path ? ' on' : ''}`} />
           <div className="grow">
             <b>{r.name}</b>
             <div className="t3 mono xs">{r.path}</div>
@@ -264,7 +283,9 @@ function AgentsStep({ onBack, onNext, again }: { onBack: () => void; onNext: () 
             onClick={onNext}
             data-testid="ob-continue"
           >
-            {count > 0 ? `Start with ${count} agent${count === 1 ? '' : 's'}` : 'Continue without an agent'}
+            {count > 0
+              ? `Start with ${count} agent${count === 1 ? '' : 's'}`
+              : 'Continue without a connected agent'}
           </button>
         </>
       }
@@ -320,14 +341,26 @@ function AgentsStep({ onBack, onNext, again }: { onBack: () => void; onNext: () 
  * First run (ob-*): shown on the desktop until `settings.onboarded` is true. Never shown on a paired phone.
  * `again`: opened from Settings → Agents → Run setup again; starts at the agents step and can be closed.
  */
-export function Onboarding({ onDone, again }: { onDone: () => void; again?: boolean }) {
+export function Onboarding({
+  onDone,
+  again,
+  dock,
+}: {
+  onDone: () => void;
+  again?: boolean;
+  /** Rendered inside the window under each step (the shell's terminal drawer and toasts). */
+  dock?: ReactNode;
+}) {
   const [step, setStep] = useState(again ? 1 : 0);
-  const body =
-    step === 0 ? (
-      <RepoStep onNext={() => setStep(1)} />
-    ) : (
-      <AgentsStep onBack={() => setStep(0)} onNext={onDone} again={again} />
-    );
+  const body = (
+    <Dock.Provider value={dock}>
+      {step === 0 ? (
+        <RepoStep onNext={() => setStep(1)} />
+      ) : (
+        <AgentsStep onBack={() => setStep(0)} onNext={onDone} again={again} />
+      )}
+    </Dock.Provider>
+  );
   if (!again) return body;
   return (
     <>

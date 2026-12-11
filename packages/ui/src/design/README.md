@@ -23,7 +23,7 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `ConfirmModal` | Modal.tsx | Yes/no question (archive, close, quit, revoke …) | `title`, `body`, `confirmLabel`, `onConfirm`, `onCancel`, `danger?`, `busy?`, `glyph?`, `testId?`, `confirmTestId?` |
 | `Popover` | Popover.tsx | `.pop` dropped under its trigger inside a `.rel` wrapper; pair with `usePopover` | `width`, `align?`, `maxHeight?`, `testId?` |
 | `PortalPopover` | Popover.tsx | Popover under an anchor, rendered in the app window so clipping panels can't cut it | `anchor`, `width`, `onClose`, `align?`, `testId?` |
-| `Menu` | Popover.tsx | Action menu at a point (context menu) or under an anchor; arrow keys, Escape, blur close | `items: {label, run, icon?, danger?, disabled?, testid?, divider?}[]`, `at?` or `anchor?`, `onClose`, `width?` |
+| `Menu` | Popover.tsx | Action menu at a point (context menu) or under an anchor; arrow keys, Escape, blur close | `items: {label, run, hint?, icon?, danger?, disabled?, testid?, divider?}[]` (`hint`: secondary text such as a path), `at?` or `anchor?`, `onClose`, `width?` |
 | `Sheet` | Sheet.tsx | Phone bottom sheet | `onClose`, `gap?`, `tall?` (fills most of the screen), `testId?` |
 | `Toggle` | controls.tsx | On/off switch (`role=switch`) | `on`, `onChange`, `label`, `size?: 's'`, `disabled?` |
 | `Checkbox` | controls.tsx | Wireframe checkbox (`.chk`) | `on`, `onChange`, `label`, `disabled?` |

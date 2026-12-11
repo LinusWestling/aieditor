@@ -79,8 +79,20 @@ export function Shell() {
 
   useDialogFocus();
 
-  if (firstRun.show) return <Onboarding onDone={firstRun.done} />;
-  if (onboarding) return <Onboarding again onDone={overlays.closeOnboarding} />;
+  const toast = toastMsg && (
+    <div className={`toast app ${toastMsg.level}`} role={toastMsg.level === 'error' ? 'alert' : 'status'}>
+      {toastMsg.text}
+    </div>
+  );
+  // Onboarding still mounts the terminal drawer and toasts: Install / Sign in run in that terminal.
+  const dock = (
+    <>
+      <TerminalDrawer />
+      {toast}
+    </>
+  );
+  if (firstRun.show) return <Onboarding onDone={firstRun.done} dock={dock} />;
+  if (onboarding) return <Onboarding again onDone={overlays.closeOnboarding} dock={dock} />;
 
   return (
     <div className="win app">
@@ -112,11 +124,7 @@ export function Shell() {
       <CommandPalette status={status} />
       <UpdatePrompt />
       <QuitModal />
-      {toastMsg && (
-        <div className={`toast app ${toastMsg.level}`} role={toastMsg.level === 'error' ? 'alert' : 'status'}>
-          {toastMsg.text}
-        </div>
-      )}
+      {toast}
     </div>
   );
 }

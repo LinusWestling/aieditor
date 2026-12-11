@@ -71,7 +71,7 @@ button.frow:hover:not(:disabled) {
 .dirh{min-width:0}
 .dirh .ell{min-width:0}
 .ftree .frow{gap:6px}
-[data-testid=commit-message]:focus-visible{outline:2px solid var(--ac-line);outline-offset:0}
+[data-testid=commit-message]:focus-visible{outline:2px solid var(--ac);outline-offset:0}
 .review-commit-actions .btn{min-inline-size:96px}
 .review-commit-actions .btn[aria-busy=true]{cursor:progress;opacity:1}
 .review-commit-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -101,7 +101,7 @@ button.frow:hover:not(:disabled) {
 .bp-create .it:hover{background:transparent}
 .bp-sub{display:flex;align-items:center;gap:var(--s2);padding:0 var(--s2) 0 calc(var(--s2) + 16px + var(--s2));font-size:var(--t-xs);color:var(--text-3)}
 .bp-from{height:22px;max-width:130px;border:1px solid var(--line-2);border-radius:var(--r1);background:var(--hover);color:var(--text);font:var(--t-xs) var(--mono);padding:0 var(--s1);cursor:pointer}
-.bp-from:focus-visible{outline:2px solid var(--ac-line)}
+.bp-from:focus-visible{outline:2px solid var(--ac)}
 .bp-note{padding:var(--s1) var(--s2) var(--s2) calc(var(--s2) + 16px + var(--s2));font-size:var(--t-xs);color:var(--text-3)}
 .pop.bp .brow{position:relative}
 .pop.bp .brow>.hov{position:absolute;right:var(--s1);top:50%;transform:translateY(-50%);background:var(--pop-solid)}

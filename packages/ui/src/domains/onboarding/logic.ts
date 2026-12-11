@@ -42,8 +42,9 @@ const COPY: Record<StepId, { title: string; hint: string; action: string; option
     action: 'Write a task',
   },
   review: {
-    title: 'Review the changes',
-    hint: 'See every file it changed, side by side, before you keep it.',
+    // Counts as done when the tab is opened, so the step promises no more than that.
+    title: 'Look at Code review',
+    hint: 'Where you see every file an agent changed, side by side, before you keep it.',
     action: 'Open Code review',
   },
   preview: {

@@ -323,6 +323,45 @@ describe('hub MCP server through the stdio shim', () => {
     await eventually(() => r.sessions.delivered.find((d) => d.toSessionId === res.data.session_id));
   });
 
+  /** Spawns a Claude Code child whose hub never connects; returns its id. */
+  async function gatedChild(r: Rig): Promise<string> {
+    const parent = await r.session({ autoDelegate: true });
+    const p = connect(r.rt.launchFor(parent));
+    const res = await p.tool('spawn_session', {
+      provider: 'claude',
+      backend: 'claude-native',
+      title: 'Review',
+      task: 'Check the tide chart.',
+      worktree: 'parent',
+    });
+    return res.data.session_id as string;
+  }
+  const tasksTo = (r: Rig, id: string) => r.sessions.delivered.filter((d) => d.toSessionId === id);
+
+  it('a child archived while its task waits gets the task recorded, not a restart', async () => {
+    const r = await rig({ nativeHubWaitMs: 100 });
+    const childId = await gatedChild(r);
+    await r.sessions.archive(childId, true);
+    const task = await eventually(() => tasksTo(r, childId)[0]);
+    expect(task).toMatchObject({ direction: 'task', deliver: false });
+  });
+
+  it('a child closed while its task waits gets nothing', async () => {
+    const r = await rig({ nativeHubWaitMs: 100 });
+    const childId = await gatedChild(r);
+    await r.sessions.close(childId);
+    await new Promise((ok) => setTimeout(ok, 200));
+    expect(tasksTo(r, childId)).toHaveLength(0);
+  });
+
+  it('a task still waiting when the hub stops is handed over then, so a resume has it', async () => {
+    const r = await rig();
+    const childId = await gatedChild(r);
+    expect(tasksTo(r, childId)).toHaveLength(0);
+    await r.rt.service.dispose();
+    expect(tasksTo(r, childId)).toEqual([expect.objectContaining({ text: 'Check the tide chart.' })]);
+  });
+
   it('Kimi always asks, even with auto-delegate on (D33)', async () => {
     const r = await rig();
     const parent = await r.session({ autoDelegate: true });

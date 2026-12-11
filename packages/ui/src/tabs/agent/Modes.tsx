@@ -1,4 +1,5 @@
 import { type AgentBackendInfo, type ApprovalMode, PROVIDERS, type ProviderId } from '@aieditor/shared';
+import { useEffect, useRef } from 'react';
 import { Icon } from '../../design/Icon.tsx';
 import { Modal } from '../../design/Modal.tsx';
 import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
@@ -10,8 +11,11 @@ export function ModePill({
   mode,
   onClick,
   pending,
+  open,
 }: {
   mode: ApprovalMode;
+  /** The mode menu is open (aria-expanded). */
+  open?: boolean;
   onClick: () => void;
   pending?: boolean | undefined;
 }) {
@@ -22,6 +26,8 @@ export function ModePill({
       title="Approval mode for this session (⇧⇥)"
       onClick={onClick}
       data-testid="mode-pill"
+      aria-haspopup="menu"
+      aria-expanded={!!open}
       disabled={pending}
       aria-busy={pending}
     >
@@ -61,8 +67,39 @@ export function ModeMenu({
   const { toast } = useApp();
   const label = PROVIDERS[provider].label;
   const curNative = info?.modes.find((r) => r.mode === cur)?.native;
+  // Keyboard: focus starts on the current mode; arrow keys, Home and End move between the items.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')?.focus();
+  }, []);
+  const onKey = (e: React.KeyboardEvent) => {
+    const items = [...(root.current?.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const to =
+      e.key === 'ArrowDown'
+        ? i + 1
+        : e.key === 'ArrowUp'
+          ? i - 1
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? -1
+              : null;
+    if (to === null || !items.length) return;
+    e.preventDefault();
+    items.at(to % items.length)?.focus();
+  };
   return (
-    <div className="pop ag-mode-pop" data-testid="mode-menu">
+    // biome-ignore lint/a11y/useSemanticElements: an ARIA menu; arrow keys are handled on the container
+    <div
+      ref={root}
+      className="pop ag-mode-pop"
+      role="menu"
+      aria-label="Approval mode"
+      tabIndex={-1}
+      onKeyDown={onKey}
+      data-testid="mode-menu"
+    >
       <div className="row ag-mode-hd">
         <span className="cap">Approval mode · this session</span>
         <span className="sp" />
@@ -76,6 +113,8 @@ export function ModeMenu({
             type="button"
             key={m}
             className={`mi${m === cur ? ' on' : ''}${off ? ' off' : ''}`}
+            role="menuitemradio"
+            aria-checked={m === cur}
             disabled={off}
             title={row?.note}
             onClick={() => !off && onPick(m)}
@@ -113,6 +152,7 @@ export function ModeMenu({
       <button
         type="button"
         className="mi ag-mode-def"
+        role="menuitem"
         onClick={() => {
           onClose();
           if (!openSettings('approvals')) toast('Change the default in Settings → Approvals.');

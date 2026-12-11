@@ -51,15 +51,15 @@ export function SkillsSettings() {
             {skills?.length === 0 && (
               <tr>
                 <td colSpan={7} className="t3">
-                  No skills yet. Put a folder with a SKILL.md in{' '}
+                  No skills yet. To add one, create a folder for it in{' '}
                   <span className="mono">~/.agents/skills</span>
                   {repo ? (
                     <>
                       {' '}
                       or <span className="mono">{repo.name}/.agents/skills</span>
                     </>
-                  ) : null}
-                  .
+                  ) : null}{' '}
+                  and write its instructions in a <span className="mono">SKILL.md</span> file inside.
                 </td>
               </tr>
             )}

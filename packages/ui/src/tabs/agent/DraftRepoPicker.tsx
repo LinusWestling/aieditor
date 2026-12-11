@@ -43,6 +43,7 @@ export function DraftRepoPicker({
           onClose={() => setAnchor(null)}
           items={draftRepoItems(repos).map((r) => ({
             label: labelOf(r),
+            hint: r.path,
             icon: r.id === repoId ? 'check' : icon(r),
             run: () => onPick(r.id),
             testid: `draft-repo-${r.id}`,

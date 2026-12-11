@@ -184,7 +184,7 @@ export function RemoteSetup({
           <div className="t2 sub">Optional. Works only while {APP_NAME} is open on this computer.</div>
         </div>
       )}
-      <div className="stack rsetup">
+      <div className="stack rsetup" role="radiogroup" aria-label="How your phone reaches this computer">
         {/* biome-ignore lint/a11y/useSemanticElements: the card holds its own buttons, so it can't be a <button> or <input> */}
         <div
           className={`opt${choice === 'tailscale' ? ' on' : ''}`}
@@ -192,7 +192,11 @@ export function RemoteSetup({
           role="radio"
           aria-checked={choice === 'tailscale'}
           tabIndex={0}
-          onKeyDown={(e) => e.key === ' ' && setChoice('tailscale')}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setChoice('tailscale');
+          }}
         >
           <span className={`radio${choice === 'tailscale' ? ' on' : ''}`} />
           <div className="grow stack">
@@ -254,7 +258,11 @@ export function RemoteSetup({
           role="radio"
           aria-checked={choice === 'cloudflare'}
           tabIndex={0}
-          onKeyDown={(e) => e.key === ' ' && setChoice('cloudflare')}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setChoice('cloudflare');
+          }}
         >
           <span className={`radio${choice === 'cloudflare' ? ' on' : ''}`} />
           <div className="grow">
@@ -274,7 +282,11 @@ export function RemoteSetup({
           role="radio"
           aria-checked={choice === 'none'}
           tabIndex={0}
-          onKeyDown={(e) => e.key === ' ' && setChoice('none')}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setChoice('none');
+          }}
         >
           <span className={`radio${choice === 'none' ? ' on' : ''}`} />
           <div className="grow">
