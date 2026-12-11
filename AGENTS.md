@@ -92,6 +92,8 @@ ownership seam, not to add a helper layer.
   `npx biome check <files>`. Run the full `npm test` once at the end, not after every edit.
 - Run `npm run check:boundaries` before finishing. Never add to `scripts/boundaries-allowlist.json`; fix the import
   instead (the list only shrinks: stale entries fail too).
+- Work on a branch and open a pull request; `main` is protected (owner approval + green CI). Merging releases the
+  next patch version; write `Version: X.Y.Z` in the PR description to release another (D43).
 - All five must pass before you finish. CI (`.github/workflows/ci.yml`) runs lint, typecheck, test and
   `check:boundaries` on every PR.
 - Do not edit `docs/DECISIONS.md` decisions without being asked; append new ones.
