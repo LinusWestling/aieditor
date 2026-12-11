@@ -27,6 +27,7 @@ import {
   splitTokens,
   type TextEdit,
 } from '../../domains/sessions/slash.ts';
+import { DRAFT_SAVE_MS, readDraft, switchDraft, writeDraft } from './composerDraft.ts';
 import { ModeMenu, ModePill, nextMode } from './Modes.tsx';
 import { SlashMenu, slashOptionId, useSkills } from './SlashMenu.tsx';
 
@@ -53,25 +54,6 @@ export interface ComposerHandle {
   focus: (placeholder?: string) => void;
 }
 
-const DRAFT_PREFIX = 'composer-draft:';
-
-function readDraft(key: string | undefined): string {
-  if (!key) return '';
-  try {
-    return localStorage.getItem(DRAFT_PREFIX + key) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeDraft(key: string | undefined, text: string): void {
-  if (!key) return;
-  try {
-    if (text) localStorage.setItem(DRAFT_PREFIX + key, text);
-    else localStorage.removeItem(DRAFT_PREFIX + key);
-  } catch {}
-}
-
 /**
  * The composer under every chat: text, approval-mode pill (ag-mode, ⇧⇥), agent/model pill,
  * stop (esc) and send (⏎). `picker` replaces the agent pill (ag-empty: pick who does it).
@@ -91,8 +73,8 @@ export const Composer = forwardRef<
     /** More quiet controls after the mode pill (the draft chat's workspace choice). */
     extra?: ReactNode;
     /**
-     * Keeps unsent text under this key (a session id, or "new" for the draft chat) so it survives the
-     * composer being redrawn, another chat being opened, or the app reloading. Cleared on send.
+     * Keeps unsent text under this key (a session id, or "new:<repoId>" for the draft chat) so it survives
+     * the composer being redrawn, another chat being opened, or the app reloading. Cleared on send.
      */
     draftKey?: string;
     /** Called as the text changes (a draft with text is kept when the user looks elsewhere). */
@@ -112,8 +94,40 @@ export const Composer = forwardRef<
   const onText = p.onText;
   // biome-ignore lint/correctness/useExhaustiveDependencies: report text changes only
   useEffect(() => onText?.(text), [text]);
+  // Unsent text is saved per conversation once typing pauses, and right away when the composer goes or the
+  // window closes. `latest` / `draftKey` let a send that outlives this composer still clear what it sent.
+  const latest = useRef(text);
+  latest.current = text;
+  const draftKey = useRef(p.draftKey);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    writeDraft(draftKey.current, latest.current);
+  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: save on text changes only
-  useEffect(() => writeDraft(p.draftKey, text), [text]);
+  useEffect(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flush, DRAFT_SAVE_MS);
+  }, [text]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once; flush reads refs
+  useEffect(() => {
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      if (saveTimer.current) flush();
+    };
+  }, []);
+  // The key changed under a mounted composer (the new-session draft picked another repository).
+  useLayoutEffect(() => {
+    if (draftKey.current === p.draftKey) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const next = switchDraft(draftKey.current, p.draftKey, latest.current);
+    draftKey.current = p.draftKey;
+    latest.current = next;
+    setText(next);
+  }, [p.draftKey]);
   // Mode menu: outside click and Escape close it; the pill and the menu share the wrapper.
   const modeMenu = usePopover<HTMLSpanElement>();
   // A `/word` at the caret (start of the box or after a space) lists the skills this agent can use
@@ -212,8 +226,16 @@ export const Composer = forwardRef<
     if (!t || p.disabled || p.modePending || sendInFlight.current) return;
     sendInFlight.current = true;
     setSending(true);
+    const key = draftKey.current;
     try {
       if (await p.onSend(t, imgs.length ? imgs : undefined)) {
+        // Clear the saved draft even when this composer is already gone (a new session opens its own chat),
+        // unless more was typed while it was sending.
+        if (latest.current === text && draftKey.current === key) {
+          if (saveTimer.current) clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+          writeDraft(key, '');
+        }
         setText((draft) => (draft === text ? '' : draft));
         setImgs((current) => current.filter((image) => !imgs.includes(image)));
         setPh(null);
