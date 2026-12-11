@@ -36,6 +36,7 @@ export function nextVersion(tags, body) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const tags = execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' }).split('\n').filter(Boolean);
   const { version, from } = nextVersion(tags, process.env.PR_BODY);
-  if (from === 'ignored-not-newer') console.error('The version in the PR is not newer than the latest release; using the next patch.');
+  if (from === 'ignored-not-newer')
+    console.error('The version in the PR is not newer than the latest release; using the next patch.');
   process.stdout.write(version);
 }
