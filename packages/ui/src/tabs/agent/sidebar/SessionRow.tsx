@@ -190,7 +190,7 @@ export function SessionRow({
               {s.title}
             </span>
             {showTag && (
-              <span className="sx-ag" title={tag}>
+              <span className="sx-ag sx-ag-in" title={tag}>
                 <span>{parts.model}</span>
                 {parts.effort && <span className="e"> · {parts.effort}</span>}
               </span>
@@ -200,6 +200,13 @@ export function SessionRow({
               {formatAgo(s.updatedAt, now)}
             </span>
           </span>
+          {/* Too narrow for the tag beside the title: it gets its own line (CSS picks one), never cut. */}
+          {showTag && (
+            <span className="sx-ag sx-ag-ln" aria-hidden="true">
+              <span>{parts.model}</span>
+              {parts.effort && <span className="e"> · {parts.effort}</span>}
+            </span>
+          )}
           <span className="sx-l2">{second}</span>
         </button>
         <span className="sx-acts">

@@ -69,13 +69,18 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
   const [draftProv, setDraftProv] = useState<ProviderId>('claude');
   const [draftRepo, setDraftRepo] = useState<string | undefined>(undefined);
   const [draftKey, setDraftKey] = useState(0);
-  const openDraft = useCallback(() => {
+  const [wantRepo, setWantRepo] = useState<{ id: string; n: number } | undefined>(undefined);
+  const startDraft = useCallback((repoId?: string) => {
+    setWantRepo(repoId ? { id: repoId, n: Date.now() } : undefined);
     setDraftOpen((open) => {
       if (!open) setDraftKey((k) => k + 1);
       return true;
     });
     setDraftActive(true);
   }, []);
+  const openDraft = useCallback(() => startDraft(), [startDraft]);
+  /** The + on a repository heading (All repositories): a new session that starts in that repository. */
+  const openDraftIn = useCallback((repoId: string) => startDraft(repoId), [startDraft]);
   const dropDraft = useCallback(() => {
     setDraftOpen(false);
     setDraftActive(false);
@@ -189,6 +194,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
         draftOpen || showDraft ? { provider: draftProv, repoId: draftRepo, selected: showDraft } : undefined
       }
       onNew={openDraft}
+      onNewIn={openDraftIn}
       onResume={() => setResume(true)}
       onSelectDraft={() => setDraftActive(true)}
       onArchive={archiveOne}
@@ -253,6 +259,7 @@ export function AgentTab(_props: { status: GitStatus | undefined }) {
             agents={agents}
             busyRepos={busyRepos}
             onRepo={setDraftRepo}
+            wantRepo={wantRepo}
             autoFocus={showDraft}
             onProvider={setDraftProv}
             onText={(t) => setDraftText(t.length > 0)}

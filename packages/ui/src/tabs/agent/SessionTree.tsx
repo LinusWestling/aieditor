@@ -1,5 +1,6 @@
 import type { PermissionRequest, ProviderId, SessionSummary } from '@aieditor/shared';
 import { type KeyboardEvent as ReactKeyEvent, useCallback, useMemo, useState } from 'react';
+import { IconButton } from '../../design/controls.tsx';
 import { useDragResize } from '../../design/hooks/useDragResize.ts';
 import { useNow } from '../../design/hooks/useNow.ts';
 import { readPref, writePref } from '../../design/hooks/usePref.ts';
@@ -59,6 +60,7 @@ export function SessionTree({
   draft,
   onSelect,
   onNew,
+  onNewIn,
   onResume,
   onSelectDraft,
   onArchive,
@@ -72,6 +74,8 @@ export function SessionTree({
   draft?: { provider: ProviderId; repoId?: string | undefined; selected: boolean } | undefined;
   onSelect: (id: string) => void;
   onNew: () => void;
+  /** The + on a repository heading (All repositories): a new session in that repository. */
+  onNewIn: (repoId: string) => void;
   /** "Resume a CLI session": opens the resume list. */
   onResume: () => void;
   onSelectDraft: () => void;
@@ -239,27 +243,38 @@ export function SessionTree({
                     const sum = countsText(g);
                     return (
                       <div className="sx-rg" key={g.repoId} data-testid="repo-group">
-                        <button
-                          type="button"
-                          className="sx-rgh"
-                          aria-expanded={!folded}
-                          title={`${g.name}: ${sum}`}
-                          data-testid="repo-group-toggle"
-                          onClick={() => ui.toggleGroup(g.repoId, folded)}
-                        >
-                          <Icon name={folded ? 'cr' : 'cd'} size="s" />
-                          <span className="n">{g.name}</span>
-                          <span className="sp" />
-                          {/* Counts only while folded: open, the rows say it themselves. */}
-                          {folded && (
-                            <span className="c" data-testid="repo-group-count">
-                              {g.running > 0 && <span className="run">{g.running} running</span>}
-                              {g.running > 0 && g.needs > 0 && ' · '}
-                              {g.needs > 0 && <span className="need">{g.needs} needs you</span>}
-                              {g.running === 0 && g.needs === 0 && sum}
-                            </span>
-                          )}
-                        </button>
+                        <div className="sx-rgr">
+                          <button
+                            type="button"
+                            className="sx-rgh"
+                            aria-expanded={!folded}
+                            title={`${g.name}: ${sum}`}
+                            data-testid="repo-group-toggle"
+                            onClick={() => ui.toggleGroup(g.repoId, folded)}
+                          >
+                            <Icon name={folded ? 'cr' : 'cd'} size="s" />
+                            <span className="n">{g.name}</span>
+                            <span className="sp" />
+                            {/* Counts only while folded: open, the rows say it themselves. */}
+                            {folded && (
+                              <span className="c" data-testid="repo-group-count">
+                                {g.running > 0 && <span className="run">{g.running} running</span>}
+                                {g.running > 0 && g.needs > 0 && ' · '}
+                                {g.needs > 0 && <span className="need">{g.needs} needs you</span>}
+                                {g.running === 0 && g.needs === 0 && sum}
+                              </span>
+                            )}
+                          </button>
+                          <IconButton
+                            icon="plus"
+                            label={`New session in ${g.name}`}
+                            size="s"
+                            ghost
+                            className="sx-rg-new"
+                            data-testid="repo-group-new"
+                            onClick={() => onNewIn(g.repoId)}
+                          />
+                        </div>
                         {g.repoId === draftRepo && draft && draftRow}
                         {!folded && shown.map((s) => row(t, s))}
                       </div>

@@ -1094,8 +1094,10 @@ button.sx:focus-visible,
   outline: 2px solid var(--ac);
   outline-offset: 1px;
 }
+/* Keyboard focus on a row: a quiet dashed line, so it never reads as the selection or a running state. */
 button.sx:focus-visible {
-  outline-offset: -2px;
+  outline: 1px dashed var(--text-3);
+  outline-offset: -3px;
 }
 .sx-q {
   display: flex;
@@ -1141,10 +1143,17 @@ button.sx:focus-visible {
 .sx-row:hover {
   background: var(--hover);
 }
+/* The open session: the only row with a solid fill and an edge. */
 .sx-row.on {
-  background: var(--sel);
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.sx-row.on .sx-t {
+  color: var(--text);
+  font-weight: 600;
 }
 html[data-theme='light'] .sx-row.on {
+  background: var(--sel);
   box-shadow: var(--sel-ring);
 }
 .sx-row.arch {
@@ -1215,20 +1224,30 @@ button.sx {
 .sx-ag {
   font-size: 11.5px;
   line-height: 16px;
-  height: 16px;
   color: var(--text-3);
   display: flex;
-  flex-wrap: wrap;
-  overflow: hidden;
-  flex: 0 1 auto;
-  min-width: min-content;
+  flex: none;
 }
 .sx-ag > span {
   white-space: pre;
 }
-@container (max-width: 235px) {
-  .sx-ag {
+/* Model and effort always show: beside the title when the row is wide enough, else on a line of their own. */
+button.sx {
+  container: sx / inline-size;
+}
+.sx-ag-ln {
+  display: none;
+  padding-left: 16px;
+}
+.sx-row.kid .sx-ag-ln {
+  padding-left: 0;
+}
+@container sx (max-width: 330px) {
+  .sx-ag-in {
     display: none;
+  }
+  .sx-ag-ln {
+    display: flex;
   }
 }
 .sx-r {
@@ -1604,11 +1623,19 @@ button.sx {
 .sx-row.t-bad::before {
   background: var(--bad);
 }
+/* Active rows keep a faint wash (well under the selection's fill) beside their bar; sub-sessions only the bar. */
 .sx-row.t-run:not(.on) {
-  background: var(--run-soft);
+  background: color-mix(in srgb, var(--run) 4%, transparent);
 }
 .sx-row.t-need:not(.on) {
-  background: var(--warn-soft, var(--hover));
+  background: color-mix(in srgb, var(--warn) 5%, transparent);
+}
+.sx-row.kid.t-run:not(.on),
+.sx-row.kid.t-need:not(.on) {
+  background: none;
+}
+.sx-row.kid:not(.on):hover {
+  background: var(--hover);
 }
 .sx-row.t-run .sx-t,
 .sx-row.t-need .sx-t {
@@ -1684,19 +1711,37 @@ button.sx {
   color: var(--run-text);
 }
 
-/* All repositories: quiet repository headings with live counts */
+/* All repositories: outlined repository headings with live counts and a + for a new session there */
 .sx-rg + .sx-rg {
-  margin-top: 4px;
+  margin-top: 10px;
+}
+.sx-rgr {
+  display: flex;
+  align-items: center;
+  margin: 4px 4px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--sunk);
+}
+.sx-rg-new {
+  flex: none;
+  margin-right: 4px;
+  color: var(--text-3);
+}
+.sx-rgr:hover .sx-rg-new,
+.sx-rg-new:focus-visible {
+  color: var(--text);
 }
 .sx-rgh {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  padding: 9px 10px 6px 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px 7px 10px;
   background: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   color: var(--text-2);
   font: inherit;
   font-size: var(--t-sm);

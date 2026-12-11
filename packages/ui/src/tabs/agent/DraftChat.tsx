@@ -41,6 +41,7 @@ export function DraftChat({
   onProvider,
   onText,
   onDiscard,
+  wantRepo,
   autoFocus = true,
 }: {
   agents: ReturnType<typeof useAgentList>['agents'];
@@ -53,6 +54,8 @@ export function DraftChat({
   onText: (text: string) => void;
   /** Esc in the empty box. */
   onDiscard?: (() => void) | undefined;
+  /** Start in this repository (the sidebar's + on a repository heading); `n` makes a repeat pick count. */
+  wantRepo?: { id: string; n: number } | undefined;
   autoFocus?: boolean;
 }) {
   const { api, repo, repos, toast } = useApp();
@@ -107,7 +110,10 @@ export function DraftChat({
   const modeRow = (m: ApprovalMode) => info?.modes.find((r) => r.mode === m);
   const [yoloAsk, setYoloAsk] = useState(false);
   // The repository it starts in: the window's unless picked here (the Agent tab spans every repository).
-  const [pickedRepo, setPickedRepo] = useState<string | null>(null);
+  const [pickedRepo, setPickedRepo] = useState<string | null>(wantRepo?.id ?? null);
+  useEffect(() => {
+    if (wantRepo) setPickedRepo(wantRepo.id);
+  }, [wantRepo]);
   const repoId = draftRepoId(pickedRepo, repo?.id, repos);
   useEffect(() => onRepo?.(repoId), [repoId, onRepo]);
   const target = repos.find((r) => r.id === repoId);
@@ -156,7 +162,7 @@ export function DraftChat({
       <div className="ag-draft-cmp">
         <Composer
           ref={composer}
-          draftKey="new"
+          draftKey={`new:${repoId ?? ''}`}
           placeholder="Describe the task…"
           mode={mode}
           info={info}
