@@ -48,4 +48,4 @@ markup for one of the things below, use the kit; if something is missing, add it
 | `usePref` / `readPref` / `writePref` | localStorage values that never throw | `usePref(key, fallback, parse?) → [value, set]` |
 | `useDragResize` | Panel resized by dragging a grip; commits once on release | `useDragResize({initial, clamp, onCommit, direction?, measure?}) → {size, setSize, dragging, handleProps}` |
 
-Pure helpers: `position.ts` (`belowAnchor`, `atPoint`) places floating boxes inside the app window.
+Pure helpers: `position.ts` (`belowAnchor`, `nearAnchor`, `atPoint`) places floating boxes inside the app window; `nearAnchor` flips a menu above its button and caps its height so it scrolls.
