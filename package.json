@@ -18,6 +18,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run build -w packages/shared && npm run build -w packages/daemon && npm run build -w packages/ui && npm run build -w apps/desktop",
     "start": "npm run start -w apps/desktop",
+    "app": "node scripts/open-app.mjs",
     "serve": "node packages/daemon/dist/main.js --port=4871 --open-url",
     "test": "vitest run",
     "test:watch": "vitest",
