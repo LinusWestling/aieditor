@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { createPortal } from 'react-dom';
 import { useEscape } from './hooks/useEscape.ts';
 import { Icon } from './Icon.tsx';
-import { atPoint, belowAnchor } from './position.ts';
+import { atPoint, belowAnchor, nearAnchor } from './position.ts';
 
 export { usePopover } from './hooks/usePopover.ts';
 
@@ -145,11 +145,18 @@ export function Menu({
   }, [anchor, onClose]);
   if (!host) return null;
   const h = host.getBoundingClientRect();
+  const height = 12 + items.length * 32;
   const pos = anchor
-    ? belowAnchor(anchor.getBoundingClientRect(), h, width, align)
-    : atPoint(at?.x ?? 0, at?.y ?? 0, h, width, 40 + items.length * 34);
+    ? nearAnchor(anchor.getBoundingClientRect(), h, width, height, align)
+    : { ...atPoint(at?.x ?? 0, at?.y ?? 0, h, width, height), maxHeight: h.height - 16 };
   return createPortal(
-    <div ref={ref} className="pop" style={{ ...pos, width }} role="menu" data-testid={testId}>
+    <div
+      ref={ref}
+      className="pop"
+      style={{ ...pos, width, overflowY: 'auto' }}
+      role="menu"
+      data-testid={testId}
+    >
       {items.map((it) => (
         <Fragment key={it.testid ?? it.label}>
           {it.divider && <hr className="d" />}

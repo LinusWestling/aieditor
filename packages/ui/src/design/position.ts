@@ -19,6 +19,24 @@ export function belowAnchor(anchor: Box, host: Box, width: number, align: 'left'
   };
 }
 
+/**
+ * A menu next to its anchor: below it when it fits (or below has more room), otherwise above it. Either way
+ * `maxHeight` keeps it inside the host, and the menu scrolls instead of running off the window.
+ */
+export function nearAnchor(
+  anchor: Box,
+  host: Box,
+  width: number,
+  height: number,
+  align: 'left' | 'right' = 'left',
+): { left: number; top?: number; bottom?: number; maxHeight: number } {
+  const { left, top } = belowAnchor(anchor, host, width, align);
+  const below = host.height - top - MARGIN;
+  const above = anchor.top - host.top - 6 - MARGIN;
+  if (height <= below || below >= above) return { left, top, maxHeight: Math.max(below, 0) };
+  return { left, bottom: host.bottom - anchor.top + 6, maxHeight: Math.max(above, 0) };
+}
+
 /** At a screen point (context menu), kept inside the host; `height` is the box's expected height. */
 export function atPoint(x: number, y: number, host: Box, width: number, height: number) {
   return {
