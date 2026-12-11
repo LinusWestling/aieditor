@@ -7,29 +7,28 @@ const SKIP = ['/api/', '/ws', '/cdn-cgi/', '/hooks/', '/manifest.webmanifest'];
 // A navigation that takes longer than this opens the cached shell, which reconnects by itself.
 const NAVIGATE_TIMEOUT_MS = 6000;
 
-// The shell and the build files it names: HTML without its script is a blank page when offline.
-async function precache() {
-  const c = await caches.open(SHELL);
-  const res = await fetch('/', { cache: 'no-store' });
+// Keep the previous offline shell until its replacement's build files have all arrived.
+async function cacheShell(res) {
   if (!res.ok) return;
   const html = await res.clone().text();
+  const assets = [...new Set(html.match(/\/assets\/[\w.-]+/g))];
+  if (!assets.length) return;
+  const c = await caches.open(SHELL);
+  const missing = await Promise.all(assets.map(async (url) => ((await c.match(url)) ? null : url)));
+  await c.addAll(missing.filter(Boolean));
   await c.put('/', res);
-  await c.addAll([...new Set(html.match(/\/assets\/[\w.-]+/g)), '/icons/icon-192.png']);
 }
 
 // Network first (the shell is no-store). A proxy that answers 502 while the app restarts, or no answer
 // at all, must not leave an installed app on a dead error page.
-async function navigate(req) {
+async function navigate(req, keepAlive) {
   const cached = () => caches.match('/');
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), NAVIGATE_TIMEOUT_MS);
   try {
     const res = await fetch(req, (await cached()) ? { signal: abort.signal } : undefined);
     if (res.status >= 500) return (await cached()) || res;
-    if (res.ok) {
-      const copy = res.clone();
-      caches.open(SHELL).then((c) => c.put('/', copy));
-    }
+    if (res.ok) keepAlive(cacheShell(res.clone()).catch(() => {}));
     return res;
   } catch {
     return (await cached()) || Response.error();
@@ -40,7 +39,8 @@ async function navigate(req) {
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    precache()
+    fetch('/', { cache: 'no-store' })
+      .then(cacheShell)
       .catch(() => {})
       .then(() => self.skipWaiting()),
   );
@@ -61,7 +61,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || SKIP.some((p) => url.pathname.startsWith(p))) return;
   if (req.mode === 'navigate') {
-    e.respondWith(navigate(req));
+    e.respondWith(navigate(req, (work) => e.waitUntil(work)));
     return;
   }
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {

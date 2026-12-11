@@ -15,7 +15,12 @@ function load(network: (url: string) => Response) {
     match: get,
     put: async (r: string, res: Response) => void cache.set(url(r), res),
     addAll: async (list: string[]) => {
-      for (const u of list) cache.set(u, await fetch(u));
+      const results = await Promise.all(list.map(fetch));
+      if (results.some((res) => !res.ok)) throw new Error('incomplete cache');
+      list.forEach((u, i) => {
+        const res = results[i];
+        if (res) cache.set(u, res);
+      });
     },
   };
   const self = {
@@ -55,4 +60,23 @@ it('precaches the build the shell names and serves it over a proxy error page', 
     respondWith: (p: Promise<Response>) => (answer = p),
   });
   expect(await (await answer)?.text()).toContain('index-a1');
+});
+
+it('keeps the previous offline shell when a new build is missing a file', async () => {
+  const { cache, handlers } = load((u) =>
+    u === 'https://mac/'
+      ? new Response('<script src="/assets/index-new.js"></script>')
+      : new Response(null, { status: 404 }),
+  );
+  cache.set('/', new Response('<script src="/assets/index-old.js"></script>'));
+  let answer: Promise<Response> | undefined;
+  let background: Promise<unknown> | undefined;
+  handlers.get('fetch')?.({
+    request: { method: 'GET', mode: 'navigate', url: 'https://mac/' },
+    respondWith: (p: Promise<Response>) => (answer = p),
+    waitUntil: (p: Promise<unknown>) => (background = p),
+  });
+  expect(await (await answer)?.text()).toContain('index-new');
+  await background;
+  expect(await cache.get('/')?.text()).toContain('index-old');
 });
