@@ -186,9 +186,9 @@ export function SessionTree({
     q,
     allScope,
     repoName,
-    collapsed: ui.collapsed,
-    showFin: ui.showFin,
-    toggleCollapsed: ui.toggleCollapsed,
+    kidsOpen: ui.kidsOpen,
+    finOpen: ui.finOpen,
+    toggleKids: ui.toggleKids,
     toggleFinished: ui.toggleFinished,
     onSelect,
     onArchive,
@@ -254,7 +254,7 @@ export function SessionTree({
               {groups.map(({ g, tree: t }) => {
                 const shown = t.roots.filter((r) => !q || keeps(t, r, q));
                 if (q && shown.length === 0) return null;
-                const folded = q === '' && isFolded(g, ui.folds, { current: repo?.id, selected });
+                const folded = q === '' && isFolded(g, ui.repoFolds, { current: repo?.id });
                 const sum = countsText(g);
                 return (
                   <div className="sx-rg" key={g.repoId} data-testid="repo-group">
@@ -265,7 +265,7 @@ export function SessionTree({
                         aria-expanded={!folded}
                         title={`${g.name}: ${sum}`}
                         data-testid="repo-group-toggle"
-                        onClick={() => ui.toggleGroup(g.repoId, folded)}
+                        onClick={() => ui.toggleGroup(g.repoId, !folded)}
                       >
                         <Icon name={folded ? 'cr' : 'cd'} size="s" />
                         <span className="n">{g.name}</span>

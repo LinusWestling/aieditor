@@ -46,37 +46,69 @@ export function treeOrder(list: SessionSummary[]): Array<{ s: SessionSummary; de
   return out;
 }
 
-/* ---------------- archived group ---------------- */
+/* ---------------- collapsible groups ---------------- */
 
-export interface ArchivedFold {
-  /** What the user chose with the Archived heading: true = open, false = collapsed. */
+export interface GroupFold {
+  /** Whether the group shows its rows. */
   open: boolean;
-  /** The archived session the group opened itself for; null when the selection is not an archived one. */
+  /** The selection the group last opened itself for; null when the selected session is not in it. */
   revealedFor: string | null;
 }
 
-/** The Archived group as it starts: collapsed, nothing revealed. */
-export const ARCHIVED_FOLDED: ArchivedFold = { open: false, revealedFor: null };
+/** Every collapsible group's fold by id: repository headings, parent rows, "finished" folds, the Archived group. */
+export type GroupFolds = Readonly<Record<string, GroupFold>>;
+
+/** Does group `id` show its rows? A group nobody touched and nothing revealed shows `fallback`. */
+export const groupOpen = (folds: GroupFolds, id: string, fallback: boolean): boolean =>
+  folds[id]?.open ?? fallback;
 
 /**
- * The fold after the selection changed to an archived session (`selectedInGroup`, its id; null for
- * anything else). A session picked from elsewhere (palette, deep link) opens the group once; selecting
- * it again leaves the user's choice alone, so a group collapsed while one of its sessions is selected
- * stays collapsed. A selection outside the group forgets the reveal.
+ * The folds after the selection changed to `selected`, which sits in the groups `holding`. A group that
+ * has not seen this selection opens once, so a session picked from elsewhere (palette, deep link) is not
+ * hidden; a group that already opened itself for it is left exactly as the user left it, so a click that
+ * collapsed it holds. Groups without the selection forget their reveal. Returns the same object when
+ * nothing changes, so a re-render or a data refresh never reopens a group.
  */
-export function archivedFoldOnSelect(fold: ArchivedFold, selectedInGroup: string | null): ArchivedFold {
-  if (selectedInGroup === null) return { open: fold.open, revealedFor: null };
-  if (fold.revealedFor === selectedInGroup) return fold;
-  return { open: true, revealedFor: selectedInGroup };
+export function groupFoldsOnSelect(
+  folds: GroupFolds,
+  holding: ReadonlySet<string>,
+  selected: string | null,
+): GroupFolds {
+  let out: Record<string, GroupFold> | null = null;
+  const put = (id: string, fold: GroupFold) => {
+    out ??= { ...folds };
+    out[id] = fold;
+  };
+  for (const [id, f] of Object.entries(folds))
+    if (!holding.has(id) && f.revealedFor !== null) put(id, { open: f.open, revealedFor: null });
+  if (selected !== null)
+    for (const id of holding) {
+      const f = folds[id];
+      if (f === undefined || f.revealedFor !== selected) put(id, { open: true, revealedFor: selected });
+    }
+  return out ?? folds;
 }
 
 /**
- * The fold after a click on the heading: it always flips, whatever is selected. A selected archived
- * session is remembered as already revealed, so nothing reopens the group the user just closed. The
- * chat itself stays open; only the rows hide.
+ * The folds after a click on the heading of group `id`, which showed `shown` rows: it always flips,
+ * whatever is selected. A selected session inside the group is remembered as already revealed, so nothing
+ * reopens what the user just closed. Only the rows hide; the open chat stays open.
  */
-export function archivedFoldOnToggle(fold: ArchivedFold, selectedInGroup: string | null): ArchivedFold {
-  return { open: !fold.open, revealedFor: selectedInGroup ?? fold.revealedFor };
+export function groupFoldsOnToggle(
+  folds: GroupFolds,
+  id: string,
+  shown: boolean,
+  holding: ReadonlySet<string>,
+  selected: string | null,
+): GroupFolds {
+  const cur = folds[id];
+  return {
+    ...folds,
+    [id]: {
+      open: !shown,
+      revealedFor: holding.has(id) && selected !== null ? selected : (cur?.revealedFor ?? null),
+    },
+  };
 }
 
 /* ---------------- approval modes ---------------- */
