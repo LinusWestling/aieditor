@@ -2,16 +2,12 @@ import { useEffect, useRef } from 'react';
 import { Icon } from '../../../design/Icon.tsx';
 import type { SidebarState } from './useSidebarState.ts';
 
-/** The sidebar's title row (scope switch, filter, new session) and, when open, the filter field. */
+/** The sidebar's title row (filter, new session) and, when open, the filter field. */
 export function SidebarHead({
-  allScope,
-  onScope,
   filter,
   onNew,
   onPlusMenu,
 }: {
-  allScope: boolean;
-  onScope: () => void;
   filter: SidebarState['filter'];
   onNew: () => void;
   /** The + button's menu (new / resume) at a screen point: right-click, the menu key or a long press. */
@@ -24,16 +20,9 @@ export function SidebarHead({
   return (
     <>
       <div className="sx-head">
-        <button
-          type="button"
-          className="sx-h"
-          data-testid="sidebar-title"
-          title={allScope ? 'Show this repository ⌘⇧A' : 'Show all repositories ⌘⇧A'}
-          onClick={onScope}
-        >
-          {allScope ? 'All repositories' : 'Sessions'}
-          <Icon name="cd" size="s" />
-        </button>
+        <span className="sx-h" data-testid="sidebar-title">
+          All repositories
+        </span>
         <span className="sp" />
         <button
           ref={filter.searchBtn}

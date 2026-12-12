@@ -21,12 +21,11 @@ export function SessionRail({
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
-  const { scope, repos, labelOf } = useApp();
-  // In All scope the icons run repository by repository (same order as the sidebar), with a gap and a hairline
+  const { repos, labelOf } = useApp();
+  // The icons run repository by repository (same order as the sidebar), with a gap and a hairline
   // between runs; the tooltip names the repository.
   const rows = useMemo(() => {
     const live = sessions.filter((s) => !s.archived);
-    if (scope !== 'all') return treeOrder(live).map(({ s }) => ({ s, first: false, label: '' }));
     const label = new Map(repos.map((r) => [r.id, labelOf(r)]));
     return groupByRepo(live, repos).flatMap((g, i) =>
       treeOrder(g.sessions).map(({ s }, j) => ({
@@ -35,7 +34,7 @@ export function SessionRail({
         label: label.get(s.repoId) ?? '',
       })),
     );
-  }, [sessions, scope, repos, labelOf]);
+  }, [sessions, repos, labelOf]);
   const waiting = useMemo(() => new Set(perms.map((p) => p.sessionId)), [perms]);
   return (
     <aside className="panel irail" data-testid="session-rail">

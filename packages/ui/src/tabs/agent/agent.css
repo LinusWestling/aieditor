@@ -894,29 +894,9 @@ a.btn.disabled {
   gap: 4px;
   padding: 2px 4px;
   margin-left: -4px;
-  background: none;
-  border: 0;
-  border-radius: 6px;
   color: var(--text);
-  font: inherit;
   font-size: var(--t-md);
   font-weight: 600;
-  cursor: pointer;
-}
-.sx-h .i {
-  opacity: 0;
-  color: var(--text-3);
-  transition: opacity 0.12s;
-}
-.sx-h:hover .i,
-.sx-h:focus-visible .i {
-  opacity: 1;
-}
-.sx-h:hover {
-  background: var(--hover);
-}
-.sx-h:focus-visible {
-  outline: 2px solid var(--ac);
 }
 .sx-hb {
   width: 26px;
@@ -1728,10 +1708,10 @@ button.sx {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.sx-rgh .c .run {
+.sx-rgh .c.run {
   color: var(--run-text);
 }
-.sx-rgh .c .need {
+.sx-rgh .c.need {
   color: var(--warn);
 }
 

@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_REPOS, repoPill, START_SCOPE } from './repoPill.ts';
+import { ALL_REPOS, repoPill } from './repoPill.ts';
 
 const repo = { label: 'fitzap', path: '/dev/fitzap' };
-
-describe('START_SCOPE', () => {
-  it('opens on all repositories, not on one', () => {
-    expect(START_SCOPE).toBe('all');
-  });
-});
 
 describe('repoPill', () => {
   it('is locked on the Agent tab and names the open session’s repository, so it is always visible', () => {

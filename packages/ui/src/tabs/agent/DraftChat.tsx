@@ -64,7 +64,7 @@ export function DraftChat({
   preset?: DraftPreset | undefined;
   autoFocus?: boolean;
 }) {
-  const { api, repo, repos, toast, scope } = useApp();
+  const { api, repo, repos, toast } = useApp();
   const { settings } = useSettings();
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => {
@@ -125,7 +125,7 @@ export function DraftChat({
     setPickedRepo(wantRepo.id);
     setWt(null);
   }, [wantRepo]);
-  const repoId = draftRepoId(pickedRepo, repo?.id, repos, scope);
+  const repoId = draftRepoId(pickedRepo, repos);
   useEffect(() => onRepo?.(repoId), [repoId, onRepo]);
   const target = repos.find((r) => r.id === repoId);
   const inWindow = !!repo && repo.id === repoId;
