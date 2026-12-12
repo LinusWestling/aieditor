@@ -9,6 +9,7 @@ import {
   type ModelOption,
   type PermissionRequest,
   PROVIDERS,
+  type ProviderId,
   type QuestionAnswers,
   type SessionState,
   type SessionSummary,
@@ -32,6 +33,7 @@ import {
   hubEnvelope,
   type PromptImage,
   type PromptSource,
+  providerSlotInUse,
   type SessionRegistry,
   taskEnvelope,
 } from './registry.ts';
@@ -363,9 +365,29 @@ export class LiveSessionRegistry implements SessionRegistry {
 
   /* ---------------- lifecycle ---------------- */
 
+  #assertSlot(provider: ProviderId, hub: boolean): void {
+    const settings = this.#deps.settings.get();
+    const cap = settings.providerConcurrency[provider];
+    if (cap === undefined && !hub) return;
+    const active = this.list({}).filter(providerSlotInUse);
+    const providerCount = active.filter((s) => s.provider === provider).length;
+    if (cap !== undefined && providerCount >= cap)
+      fail(
+        'conflict',
+        `${PROVIDERS[provider].label} session cap is full (${providerCount}/${cap}). Close a session or archive a finished one to free a slot.`,
+      );
+    const hubCount = active.filter((s) => s.origin === 'hub').length;
+    if (hub && hubCount >= settings.hub.maxActive)
+      fail(
+        'conflict',
+        `Global active sub-agent cap is full (${hubCount}/${settings.hub.maxActive}). Stop a child or archive a finished one to free a slot.`,
+      );
+  }
+
   async create(req: CreateSessionRequest): Promise<SessionSummary> {
     if (this.#stopping) fail('conflict', 'the app is shutting down');
     const { backendId, mode, effort } = await this.#catalog.select(req, this.#deps.settings.get());
+    this.#assertSlot(req.provider, req.origin === 'hub');
     const parent = req.parentId ? this.#entry(req.parentId) : undefined;
     const t = now();
     const summary: SessionSummary = {
@@ -502,6 +524,14 @@ export class LiveSessionRegistry implements SessionRegistry {
       return e.summary;
     }
     const info = await this.#catalog.info(e.summary.backend);
+    if (e.starting) {
+      await e.starting;
+      return e.summary;
+    }
+    if (e.live) return e.summary;
+    if (this.#deps.settings.get().backends[e.summary.backend]?.enabled === false)
+      fail('unsupported', `${e.summary.backend} is disabled in Settings → Agents`);
+    this.#assertSlot(e.summary.provider, e.summary.origin === 'hub');
     const canResume = Boolean(e.summary.externalId && info?.capabilities.resume);
     if (e.summary.externalId && !canResume) {
       this.#system(

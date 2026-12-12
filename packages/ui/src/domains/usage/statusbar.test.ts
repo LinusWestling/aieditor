@@ -11,7 +11,6 @@ import {
   meterTone,
   planProgress,
   rereadWarning,
-  showsResetInline,
   windowShort,
   withChildren,
 } from './statusbar.ts';
@@ -49,9 +48,10 @@ describe('meter colouring', () => {
     expect(meterTone(100)).toBe('bad');
     expect(meterTone(null)).toBe('ok');
   });
-  it('shows the reset inline only when amber or red', () => {
-    expect(showsResetInline(60)).toBe(false);
-    expect(showsResetInline(75)).toBe(true);
+  it('warns at the configured provider threshold and marks a full limit red', () => {
+    expect(meterTone(84, 80, 100)).toBe('warn');
+    expect(meterTone(84, 90, 100)).toBe('ok');
+    expect(meterTone(100, 100, 100)).toBe('bad');
   });
   it('shortens window labels', () => {
     expect(windowShort({ id: 'session', label: '5-hour' })).toBe('5h');
