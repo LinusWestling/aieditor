@@ -97,6 +97,18 @@ describe('resolveLaunch: real CLIs', () => {
     ]);
   });
 
+  it('signs in to MiniMax with `mcode login`, keeping the launch override’s options', () => {
+    expect(harnessLogin('minimax-acp')).toEqual(['mcode', 'login', '--region', 'global']);
+    expect(harnessLogin('minimax-acp', { command: '/x/mcode', args: ['acp', '--profile', 'work'] })).toEqual([
+      '/x/mcode',
+      '--profile',
+      'work',
+      'login',
+      '--region',
+      'global',
+    ]);
+  });
+
   it('uses the same MiniMax profile when asking its terminal for plan usage', async () => {
     const dir = await tempDir();
     const mcode = path.join(dir, 'mcode');

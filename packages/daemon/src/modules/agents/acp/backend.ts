@@ -87,13 +87,10 @@ export function loginCommand(
   launch: LaunchSpec,
   methods: AcpAuthMethod[],
 ): string[] | undefined {
-  // MiniMax advertises mainland China first. Use its Global method for Cadre's sign-in button.
-  const term = methods.find(
-    (m) =>
-      m.type === 'terminal' && (profile.backend !== 'minimax-acp' || m.id === 'minimax-code-login-global'),
-  );
+  // MiniMax advertises `acp login`, mainland China first: the registry's `mcode login --region global` instead.
+  const term = profile.backend === 'minimax-acp' ? undefined : methods.find((m) => m.type === 'terminal');
   if (term) return [launch.command, ...launch.args, ...(term.args ?? [])];
-  // No terminal auth method advertised: the harness registry's sign-in.
+  // The harness registry's sign-in.
   return harnessLogin(profile.backend, launch);
 }
 
