@@ -9,6 +9,9 @@ import type {
 } from '@aieditor/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  ARCHIVED_FOLDED,
+  archivedFoldOnSelect,
+  archivedFoldOnToggle,
   changedFilesTotals,
   failedPrompt,
   limitCountdown,
@@ -73,6 +76,34 @@ describe('treeOrder', () => {
       ses('o', '0', 'gone'),
     ];
     expect(treeOrder(list).map(({ s, depth }) => `${s.id}${depth}`)).toEqual(['o0', 'a0', 'c1', 'd2', 'b0']);
+  });
+});
+
+describe('archived group fold', () => {
+  it('starts collapsed and opens once when an archived session is selected from elsewhere', () => {
+    expect(archivedFoldOnSelect(ARCHIVED_FOLDED, 'a')).toEqual({ open: true, revealedFor: 'a' });
+  });
+
+  it('collapses on a click even while one of its sessions is selected, and stays collapsed', () => {
+    const revealed = archivedFoldOnSelect(ARCHIVED_FOLDED, 'a');
+    const folded = archivedFoldOnToggle(revealed, 'a');
+    expect(folded.open).toBe(false);
+    // The same selection again (a re-render, a data refresh) must not reopen what the user closed.
+    expect(archivedFoldOnSelect(folded, 'a')).toEqual(folded);
+    expect(archivedFoldOnToggle(folded, 'a').open).toBe(true);
+  });
+
+  it('toggles open and closed with nothing archived selected', () => {
+    expect(archivedFoldOnToggle(ARCHIVED_FOLDED, null)).toEqual({ open: true, revealedFor: null });
+    expect(archivedFoldOnToggle({ open: true, revealedFor: null }, null)).toEqual(ARCHIVED_FOLDED);
+  });
+
+  it('reveals once per newly selected archived session and forgets it when the selection leaves', () => {
+    const folded = archivedFoldOnToggle(archivedFoldOnSelect(ARCHIVED_FOLDED, 'a'), 'a');
+    expect(archivedFoldOnSelect(folded, 'b').open).toBe(true);
+    const away = archivedFoldOnSelect(folded, null);
+    expect(away).toEqual({ open: false, revealedFor: null });
+    expect(archivedFoldOnSelect(away, 'a').open).toBe(true);
   });
 });
 

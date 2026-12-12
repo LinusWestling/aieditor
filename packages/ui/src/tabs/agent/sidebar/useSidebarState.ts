@@ -1,6 +1,12 @@
 import type { SessionSummary } from '@aieditor/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePref } from '../../../design/hooks/usePref.ts';
+import {
+  ARCHIVED_FOLDED,
+  type ArchivedFold,
+  archivedFoldOnSelect,
+  archivedFoldOnToggle,
+} from '../../../domains/sessions/logic.ts';
 import { readRepoFolds, writeRepoFolds } from '../scope.ts';
 import { COLLAPSED_KEY, parseCollapsed } from './layout.ts';
 
@@ -50,8 +56,13 @@ export function useSidebarState(selected: string | null, byId: ReadonlyMap<strin
       return next;
     });
 
-  /* archived section */
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  /* archived section: the user's choice, revealed once per newly selected archived session */
+  const [fold, setFold] = useState<ArchivedFold>(ARCHIVED_FOLDED);
+  const selectedInGroup = selected !== null && byId.get(selected)?.archived === true ? selected : null;
+  useEffect(() => {
+    setFold((f) => archivedFoldOnSelect(f, selectedInGroup));
+  }, [selectedInGroup]);
+  const toggleArchived = () => setFold((f) => archivedFoldOnToggle(f, selectedInGroup));
   /** Archived sessions ticked for deletion; null when not selecting. */
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const togglePick = (id: string) =>
@@ -80,8 +91,9 @@ export function useSidebarState(selected: string | null, byId: ReadonlyMap<strin
     toggleCollapsed,
     showFin,
     toggleFinished,
-    archivedOpen,
-    setArchivedOpen,
+    /** The Archived group shows its rows; the heading toggles it whatever is selected. */
+    archivedOpen: fold.open,
+    toggleArchived,
     picked,
     setPicked,
     togglePick,

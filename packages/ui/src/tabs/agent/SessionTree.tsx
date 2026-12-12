@@ -110,7 +110,9 @@ export function SessionTree({
   const repoName = useMemo(() => new Map(repos.map((r) => [r.id, labelOf(r)])), [repos, labelOf]);
   const ui = useSidebarState(selected, byId);
   const { q } = ui;
-  const archivedShown = ui.archivedOpen || archived.some((s) => s.id === selected);
+  /* The user's choice alone: a selected archived session reveals the group once (useSidebarState) but
+     never keeps it open, so the heading collapses it even while that chat is the selected one. */
+  const archivedShown = ui.archivedOpen;
   const checklist = useChecklist();
 
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -303,7 +305,7 @@ export function SessionTree({
                       aria-controls="archived-list"
                       onClick={() => {
                         if (archivedShown) ui.setPicked(null);
-                        ui.setArchivedOpen(!archivedShown);
+                        ui.toggleArchived();
                       }}
                       data-testid="archived-toggle"
                     >

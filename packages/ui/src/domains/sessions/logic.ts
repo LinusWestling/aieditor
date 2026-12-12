@@ -46,6 +46,39 @@ export function treeOrder(list: SessionSummary[]): Array<{ s: SessionSummary; de
   return out;
 }
 
+/* ---------------- archived group ---------------- */
+
+export interface ArchivedFold {
+  /** What the user chose with the Archived heading: true = open, false = collapsed. */
+  open: boolean;
+  /** The archived session the group opened itself for; null when the selection is not an archived one. */
+  revealedFor: string | null;
+}
+
+/** The Archived group as it starts: collapsed, nothing revealed. */
+export const ARCHIVED_FOLDED: ArchivedFold = { open: false, revealedFor: null };
+
+/**
+ * The fold after the selection changed to an archived session (`selectedInGroup`, its id; null for
+ * anything else). A session picked from elsewhere (palette, deep link) opens the group once; selecting
+ * it again leaves the user's choice alone, so a group collapsed while one of its sessions is selected
+ * stays collapsed. A selection outside the group forgets the reveal.
+ */
+export function archivedFoldOnSelect(fold: ArchivedFold, selectedInGroup: string | null): ArchivedFold {
+  if (selectedInGroup === null) return { open: fold.open, revealedFor: null };
+  if (fold.revealedFor === selectedInGroup) return fold;
+  return { open: true, revealedFor: selectedInGroup };
+}
+
+/**
+ * The fold after a click on the heading: it always flips, whatever is selected. A selected archived
+ * session is remembered as already revealed, so nothing reopens the group the user just closed. The
+ * chat itself stays open; only the rows hide.
+ */
+export function archivedFoldOnToggle(fold: ArchivedFold, selectedInGroup: string | null): ArchivedFold {
+  return { open: !fold.open, revealedFor: selectedInGroup ?? fold.revealedFor };
+}
+
 /* ---------------- approval modes ---------------- */
 
 export interface ModeInfo {
