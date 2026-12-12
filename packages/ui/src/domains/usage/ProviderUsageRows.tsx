@@ -1,7 +1,7 @@
 import { PROVIDERS, type ProviderId, type ProviderUsage } from '@aieditor/shared';
 import { Avatar } from '../../design/Icon.tsx';
 import { Meter } from '../../design/Meter.tsx';
-import { fmtResetAt, orderWindows } from './format.ts';
+import { fmtResetAt, orderWindows, quotaReadingLabel } from './format.ts';
 
 /** One provider's limits: each reported window as a Meter (session first), its spend, or "not reported". */
 export function ProviderLimits({ provider, u }: { provider: ProviderId; u: ProviderUsage | undefined }) {
@@ -25,6 +25,7 @@ export function ProviderLimits({ provider, u }: { provider: ProviderId; u: Provi
           key={w.id}
           label={w.label}
           pct={w.usedPct}
+          title={quotaReadingLabel(w)}
           provider={provider}
           resetLabel={fmtResetAt(w.resetsAt)}
         />

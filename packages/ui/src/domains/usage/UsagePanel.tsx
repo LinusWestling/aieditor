@@ -7,7 +7,7 @@ import { Avatar, Icon, providerVar } from '../../design/Icon.tsx';
 import { Meter } from '../../design/Meter.tsx';
 import { useSettings } from '../settings/data.ts';
 import { useUsage } from './data.ts';
-import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
+import { fmtAgo, fmtMoney, fmtReset, fmtTokens, quotaReadingLabel, roundPct } from './format.ts';
 import { type CacheInfo, fmtCache, fmtTtl, type PlanProgress } from './statusbar.ts';
 
 const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
@@ -54,7 +54,7 @@ function ProviderCard({
   const ctxLabel = sess?.context || active ? 'context' : 'last session';
   const cache = sess?.cache ?? (active ? u?.cache : undefined);
   const windows = u?.windows ?? [];
-  const reported = windows.filter((w) => w.usedPct !== null);
+  const reported = windows.filter((w) => w.usedPct !== null || w.stale);
   return (
     <div
       className={`card pad stack gap-1h${active ? ' us-active' : ''}`}
@@ -76,6 +76,7 @@ function ProviderCard({
           key={w.id}
           label={w.label}
           pct={w.usedPct}
+          title={quotaReadingLabel(w)}
           resetLabel={w.resetsAt ? fmtReset(w.resetsAt) : undefined}
           provider={provider}
         />

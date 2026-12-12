@@ -13,6 +13,7 @@ import {
   fmtTokens,
   highestPct,
   primaryWindow,
+  quotaReadingLabel,
   roundPct,
   weeklyWindow,
 } from './format.ts';
@@ -228,11 +229,16 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
                   );
                 })}
                 <Tip>
-                  {windows.map((w, i) => (
+                  {u?.windows.map((w, i) => (
                     <div key={w.id}>
                       {i > 0 && <hr />}
-                      <Row k={w.label} v={`${roundPct(w.usedPct as number)}%`} strong />
-                      {w.resetsAt ? (
+                      <Row
+                        k={w.label}
+                        v={w.usedPct === null ? 'Unknown' : `${roundPct(w.usedPct)}%`}
+                        strong
+                      />
+                      {w.asOf && <Row k="Reading" v={quotaReadingLabel(w) ?? ''} />}
+                      {!w.stale && w.resetsAt ? (
                         <Row
                           k="Resets"
                           v={`${fmtResetLong(w.resetsAt)} · in ${fmtIn(Date.parse(w.resetsAt) - now)}`}

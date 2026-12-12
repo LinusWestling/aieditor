@@ -11,6 +11,7 @@ import { type Clock, UsageStore } from './store.ts';
 export { readAcpUsage } from './acp.ts';
 export { claudeStatusLineSetting, parseClaudeStatusLine } from './claude-statusline.ts';
 export { type UsageEnvelope, usageEnvelopeSchema } from './envelope.ts';
+export { parseUsageLimit } from './limit.ts';
 export { ensureShim, STATUSLINE_SHIM_SOURCE } from './statuslineShim.ts';
 export { type Clock, UsageStore } from './store.ts';
 
@@ -18,15 +19,13 @@ export { type Clock, UsageStore } from './store.ts';
  * Per-provider usage/limits readers (D30, D35). Report only what a CLI reports; unavailable → available:false (n/a).
  *
  * Owner: W7. Methods: usage.snapshot, usage.refresh. Event: usage.updated. See README.md.
- * The daemon has no module stop hook: watchers and timers are unref'd so the module never keeps the
- * process alive, and `stopUsage()` releases them for whoever wants an explicit shutdown (tests).
+ * The daemon stop hook releases the watcher, timers and account probes.
  */
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
-const running = new Set<() => void>();
+const running = new Set<() => Promise<void>>();
 
-export function stopUsage(): void {
-  for (const stop of running) stop();
-  running.clear();
+export async function stopUsage(): Promise<void> {
+  await Promise.all([...running].map((stop) => stop()));
 }
 
 export function registerUsage(
@@ -40,20 +39,18 @@ export function registerUsage(
     opts.accountLaunch ??
       ((p) => resolveAccountLaunch(p, ctx.settings.get().backends[ACCOUNT_BACKEND[p]]?.command)),
     ctx.config.dataDir,
-    (provider, report) =>
+    (provider, report, startedAt) =>
       store.report(
         { sessionId: `account:${provider}`, provider, backend: ACCOUNT_BACKEND[provider] },
         report,
-        {
-          keepLimit: true,
-        },
+        { at: startedAt },
       ),
   );
 
   ctx.sessions.setUsageListener((session, raw) => {
-    // A turn of Codex or Kimi moved the account's numbers.
-    if (session.provider === 'codex' || session.provider === 'kimi') void account.read(session.provider);
-    const report = readAcpUsage(raw, session.backend);
+    const report = readAcpUsage(raw, session.backend, store.clock.now());
+    if (report?.context && (session.provider === 'codex' || session.provider === 'kimi'))
+      void account.read(session.provider);
     if (report)
       store.report({ sessionId: session.id, provider: session.provider, backend: session.backend }, report);
   });
@@ -72,24 +69,23 @@ export function registerUsage(
   void watcher.start().catch((e) => ctx.log.warn('usage: status-line watcher failed', { error: String(e) }));
   void store.refreshLogin();
 
-  running.add(() => {
+  const stop = async () => {
+    running.delete(stop);
+    ctx.sessions.setUsageListener(() => {});
     offBus();
-    account.stop();
     watcher.stop();
     store.dispose();
-  });
+    await account.stop();
+  };
+  running.add(stop);
+  ctx.onStop.push(stop);
 
-  ctx.onStop.push(stopUsage);
-
-  router.register('usage.snapshot', () => {
-    // Answer at once; account limits follow as `usage.updated`.
-    void account.refresh();
-    return store.snapshot();
-  });
+  router.register('usage.snapshot', () => store.snapshot());
   router.register('usage.refresh', async () => {
     // Re-read what is on disk, re-probe login and ask the CLIs for account limits again.
     await Promise.all([watcher.rescan(), store.refreshLogin(true), account.refresh(true)]);
     return store.snapshot();
   });
+  void account.refresh();
   return store;
 }

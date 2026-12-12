@@ -9,16 +9,18 @@ export function Meter({
   label,
   pct,
   resetLabel,
+  title,
   provider,
 }: {
   label: string;
   pct: number | null;
   resetLabel?: string;
+  title?: string | undefined;
   provider: ProviderId;
 }) {
   if (pct === null)
     return (
-      <div className="mline">
+      <div className="mline" title={title}>
         <span>{label}</span>
         <span className="meter na" />
         <b className="t3">n/a</b>
@@ -26,7 +28,7 @@ export function Meter({
       </div>
     );
   return (
-    <div className="mline">
+    <div className="mline" title={title}>
       <span>{label}</span>
       <span
         className={`meter ${pct >= 90 ? 'warn' : 'p'}`}

@@ -1229,7 +1229,14 @@ describe('hub: delegating to a chosen provider, backend, model and effort', () =
         available: true,
         login: { status: 'signed-in', method: null },
         windows: [
-          { id: 'session', label: '5-hour', usedPct: 82, resetsAt: '2026-12-11T14:00:00Z' },
+          {
+            id: 'session',
+            label: '5-hour',
+            usedPct: null,
+            resetsAt: '2026-12-11T14:00:00Z',
+            asOf: '2026-12-11T10:00:00Z',
+            stale: true,
+          },
           { id: 'weekly', label: 'Weekly', usedPct: null },
         ],
         limitHit: { windowId: 'session', resetsAt: '2026-12-11T14:00:00Z' },
@@ -1239,8 +1246,9 @@ describe('hub: delegating to a chosen provider, backend, model and effort', () =
     const res = await mcp.tool('list_agents', {});
     const row = (p: string) => res.data.providers.find((x: { provider: string }) => x.provider === p);
     expect(row('claude').usage).toEqual({
+      as_of: '2026-12-11T10:00:00Z',
       windows: [
-        { id: 'session', label: '5-hour', used_pct: 82, resets_at: '2026-12-11T14:00:00Z' },
+        { id: 'session', label: '5-hour', used_pct: null, resets_at: '2026-12-11T14:00:00Z', stale: true },
         { id: 'weekly', label: 'Weekly', used_pct: null },
       ],
       limit_hit: { window: 'session', resets_at: '2026-12-11T14:00:00Z' },

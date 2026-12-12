@@ -258,6 +258,12 @@ export class LiveSessionRegistry implements SessionRegistry {
       item: (op, item) => {
         // Same as `state`: a stopped CLI's late output does not land in an archived or closing session.
         if (e.closing || e.summary.archived) return;
+        // ACP streams cumulative text. Ignore old replies replayed by a starting session.
+        if (
+          (item.kind === 'agent' && e.live) ||
+          (item.kind === 'system' && item.level === 'error' && item.code !== 'limit')
+        )
+          this.#usage?.(e.summary, { message: item.text });
         this.#item(e, op, item);
       },
       toolCall: (call: ToolCall) =>
