@@ -1,6 +1,7 @@
 import { APP_NAME, type RecentRepo, type SessionSummary } from '@aieditor/shared';
 import { isLive } from '../../domains/sessions/archive.ts';
 import { buildTree, subCounts } from '../../domains/sessions/list.ts';
+import type { GroupFolds } from '../../domains/sessions/logic.ts';
 import { repoLabel } from '../../state/repoLabel.ts';
 
 /**
@@ -88,17 +89,18 @@ export function groupByRepo(
 export const isActiveGroup = (g: Pick<RepoGroup, 'running' | 'needs'>) => g.running > 0 || g.needs > 0;
 
 /**
- * Is the group folded? An explicit choice (`overrides`) wins; otherwise a group folds when nothing in it is
- * active, except the repository the window is in. A group holding the selected session is never folded.
+ * Is the group folded? A recorded fold (`folds`: a click, or the reveal for a session selected from
+ * elsewhere) wins; otherwise a group folds when nothing in it is active, except the repository the window is
+ * in. The selected session never forces a group open: useSidebarState reveals its group once, and a click on
+ * the heading collapses it again.
  */
 export function isFolded(
   g: RepoGroup,
-  overrides: Readonly<Record<string, boolean>>,
-  opts: { current?: string | undefined; selected?: string | null | undefined } = {},
+  folds: GroupFolds,
+  opts: { current?: string | undefined } = {},
 ): boolean {
-  if (opts.selected && g.sessions.some((s) => s.id === opts.selected)) return false;
-  const o = overrides[g.repoId];
-  if (o !== undefined) return o;
+  const f = folds[g.repoId];
+  if (f) return !f.open;
   return !isActiveGroup(g) && g.repoId !== opts.current;
 }
 

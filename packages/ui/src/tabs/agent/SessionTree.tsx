@@ -109,7 +109,9 @@ export function SessionTree({
   const repoName = useMemo(() => new Map(repos.map((r) => [r.id, labelOf(r)])), [repos, labelOf]);
   const ui = useSidebarState(selected, byId);
   const { q } = ui;
-  const archivedShown = ui.archivedOpen || archived.some((s) => s.id === selected);
+  /* The user's choice alone: a selected archived session reveals the group once (useSidebarState) but
+     never keeps it open, so the heading collapses it even while that chat is the selected one. */
+  const archivedShown = ui.archivedOpen;
   const checklist = useChecklist();
 
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -182,9 +184,9 @@ export function SessionTree({
     now,
     q,
     repoName,
-    collapsed: ui.collapsed,
-    showFin: ui.showFin,
-    toggleCollapsed: ui.toggleCollapsed,
+    kidsOpen: ui.kidsOpen,
+    finOpen: ui.finOpen,
+    toggleKids: ui.toggleKids,
     toggleFinished: ui.toggleFinished,
     onSelect,
     onArchive,
@@ -244,7 +246,7 @@ export function SessionTree({
               {groups.map(({ g, tree: t }) => {
                 const shown = t.roots.filter((r) => !q || keeps(t, r, q));
                 if (q && shown.length === 0) return null;
-                const folded = q === '' && isFolded(g, ui.folds, { current: repo?.id, selected });
+                const folded = q === '' && isFolded(g, ui.repoFolds, { current: repo?.id });
                 const sum = countsText(g);
                 return (
                   <div className="sx-rg" key={g.repoId} data-testid="repo-group">
@@ -255,7 +257,7 @@ export function SessionTree({
                         aria-expanded={!folded}
                         title={`${g.name}: ${g.active} active of ${g.sessions.length} · ${sum}`}
                         data-testid="repo-group-toggle"
-                        onClick={() => ui.toggleGroup(g.repoId, folded)}
+                        onClick={() => ui.toggleGroup(g.repoId, !folded)}
                       >
                         <Icon name={folded ? 'cr' : 'cd'} size="s" />
                         <span className="n">{g.name}</span>
@@ -293,7 +295,7 @@ export function SessionTree({
                       aria-controls="archived-list"
                       onClick={() => {
                         if (archivedShown) ui.setPicked(null);
-                        ui.setArchivedOpen(!archivedShown);
+                        ui.toggleArchived();
                       }}
                       data-testid="archived-toggle"
                     >

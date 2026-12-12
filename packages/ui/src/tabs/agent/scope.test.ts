@@ -119,11 +119,15 @@ describe('isFolded', () => {
   });
   it('keeps a needs-you repository open by default (it shows in the heading when folded by hand)', () => {
     expect(isFolded(g({ needs: 1 }), {})).toBe(false);
-    expect(isFolded(g({ needs: 1 }), { x: true })).toBe(true);
+    expect(isFolded(g({ needs: 1 }), { x: { open: false, revealedFor: null } })).toBe(true);
   });
-  it('lets an explicit choice win, but never hides the selected session', () => {
-    expect(isFolded(g(), { x: false })).toBe(false);
+  it("keeps the user's choice even while the selected session sits in the group", () => {
     const s = mk('x');
-    expect(isFolded(g({ sessions: [s] }), { x: true }, { selected: s.id })).toBe(false);
+    expect(isFolded(g({ sessions: [s] }), { x: { open: false, revealedFor: s.id } })).toBe(true);
+    expect(isFolded(g({ sessions: [s] }), { x: { open: true, revealedFor: null } })).toBe(false);
+  });
+  it('shows a group revealed for the session selected from elsewhere', () => {
+    const s = mk('x');
+    expect(isFolded(g({ sessions: [s] }), { x: { open: true, revealedFor: s.id } })).toBe(false);
   });
 });

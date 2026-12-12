@@ -11,6 +11,9 @@ import { describe, expect, it } from 'vitest';
 import {
   changedFilesTotals,
   failedPrompt,
+  groupFoldsOnSelect,
+  groupFoldsOnToggle,
+  groupOpen,
   limitCountdown,
   MODE_ORDER,
   MODES,
@@ -73,6 +76,74 @@ describe('treeOrder', () => {
       ses('o', '0', 'gone'),
     ];
     expect(treeOrder(list).map(({ s, depth }) => `${s.id}${depth}`)).toEqual(['o0', 'a0', 'c1', 'd2', 'b0']);
+  });
+});
+
+describe('group folds', () => {
+  const holding = (...ids: string[]) => new Set(ids);
+
+  it('shows a group nobody touched by its default rule', () => {
+    expect(groupOpen({}, 'petLocker', false)).toBe(false);
+    expect(groupOpen({}, 'petLocker', true)).toBe(true);
+    expect(groupOpen({ petLocker: { open: true, revealedFor: null } }, 'petLocker', false)).toBe(true);
+  });
+
+  it('opens a group once when a session inside it is selected from elsewhere', () => {
+    const folds = groupFoldsOnSelect({}, holding('archived'), 'a');
+    expect(folds.archived).toEqual({ open: true, revealedFor: 'a' });
+    expect(groupOpen(folds, 'archived', false)).toBe(true);
+  });
+
+  it('collapses on a click even while one of its sessions is selected, and stays collapsed', () => {
+    const revealed = groupFoldsOnSelect({}, holding('petLocker'), 'a');
+    const folded = groupFoldsOnToggle(revealed, 'petLocker', true, holding('petLocker'), 'a');
+    expect(groupOpen(folded, 'petLocker', false)).toBe(false);
+    // The same selection again (a re-render, a data refresh) must not reopen what the user closed.
+    const again = groupFoldsOnSelect(folded, holding('petLocker'), 'a');
+    expect(again).toBe(folded);
+    expect(groupOpen(again, 'petLocker', false)).toBe(false);
+    // And the next click opens it again.
+    expect(
+      groupOpen(groupFoldsOnToggle(again, 'petLocker', false, holding('petLocker'), 'a'), 'petLocker', false),
+    ).toBe(true);
+  });
+
+  it('toggles a group that does not hold the selection', () => {
+    const opened = groupFoldsOnToggle({}, 'petLocker', false, holding(), null);
+    expect(opened.petLocker).toEqual({ open: true, revealedFor: null });
+    expect(groupFoldsOnToggle(opened, 'petLocker', true, holding(), null).petLocker).toEqual({
+      open: false,
+      revealedFor: null,
+    });
+  });
+
+  it('reveals once per newly selected session and forgets it when the selection leaves', () => {
+    const folded = groupFoldsOnToggle(
+      groupFoldsOnSelect({}, holding('petLocker'), 'a'),
+      'petLocker',
+      true,
+      holding('petLocker'),
+      'a',
+    );
+    // Another session of the same group, picked from elsewhere: revealed again, once.
+    expect(groupOpen(groupFoldsOnSelect(folded, holding('petLocker'), 'b'), 'petLocker', false)).toBe(true);
+    // Selection leaves the group, then comes back: revealed again.
+    const away = groupFoldsOnSelect(folded, holding(), null);
+    expect(away.petLocker).toEqual({ open: false, revealedFor: null });
+    expect(groupOpen(groupFoldsOnSelect(away, holding('petLocker'), 'a'), 'petLocker', false)).toBe(true);
+  });
+
+  it('reveals every group the selection sits in (repository heading, parent row, finished fold)', () => {
+    const folds = groupFoldsOnSelect({}, holding('petLocker', 'parent', 'fin'), 'kid');
+    expect(groupOpen(folds, 'petLocker', false)).toBe(true);
+    expect(groupOpen(folds, 'parent', false)).toBe(true);
+    expect(groupOpen(folds, 'fin', false)).toBe(true);
+  });
+
+  it('returns the same object when nothing changes, so a re-render cannot reopen a group', () => {
+    const folds = groupFoldsOnSelect({}, holding('petLocker'), 'a');
+    expect(groupFoldsOnSelect(folds, holding('petLocker'), 'a')).toBe(folds);
+    expect(groupFoldsOnSelect({}, holding(), null)).toEqual({});
   });
 });
 

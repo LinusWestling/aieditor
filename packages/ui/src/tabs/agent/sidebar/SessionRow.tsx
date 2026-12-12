@@ -5,7 +5,6 @@ import { finishedChildren } from '../../../domains/sessions/archive.ts';
 import {
   agentLabel,
   agentParts,
-  below,
   childKind,
   countTitle,
   formatAgo,
@@ -33,9 +32,12 @@ export interface RowEnv {
   /** Active filter text, lower-cased ('' = none). */
   q: string;
   repoName: ReadonlyMap<string, string>;
-  collapsed: ReadonlySet<string>;
-  showFin: ReadonlySet<string>;
-  toggleCollapsed: (id: string, to?: boolean) => void;
+  /** Does this parent's row show its children? (The user's fold; the selection never forces it.) */
+  kidsOpen: (id: string) => boolean;
+  /** Does this parent's "finished" fold show its sessions? */
+  finOpen: (id: string) => boolean;
+  /** Fold or unfold a parent's children; no `open` flips it. */
+  toggleKids: (id: string, open?: boolean) => void;
   toggleFinished: (id: string) => void;
   onSelect: (id: string) => void;
   onArchive: (s: SessionSummary) => void;
@@ -90,9 +92,8 @@ export function SessionRow({
   const counts = inArchive ? NO_COUNTS : subCounts(t, s.id, permSet);
   const fin = inArchive || s.archived ? [] : finishedChildren(env.sessions, s.id);
   const finSet = new Set(fin.map((c) => c.id));
-  const selInFin = fin.some((c) => c.id === selected || below(t, c.id).some((d) => d.id === selected));
-  const finOpen = env.showFin.has(s.id) || selInFin || q !== '';
-  const foldedKids = env.collapsed.has(s.id) && q === '';
+  const finOpen = q !== '' || env.finOpen(s.id);
+  const foldedKids = q === '' && !env.kidsOpen(s.id);
   const selfMatch = matchesFilter(s, q);
   const shownKids = foldedKids
     ? []
@@ -178,10 +179,10 @@ export function SessionRow({
               else archiveToggle();
             } else if (e.key === 'ArrowRight' && counts.total > 0 && foldedKids) {
               e.preventDefault();
-              env.toggleCollapsed(s.id, false);
+              env.toggleKids(s.id, true);
             } else if (e.key === 'ArrowLeft' && counts.total > 0 && !foldedKids) {
               e.preventDefault();
-              env.toggleCollapsed(s.id, true);
+              env.toggleKids(s.id, false);
             }
           }}
           aria-keyshortcuts="Delete"
@@ -264,7 +265,7 @@ export function SessionRow({
             aria-label={`${foldedKids ? 'Expand' : 'Collapse'} children, ${countTitle(counts.active, counts.total, counts.kinds)}`}
             aria-expanded={!foldedKids}
             data-testid="subs-toggle"
-            onClick={() => env.toggleCollapsed(s.id)}
+            onClick={() => env.toggleKids(s.id)}
           >
             <Icon name="cd" size="s" />
             <span data-testid="subs-count">
