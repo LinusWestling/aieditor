@@ -7,6 +7,7 @@ import {
   type AgentBackendInfo,
   type BackendId,
   type EventTopic,
+  envVar,
   HUB_MCP_NAME,
   type MethodName,
   type ProviderUsage,
@@ -17,7 +18,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 // Dev-only workspace package (W0): the real mock ACP agent and its MCP client.
 import { startInProcess } from '../../mock-agent/src/testing.ts';
 import type { DaemonContext } from '../src/core/context.ts';
+import { AcpBackend } from '../src/modules/agents/acp/backend.ts';
+import { ACP_PROFILES } from '../src/modules/agents/acp/profiles.ts';
 import type { AgentBackend, EffortInfo, HubLaunch } from '../src/modules/agents/backend.ts';
+import { resolveLaunch } from '../src/modules/agents/launch.ts';
 import { HUB_HTTP_PATH } from '../src/modules/hub/http.ts';
 import { type HubRuntime, registerHub } from '../src/modules/hub/index.ts';
 import { createWorktreeService, registerWorktrees } from '../src/modules/worktrees/index.ts';
@@ -243,6 +247,42 @@ describe('hub MCP server through the stdio shim', () => {
       untrusted: true,
     });
     expect(r.sessions.delivered.at(-1)).toMatchObject({ direction: 'report', deliver: false });
+  });
+
+  it('lists missing MiniMax Code and applies ordinary auto-delegation after it becomes available', async () => {
+    const r = await rig();
+    const home = await tempDir();
+    const env: NodeJS.ProcessEnv = { PATH: '', HOME: home };
+    r.sessions.registerBackend(
+      new AcpBackend(ACP_PROFILES['minimax-acp'], {
+        resolveLaunch: (b) => resolveLaunch(b, { env }),
+        log: r.ctx.log,
+        appVersion: 'test',
+        env: () => ({ PATH: process.env.PATH ?? '', HOME: home, MOCK_STATE_DIR: home }),
+      }),
+    );
+    const parent = await r.session({ autoDelegate: true });
+    const mcp = connect(r.rt.launchFor(parent));
+    const args = { provider: 'minimax', title: 'Review edits', task: 'Review changes', worktree: 'parent' };
+    const missing = await mcp.tool('list_agents', {});
+    expect(missing.data.providers).toContainEqual(
+      expect.objectContaining({
+        provider: 'minimax',
+        available: false,
+        backends: [
+          expect.objectContaining({ backend: 'minimax-acp', installed: false, note: 'not installed' }),
+        ],
+      }),
+    );
+    expect((await mcp.tool('spawn_session', args)).text).toContain('not installed');
+    env[envVar('MOCK_AGENTS')] = '1';
+    const started = await mcp.tool('spawn_session', args);
+    expect(started.data.status).toBe('started');
+    expect(r.sessions.get(started.data.session_id)).toMatchObject({
+      provider: 'minimax',
+      backend: 'minimax-acp',
+    });
+    expect(r.events.some((e) => e.topic === 'hub.spawnRequested')).toBe(false);
   });
 
   it('deny with a note reaches the agent', async () => {

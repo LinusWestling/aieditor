@@ -36,6 +36,8 @@ const UNAVAILABLE: Record<ProviderId, string> = {
   codex: 'Codex has not reported usage yet.',
   gemini: 'Gemini reports token counts only, and none have arrived yet.',
   kimi: 'Kimi Code has not reported usage yet.',
+  minimax:
+    'MiniMax Code reports session context after a response. Plan limits are in MiniMax Code (/status).',
 };
 
 /** Latest data of one source for one session (fields merge: a report only replaces what it carries). */
@@ -209,9 +211,11 @@ export class UsageStore {
     );
     if (!out.available) {
       out.unavailableReason =
-        backend === 'antigravity-acp'
-          ? `Antigravity does not report usage to ${APP_NAME}, so there is nothing to show.`
-          : UNAVAILABLE[provider];
+        info?.installed === false && provider === 'minimax'
+          ? 'MiniMax Code is not installed'
+          : backend === 'antigravity-acp'
+            ? `Antigravity does not report usage to ${APP_NAME}, so there is nothing to show.`
+            : UNAVAILABLE[provider];
     }
     return out;
   }

@@ -28,6 +28,11 @@ one-run token, `GET /api/v1/oauth/usage`). No model call; the CLI uses its own l
 first `usage.snapshot`, repeat every 5 minutes, follow a turn of that provider and the Refresh button.
 Commands come from `resolveAccountLaunch` (agents/launch.ts); mock mode has none.
 
+MiniMax Code reports context limits and usage through ACP `usage_update`. Its ACP `/usage` is a session
+report. Account quota is available through `/status` or `/usage` in the interactive terminal, and the
+[Token Plan quota API](https://platform.minimax.io/subscribe/token-plan) requires a separate subscription key.
+Cadre shows context from ACP and leaves plan windows unavailable.
+
 ## Raw shapes `readAcpUsage` accepts
 
 - ACP `usage_update`: `{ sessionUpdate: 'usage_update', used, size, cost?: { amount, currency } }` (also wrapped in `{ update }`)

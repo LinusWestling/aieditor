@@ -34,6 +34,8 @@ interface Running {
 }
 
 const PROTOCOL_VERSION = 1;
+const MINIMAX_PERMISSIONS = { default: 'ask', auto: 'auto', bypassPermissions: 'yolo' } as const;
+const MINIMAX_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export class MockAcpAgent {
   readonly persona: Persona;
@@ -55,6 +57,7 @@ export class MockAcpAgent {
   /** Every child id ever announced: requests addressed to one are refused with -32602. */
   #knownChildren = new Set<string>();
   #ids = 0;
+  #minimaxPermission: keyof typeof MINIMAX_PERMISSIONS = 'default';
   #extra: RunnerHost['extra'];
 
   constructor(opts: AcpAgentOptions) {
@@ -155,6 +158,8 @@ export class MockAcpAgent {
   }
 
   semantic(rec: SessionRecord): ModeSemantic {
+    if (this.persona.provider === 'minimax' && rec.modeId === 'default')
+      return MINIMAX_PERMISSIONS[this.#minimaxPermission];
     return this.persona.modes.find((m) => m.id === rec.modeId)?.semantic ?? 'ask';
   }
 
@@ -177,15 +182,29 @@ export class MockAcpAgent {
   }
 
   configOptions(rec: SessionRecord) {
+    const minimax = this.persona.provider === 'minimax';
     return [
-      {
-        id: 'mode',
-        name: 'Mode',
-        category: 'mode',
-        type: 'select',
-        currentValue: rec.modeId,
-        options: this.persona.modes.map((m) => ({ value: m.id, name: m.name, description: m.description })),
-      },
+      minimax
+        ? {
+            id: 'permissionMode',
+            name: 'Permission mode',
+            category: '_permission',
+            type: 'select',
+            currentValue: this.#minimaxPermission,
+            options: Object.keys(MINIMAX_PERMISSIONS).map((value) => ({ value, name: value })),
+          }
+        : {
+            id: 'mode',
+            name: 'Mode',
+            category: 'mode',
+            type: 'select',
+            currentValue: rec.modeId,
+            options: this.persona.modes.map((m) => ({
+              value: m.id,
+              name: m.name,
+              description: m.description,
+            })),
+          },
       {
         id: 'model',
         name: 'Model',
@@ -194,6 +213,18 @@ export class MockAcpAgent {
         currentValue: rec.model,
         options: this.persona.models,
       },
+      ...(minimax
+        ? [
+            {
+              id: 'thinkingEffort',
+              name: 'Thinking effort',
+              category: 'thought_level',
+              type: 'select',
+              currentValue: rec.effort ?? 'default',
+              options: MINIMAX_EFFORTS.map((value) => ({ value, name: value })),
+            },
+          ]
+        : []),
     ];
   }
 
@@ -249,6 +280,8 @@ export class MockAcpAgent {
         this.peer.notify('auth/status_update', this.#authStatus());
         return {};
       case 'auth/status':
+        if (this.persona.provider === 'minimax')
+          throw new RpcError(RPC.methodNotFound, 'auth/status not supported');
         return this.#authStatus();
       case 'session/new':
         return this.#newSession(params);
@@ -261,6 +294,7 @@ export class MockAcpAgent {
       case 'session/list': {
         if (!this.persona.sessionCaps.list)
           throw new RpcError(RPC.methodNotFound, 'session/list not supported');
+        if (this.persona.provider === 'minimax') this.#requireAuth();
         const cwd = typeof params.cwd === 'string' ? params.cwd : undefined;
         return {
           sessions: listRecords(this.dir, cwd).map((r) => ({
@@ -305,7 +339,15 @@ export class MockAcpAgent {
       case 'session/set_config_option': {
         const rec = this.#session(params);
         const value = String(params.value ?? '');
-        if (params.configId === 'mode') {
+        if (this.persona.provider === 'minimax' && params.configId === 'permissionMode') {
+          if (!Object.hasOwn(MINIMAX_PERMISSIONS, value))
+            throw new RpcError(RPC.invalidParams, `unknown permission mode "${value}"`);
+          this.#minimaxPermission = value as keyof typeof MINIMAX_PERMISSIONS;
+        } else if (this.persona.provider === 'minimax' && params.configId === 'thinkingEffort') {
+          if (!MINIMAX_EFFORTS.includes(value))
+            throw new RpcError(RPC.invalidParams, `unknown effort "${value}"`);
+          rec.effort = value;
+        } else if (params.configId === 'mode' && this.persona.provider !== 'minimax') {
           if (!this.persona.modes.some((m) => m.id === value))
             throw new RpcError(RPC.invalidParams, `unknown mode "${value}"`);
           this.setMode(rec, value);
@@ -365,7 +407,7 @@ export class MockAcpAgent {
           ...(sc.close ? { close: {} } : {}),
           ...(sc.delete ? { delete: {} } : {}),
         },
-        auth: { status: {}, logout: {} },
+        ...(p.provider === 'minimax' ? {} : { auth: { status: {}, logout: {} } }),
       },
       agentInfo: p.agentInfo,
       // Terminal methods only when the client can run them (auth.terminal).

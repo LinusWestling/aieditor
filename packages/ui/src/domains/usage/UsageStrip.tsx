@@ -1,4 +1,10 @@
-import type { ChatItem, PermissionRequest, ProviderId, SessionSummary } from '@aieditor/shared';
+import {
+  type ChatItem,
+  type PermissionRequest,
+  PROVIDER_IDS,
+  type ProviderId,
+  type SessionSummary,
+} from '@aieditor/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { useNow } from '../../design/hooks/useNow.ts';
@@ -33,8 +39,6 @@ import {
 } from './statusbar.ts';
 import { CacheMeter, CacheTip, RingMeter, Row, Tip } from './stripParts.tsx';
 import { UsagePanel } from './UsagePanel.tsx';
-
-const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
 interface Props {
   /** The session whose composer this sits above. */
@@ -120,7 +124,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
 
   if (!snap.loaded) return null;
 
-  const others = ORDER.filter((p) => p !== prov);
+  const others = PROVIDER_IDS.filter((p) => p !== prov);
   const handoffTarget = others.find((p) => {
     const o = snap.usage.find((x) => x.provider === p);
     return o?.login.status === 'signed-in' && !o.limitHit;

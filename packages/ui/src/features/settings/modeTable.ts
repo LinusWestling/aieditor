@@ -15,6 +15,7 @@ export const BACKEND_LABEL: Record<BackendId, { name: string; how: string }> = {
   'antigravity-acp': { name: 'Gemini · Antigravity', how: 'ACP mode at start' },
   'gemini-cli-acp': { name: 'Gemini · Gemini CLI', how: 'ACP mode at start' },
   'kimi-acp': { name: 'Kimi Code', how: 'ACP mode at start' },
+  'minimax-acp': { name: 'MiniMax Code', how: 'ACP permission and session modes' },
 };
 
 /** Static copy of ARCHITECTURE §5, used until `agents.list` reports each CLI's own mode names at runtime. */
@@ -54,5 +55,11 @@ export const STATIC_MODES: Record<BackendId, ModeMapping[]> = {
     { mode: 'accept-edits', native: 'default' },
     { mode: 'plan', native: 'plan' },
     { mode: 'yolo', native: 'yolo' },
+  ],
+  'minimax-acp': [
+    { mode: 'ask', native: 'default' },
+    { mode: 'accept-edits', native: 'auto', note: 'MiniMax can also auto-approve other tool calls' },
+    { mode: 'plan', native: 'plan' },
+    { mode: 'yolo', native: 'bypassPermissions' },
   ],
 };

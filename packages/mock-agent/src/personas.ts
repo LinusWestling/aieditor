@@ -4,7 +4,7 @@
  * show up without an account: mode ids and gaps, auth methods, sub-agent nesting, session
  * capabilities and the usage channel.
  */
-import type { ApprovalMode, BackendId, ProviderId } from '@aieditor/shared';
+import { type ApprovalMode, type BackendId, PROVIDER_IDS, type ProviderId } from '@aieditor/shared';
 
 /** How a native mode behaves, in app terms. `auto` = the CLI's own auto-review default. */
 export type ModeSemantic = ApprovalMode | 'auto';
@@ -275,6 +275,43 @@ const kimi: Persona = {
   },
 };
 
+const minimax: Persona = {
+  provider: 'minimax',
+  backend: 'minimax-acp',
+  agentInfo: { name: 'minimax-code', title: 'MiniMax Code', version: '0.8.8' },
+  authMethods: [
+    {
+      id: 'minimax-code-login',
+      name: 'Sign in (Mainland China)',
+      type: 'terminal',
+      args: ['login', '--region', 'cn'],
+    },
+    {
+      id: 'minimax-code-login-global',
+      name: 'Sign in (Global)',
+      type: 'terminal',
+      args: ['login', '--region', 'global'],
+    },
+  ],
+  modes: [
+    { id: 'default', name: 'Default', description: 'Work with the configured permissions', semantic: 'ask' },
+    { id: 'plan', name: 'Plan', description: 'Read and plan', semantic: 'plan' },
+  ],
+  defaultModeId: 'default',
+  models: [
+    { value: 'minimax/MiniMax-M4', name: 'M4' },
+    { value: 'minimax/MiniMax-M3.1-Flash', name: 'M3.1-Flash' },
+  ],
+  nestedSubagents: false,
+  flatSubagents: 'tool',
+  flatSubagentTool: 'Agent',
+  sessionCaps: { list: true, resume: true, close: true, delete: false },
+  mcp: { http: true, sse: true },
+  usage: 'context-spend',
+  permission: { allowOnce: 'Allow once', allowAlways: 'Always allow', rejectOnce: 'Reject' },
+  autoAllows: baseline,
+};
+
 export const PERSONAS: Record<BackendId, Persona> = {
   'claude-acp': claude,
   // claude-native is driven by `mock-agent claude-tui`; over ACP it behaves like claude-acp.
@@ -283,6 +320,7 @@ export const PERSONAS: Record<BackendId, Persona> = {
   'gemini-cli-acp': geminiCli,
   'antigravity-acp': antigravity,
   'kimi-acp': kimi,
+  'minimax-acp': minimax,
 };
 
 const DEFAULT_BACKEND: Record<ProviderId, BackendId> = {
@@ -290,6 +328,7 @@ const DEFAULT_BACKEND: Record<ProviderId, BackendId> = {
   codex: 'codex-acp',
   gemini: 'gemini-cli-acp',
   kimi: 'kimi-acp',
+  minimax: 'minimax-acp',
 };
 
 export function personaFor(provider: string, backend?: string): Persona {
@@ -300,7 +339,7 @@ export function personaFor(provider: string, backend?: string): Persona {
     return p;
   }
   if (!(provider in DEFAULT_BACKEND))
-    throw new Error(`unknown persona "${provider}" (claude|codex|gemini|kimi)`);
+    throw new Error(`unknown persona "${provider}" (${PROVIDER_IDS.join('|')})`);
   return PERSONAS[DEFAULT_BACKEND[provider as ProviderId]];
 }
 

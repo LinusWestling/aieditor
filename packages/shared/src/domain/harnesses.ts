@@ -85,6 +85,21 @@ export const HARNESSES: Record<BackendId, HarnessSpec> = {
     // No usage_update over ACP; `/usage` answers locally: "Context: 1234 / 1048576 tokens (0%)".
     usageCommand: { prompt: '/usage', context: /Context:\s*(?<used>[\d,]+)\s*\/\s*(?<size>[\d,]+)/ },
   },
+  'minimax-acp': {
+    name: 'MiniMax Code CLI',
+    launch: { command: 'mcode', args: ['acp'] },
+    install: {
+      argv: npm(
+        '@minimax-ai/code@latest',
+        '--registry=https://registry.npmjs.org/',
+        '--ignore-scripts=false',
+        '--include=optional',
+        '--allow-scripts=@minimax-ai/code,better-sqlite3',
+      ),
+    },
+    binDirs: ['.minimax-code/bin'],
+    login: { launchArgs: ['login', '--region', 'global'] },
+  },
 };
 
 /** The install as one line for display and copying. */

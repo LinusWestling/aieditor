@@ -170,9 +170,11 @@ async function readSkill(
   return info;
 }
 
-/** Codex, Gemini and Kimi read `.agents/skills` natively; Claude only through our link. */
+/** Codex, Gemini, Kimi and MiniMax read `.agents/skills` natively; Claude only through our link. */
 export const linkedInto = (claude: ClaudeState): string[] =>
-  claude === 'linked' ? ['claude', 'codex', 'gemini', 'kimi'] : ['codex', 'gemini', 'kimi'];
+  claude === 'linked'
+    ? ['claude', 'codex', 'gemini', 'kimi', 'minimax']
+    : ['codex', 'gemini', 'kimi', 'minimax'];
 
 /** Mark names that exist both at user and repo level (collisions resolve differently per CLI). */
 export function markDuplicates(user: SkillInfo[], repo: SkillInfo[]): void {

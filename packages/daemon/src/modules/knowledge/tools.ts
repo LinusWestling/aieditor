@@ -58,6 +58,7 @@ export const BUILTIN: Record<BackendId, BuiltinTool[]> = {
   'gemini-cli-acp': GEMINI,
   'antigravity-acp': GEMINI,
   'kimi-acp': [],
+  'minimax-acp': [],
 };
 
 type Json = Record<string, unknown>;

@@ -11,6 +11,8 @@ export interface AcpProfile {
   modes: ModeMapping[];
   /** Env that sets the starting mode at launch (Codex: INITIAL_AGENT_MODE). */
   launchModeEnv?: (native: string) => Record<string, string>;
+  /** Process-wide permission control, separate from the ACP Default/Plan session modes. */
+  permissionConfigId?: string;
   /** Login method this backend implies when signed in. */
   loginMethod: LoginMethod;
   capabilities: AgentBackendInfo['capabilities'];
@@ -77,6 +79,18 @@ export const ACP_PROFILES: Record<AcpProfile['backend'], AcpProfile> = {
       m('plan', 'plan'),
       m('yolo', 'yolo'),
     ],
+    loginMethod: 'subscription',
+    capabilities: { nestedSubagents: false, resume: true, list: true, fork: true, hub: true },
+  },
+  'minimax-acp': {
+    backend: 'minimax-acp',
+    modes: [
+      m('ask', 'default'),
+      m('accept-edits', 'auto', 'MiniMax can also auto-approve other tool calls'),
+      m('plan', 'plan'),
+      m('yolo', 'bypassPermissions'),
+    ],
+    permissionConfigId: 'permissionMode',
     loginMethod: 'subscription',
     capabilities: { nestedSubagents: false, resume: true, list: true, fork: true, hub: true },
   },

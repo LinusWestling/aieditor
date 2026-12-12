@@ -39,6 +39,7 @@ describe('initialize per persona', () => {
     ['gemini', undefined, 'default', ['default', 'autoEdit', 'plan', 'yolo']],
     ['gemini', 'antigravity-acp', 'auto', ['default', 'accept-edits', 'auto']],
     ['kimi', undefined, 'default', ['default', 'plan', 'auto', 'yolo']],
+    ['minimax', undefined, 'default', ['default', 'plan']],
   ])('%s %s', async (as, backend, initialMode, modeIds) => {
     const c = startInProcess({ as, ...(backend ? { backend } : {}) });
     const init = (await c.initialize()) as {

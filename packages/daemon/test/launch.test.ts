@@ -66,6 +66,35 @@ describe('resolveLaunch: real CLIs', () => {
     });
     expect(splitCommand(`'a b' c "d e"`)).toEqual(['a b', 'c', 'd e']);
   });
+
+  it('resolves MiniMax Code from the official installer directory and launches mcode acp', async () => {
+    const home = await tempDir();
+    const bin = path.join(home, '.minimax-code', 'bin');
+    const mcode = path.join(bin, process.platform === 'win32' ? 'mcode.exe' : 'mcode');
+    const env = { PATH: '', HOME: home };
+    expect(resolveLaunch('minimax-acp', { env })).toMatchObject({
+      command: 'mcode',
+      args: ['acp'],
+      installed: false,
+      source: 'missing',
+    });
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(mcode, '');
+    chmodSync(mcode, 0o755);
+    expect(resolveLaunch('minimax-acp', { env })).toMatchObject({
+      command: mcode,
+      args: ['acp'],
+      installed: true,
+      source: 'path',
+    });
+    expect(resolveLaunch('minimax-acp', { env: MOCK, packaged: false }).args.slice(-5)).toEqual([
+      'acp',
+      '--as',
+      'minimax',
+      '--backend',
+      'minimax-acp',
+    ]);
+  });
 });
 
 describe('unwrapCmdShim: npm .cmd wrappers (Windows)', () => {

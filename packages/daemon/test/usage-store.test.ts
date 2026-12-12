@@ -59,15 +59,29 @@ function setup(login: Partial<Record<BackendId, AgentBackendInfo['login']>> = {}
 }
 
 describe('UsageStore', () => {
-  it('snapshot has all four providers; nothing reported ⇒ n/a with a reason', () => {
+  it('snapshot has all providers; nothing reported ⇒ n/a with a reason', () => {
     const { store } = setup();
     const snap = store.snapshot();
-    expect(snap.map((u) => u.provider)).toEqual(['claude', 'codex', 'gemini', 'kimi']);
+    expect(snap.map((u) => u.provider)).toEqual(['claude', 'codex', 'gemini', 'kimi', 'minimax']);
     for (const u of snap) {
       expect(u.available).toBe(false);
       expect(u.unavailableReason).toBeTruthy();
       expect(u.login).toEqual({ status: 'unknown', method: null });
     }
+  });
+
+  it('shows MiniMax session context separately from plan windows', () => {
+    const { store, add, byId } = setup();
+    add('mx', 'minimax', 'minimax-acp');
+    store.report(
+      { sessionId: 'mx', provider: 'minimax', backend: 'minimax-acp' },
+      readAcpUsage({ sessionUpdate: 'usage_update', used: 15, size: 512_000 }, 'minimax-acp')!,
+    );
+    expect(byId('minimax')).toMatchObject({
+      available: true,
+      windows: [],
+      bySession: { mx: { context: { usedTokens: 15, limitTokens: 512_000 } } },
+    });
   });
 
   it('kimi: says why before its first reply, then shows the context it reported', () => {

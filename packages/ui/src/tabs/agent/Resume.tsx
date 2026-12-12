@@ -14,6 +14,7 @@ const CLI_LABEL: Record<BackendId, string> = {
   'antigravity-acp': 'Antigravity',
   'gemini-cli-acp': 'Gemini CLI',
   'kimi-acp': 'Kimi Code',
+  'minimax-acp': 'MiniMax Code',
 };
 
 /** Resume a past CLI session (session.external.list → session.resume). */

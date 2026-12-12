@@ -243,6 +243,7 @@ const BACKEND_NAME: Record<string, string> = {
   'antigravity-acp': 'Google account',
   'gemini-cli-acp': 'API key',
   'kimi-acp': 'Kimi account',
+  'minimax-acp': 'MiniMax account',
 };
 
 function loginText(a: AgentBackendInfo): string {

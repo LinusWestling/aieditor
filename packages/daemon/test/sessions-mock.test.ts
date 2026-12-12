@@ -1,4 +1,4 @@
-// W2 against W0's mock ACP agent personas (claude, codex, gemini ×2, kimi) on the QA seed.
+// W2 against W0's mock ACP agent personas on the QA seed.
 // Covers the §W2 done list: prompt, streaming, tool calls, real edits, permission allow/deny in all
 // four modes, a sub-agent, cancel, resume, crash, expired login, rate limit (+ quota).
 import { execFileSync } from 'node:child_process';
@@ -136,7 +136,46 @@ describe('W2 × W0 mock personas', () => {
     expect(native('kimi-acp', 'ask')).toBeNull();
     expect(native('claude-acp', 'yolo')).toBe('bypassPermissions');
     expect(native('gemini-cli-acp', 'accept-edits')).toBe('autoEdit');
+    expect(native('minimax-acp', 'accept-edits')).toBe('auto');
   });
+
+  it('MiniMax uses the ACP login gate, reports models, and switches model, effort and independent modes', async () => {
+    const r = await rig({ env: { MOCK_AUTH: 'signed-out' } });
+    const backend = r.reg.backend('minimax-acp')!;
+    const signedOut = await backend.probe();
+    expect(signedOut).toMatchObject({ installed: true, login: { status: 'signed-out' } });
+    const [command, ...args] = signedOut.loginCommand ?? [];
+    expect(args.slice(-3)).toEqual(['login', '--region', 'global']);
+    execFileSync(command!, args, { env: r.env });
+    expect((await backend.probe()).login.status).toBe('signed-in');
+
+    expect(await r.reg.models('minimax-acp')).toEqual([
+      { id: 'minimax/MiniMax-M4', label: 'M4' },
+      { id: 'minimax/MiniMax-M3.1-Flash', label: 'M3.1-Flash' },
+    ]);
+    const s = await r.reg.create({
+      repoId: 'tide',
+      cwd: r.cwd,
+      provider: 'minimax',
+      model: 'minimax/MiniMax-M3.1-Flash',
+      effort: 'high',
+      mode: 'plan',
+    });
+    await until(r.reg, s.id, ['idle']);
+    expect(r.reg.get(s.id)).toMatchObject({
+      backend: 'minimax-acp',
+      model: 'minimax/MiniMax-M3.1-Flash',
+      effort: 'high',
+      mode: 'plan',
+    });
+    await r.reg.setModel(s.id, 'minimax/MiniMax-M4');
+    await r.reg.setEffort(s.id, 'xhigh');
+    await r.reg.setMode(s.id, 'yolo', { confirmYolo: true });
+    await r.reg.prompt(s.id, '#scenario:default Draw the tide curve', 'desktop');
+    await until(r.reg, s.id, ['idle']);
+    expect(r.asked).toHaveLength(0);
+    expect(r.reg.get(s.id)).toMatchObject({ model: 'minimax/MiniMax-M4', effort: 'xhigh', mode: 'yolo' });
+  }, 30_000);
 
   it.each(Object.keys(ACP_PROFILES) as AcpBackendId[])(
     '%s: default scenario streams, runs tools, really edits, takes the CLI title',

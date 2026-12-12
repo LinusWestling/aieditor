@@ -1,4 +1,4 @@
-import { APP_NAME, PROVIDERS, type ProviderId, type ProviderUsage } from '@aieditor/shared';
+import { APP_NAME, PROVIDER_IDS, PROVIDERS, type ProviderId, type ProviderUsage } from '@aieditor/shared';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { IconButton, Toggle } from '../../design/controls.tsx';
@@ -9,8 +9,6 @@ import { useSettings } from '../settings/data.ts';
 import { useUsage } from './data.ts';
 import { fmtAgo, fmtMoney, fmtReset, fmtTokens, roundPct } from './format.ts';
 import { type CacheInfo, fmtCache, fmtTtl, type PlanProgress } from './statusbar.ts';
-
-const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
 const loginLabel = (u: ProviderUsage | undefined): string => {
   if (!u) return 'not detected';
@@ -178,7 +176,7 @@ export function UsagePanel({
     .map((u) => u.updatedAt)
     .sort()
     .pop();
-  const order = [activeProvider, ...ORDER.filter((p) => p !== activeProvider)];
+  const order = [activeProvider, ...PROVIDER_IDS.filter((p) => p !== activeProvider)];
   const setWarn = (on: boolean) => void patch({ usageWarnPct: on ? 90 : 100 });
   // The panel opens upward from the strip: never taller than the room above it.
   const ref = useRef<HTMLDivElement>(null);

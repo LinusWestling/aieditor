@@ -22,7 +22,7 @@ import type {
   LaunchSpec,
 } from '../backend.ts';
 import { agentEnv } from '../env.ts';
-import { classifyStartError } from './errors.ts';
+import { classify, classifyStartError } from './errors.ts';
 import { EFFORT_RANK, readEfforts, readModels } from './options.ts';
 import { AgentProcess, withTimeout } from './process.ts';
 import { type AcpProfile, nativeMode } from './profiles.ts';
@@ -87,7 +87,11 @@ export function loginCommand(
   launch: LaunchSpec,
   methods: AcpAuthMethod[],
 ): string[] | undefined {
-  const term = methods.find((m) => m.type === 'terminal');
+  // MiniMax advertises mainland China first. Use its Global method for Cadre's sign-in button.
+  const term = methods.find(
+    (m) =>
+      m.type === 'terminal' && (profile.backend !== 'minimax-acp' || m.id === 'minimax-code-login-global'),
+  );
   if (term) return [launch.command, ...launch.args, ...(term.args ?? [])];
   // No terminal auth method advertised: the harness registry's sign-in.
   return harnessLogin(profile.backend, launch);
@@ -105,7 +109,7 @@ function codexResumeConfig(config: string | undefined, model: string): string | 
   }
 }
 
-/** One ACP backend (Claude API key, Codex, Gemini CLI, Antigravity, Kimi Code). */
+/** One ACP backend registered from its CLI profile. */
 export class AcpBackend implements AgentBackend {
   readonly id: AcpProfile['backend'];
   readonly profile: AcpProfile;
@@ -183,6 +187,7 @@ export class AcpBackend implements AgentBackend {
       return base;
     }
     base.command = [launch.command, ...launch.args].join(' ');
+    if ('installed' in launch && launch.installed === false) return base;
     const proc = this.#spawn(launch, os.tmpdir(), {
       ...(this.#deps.env?.() ?? agentEnv()),
       ...(launch.env ?? {}),
@@ -218,6 +223,16 @@ export class AcpBackend implements AgentBackend {
         // Codex answers "unknown" until it has read its login, then sends auth/status_update (~1 s later).
         if (!definite(status ?? pushed)) status = launch.mock ? status : ((await settled) ?? status);
         else status = definite(status) ? status : pushed;
+      } else if (this.id === 'minimax-acp' && init.agentCapabilities?.sessionCapabilities?.list) {
+        // mcode gates session/list on its own auth. It checks the active profile without a turn or a new session.
+        status = await withTimeout(
+          proc.peer.request('session/list', { cwd: os.tmpdir() }),
+          20_000,
+          'session/list',
+        ).then(
+          () => ({ state: 'authenticated' }),
+          (e: unknown) => (classify(e).code === 'auth-expired' ? { state: 'unauthenticated' } : null),
+        );
       } else {
         // No ACP auth/status (Kimi): the harness registry's own sign-in check, run on the same binary.
         const check = HARNESSES[this.profile.backend].loginCheck;

@@ -19,6 +19,7 @@ const ACCEPT_EDITS_EXCEPTIONS: [string, string][] = [
   ['Gemini CLI', 'web fetches run without asking.'],
   ['Antigravity', 'sandboxed shell commands run without asking.'],
   ['Kimi Code', 'fetch, search and read-only shell commands run without asking; on Windows edits ask.'],
+  ['MiniMax Code', 'Auto mode can also approve tool calls other than edits.'],
 ];
 
 /** st-approvals (D9, D34): app-wide default plus a default per agent, mapped to each CLI's own mode. */

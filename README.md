@@ -1,6 +1,6 @@
 # Cadre
 
-A desktop workspace for coding with AI agents on top of Git. Run Claude Code, Codex, Gemini or Kimi side by side in your own repositories, review their changes as diffs, and keep an eye on every agent's usage limits. Your CLIs keep their own logins; Cadre never touches a token.
+A desktop workspace for coding with AI agents on top of Git. Run Claude Code, Codex, Gemini, Kimi Code or MiniMax Code side by side in your own repositories, review their changes as diffs, and keep an eye on every agent's usage limits. Your CLIs keep their own logins; Cadre never touches a token.
 
 There are two ways to run it:
 
@@ -70,6 +70,7 @@ You need two things on the computer, then Cadre does the rest.
 | Codex | `npm install -g @openai/codex @agentclientprotocol/codex-acp` | `codex login` |
 | Gemini CLI | `npm install -g @google/gemini-cli` | run `gemini`, choose *Login with Google* (or set `GEMINI_API_KEY`) |
 | Kimi Code | `npm install -g @moonshot-ai/kimi-code` | `kimi acp --login` |
+| MiniMax Code | `npm install -g @minimax-ai/code@latest --registry=https://registry.npmjs.org/ --ignore-scripts=false --include=optional --allow-scripts=@minimax-ai/code,better-sqlite3` | `mcode login --region global` (use `--region cn` for mainland China) |
 
 You only need the ones you want to use. Each CLI keeps its own sign-in; Cadre does not. The **Sign in** buttons inside Cadre run the same commands for you in its terminal drawer.
 

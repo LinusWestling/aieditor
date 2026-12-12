@@ -108,7 +108,7 @@ function MemoryBody({
         <button
           type="button"
           className="btn sm ghost"
-          title="Copies it into AGENTS.md, which Codex, Gemini and Kimi read too"
+          title="Copies it into AGENTS.md, which Codex, Gemini, Kimi and MiniMax read too"
           onClick={onShare}
         >
           Share with all agents
