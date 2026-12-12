@@ -502,8 +502,7 @@ export class AcpSession implements BackendSession {
       }
       case 'current_mode_update': {
         const native = (u as { currentModeId?: string }).currentModeId;
-        const row = this.#backend.profile.modes.find((m) => m.native === native);
-        if (row && t === this.#root) t.sink.info({ mode: row.mode });
+        if (t === this.#root) this.#config.reportMode(native);
         return;
       }
       case 'agent_message_chunk': {

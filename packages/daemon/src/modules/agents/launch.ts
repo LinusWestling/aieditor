@@ -80,20 +80,23 @@ export function resolveLaunch(backend: BackendId, opts: ResolveOptions = {}): Re
 
 /**
  * The command that reports an account's plan limits (usage module). Codex: the `codex` CLI itself,
- * not the ACP adapter. Kimi: the same binary as its sessions, so the settings override applies.
+ * not the ACP adapter. Kimi and MiniMax reuse the session binary and its settings override.
  * Null in mock mode: the mock has no account.
  */
 export function resolveAccountLaunch(
-  provider: 'codex' | 'kimi',
+  provider: 'codex' | 'kimi' | 'minimax',
   commandOverride?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedLaunch | null {
   if (mockAgentsEnabled(env)) return null;
   const base = agentEnv(env);
-  if (provider === 'kimi') {
-    const launch = resolveLaunch('kimi-acp', { env, ...(commandOverride ? { commandOverride } : {}) });
-    // An override may carry its own `acp` argument; the quota server replaces it.
-    const args = [...launch.args.filter((a) => a !== 'acp'), 'web', '--json', '--port', '0'];
+  if (provider !== 'codex') {
+    const backend = provider === 'kimi' ? 'kimi-acp' : 'minimax-acp';
+    const launch = resolveLaunch(backend, { env, ...(commandOverride ? { commandOverride } : {}) });
+    const args = [...launch.args];
+    const acp = args.findIndex((arg, i) => arg === 'acp' && args[i - 1] !== '--profile');
+    if (acp >= 0) args.splice(acp, 1);
+    args.push(...(provider === 'kimi' ? ['web', '--json', '--port', '0'] : ['/usage']));
     return { ...launch, args, env: { ...base, ...launch.env } };
   }
   const found = findOnPath('codex', env);

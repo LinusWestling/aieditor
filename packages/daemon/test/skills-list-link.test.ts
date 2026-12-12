@@ -56,7 +56,7 @@ describe('skills.list', () => {
       path: path.join(repoRoot, 'deploy'),
       allowedTools: ['Bash(git *)', 'Read'],
       claude: 'missing',
-      linkedInto: ['codex', 'gemini', 'kimi'],
+      linkedInto: ['codex', 'gemini', 'kimi', 'minimax'],
     });
     expect(deploy.problems).toBeUndefined();
     expect(byName(list, 'pdf-tools')?.description).toBe('Work with PDFs: read, merge');
@@ -119,7 +119,7 @@ describe('skills.list', () => {
     await symlink(dir, path.join(repoPath, '.claude', 'skills', 'foreign'), 'dir');
     const list = await h.rpc('skills.list', { repoId });
     expect(byName(list, 'mine')?.claude).toBe('linked');
-    expect(byName(list, 'mine')?.linkedInto).toEqual(['claude', 'codex', 'gemini', 'kimi']);
+    expect(byName(list, 'mine')?.linkedInto).toEqual(['claude', 'codex', 'gemini', 'kimi', 'minimax']);
     expect(byName(list, 'real')?.claude).toBe('conflict');
     expect(byName(list, 'foreign')?.claude).toBe('conflict');
     expect(byName(list, 'real')?.linkedInto).not.toContain('claude');

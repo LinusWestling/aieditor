@@ -9,6 +9,7 @@ import {
   minutesLeftAtPace,
   primaryWindow,
   stripTone,
+  stripWindows,
 } from './format.ts';
 
 const usage = (over: Partial<ProviderUsage>): ProviderUsage => ({
@@ -49,6 +50,13 @@ describe('usage format helpers', () => {
     });
     expect(primaryWindow(u)?.id).toBe('weekly');
     expect(primaryWindow(usage({ windows: [] }))).toBeUndefined();
+  });
+
+  it('shows a weekly-only plan once and keeps two distinct windows in order', () => {
+    const weekly = { id: 'weekly', label: '7-day', usedPct: 20 };
+    const session = { id: 'session', label: '5-hour', usedPct: 50 };
+    expect(stripWindows(usage({ windows: [weekly] }))).toEqual([weekly]);
+    expect(stripWindows(usage({ windows: [weekly, session] }))).toEqual([session, weekly]);
   });
 
   it('picks the tone from the warn threshold and limit state', () => {

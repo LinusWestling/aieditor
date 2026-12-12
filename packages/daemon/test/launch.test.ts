@@ -5,6 +5,7 @@ import { type BackendId, envVar, HARNESSES, harnessLogin, installLine } from '@a
 import { describe, expect, it } from 'vitest';
 import {
   MockAgentsRefused,
+  resolveAccountLaunch,
   resolveLaunch,
   splitCommand,
   unwrapCmdShim,
@@ -65,6 +66,59 @@ describe('resolveLaunch: real CLIs', () => {
       source: 'settings',
     });
     expect(splitCommand(`'a b' c "d e"`)).toEqual(['a b', 'c', 'd e']);
+  });
+
+  it('resolves MiniMax Code from the official installer directory and launches mcode acp', async () => {
+    const home = await tempDir();
+    const bin = path.join(home, '.minimax-code', 'bin');
+    const mcode = path.join(bin, process.platform === 'win32' ? 'mcode.exe' : 'mcode');
+    const env = { PATH: '', HOME: home };
+    expect(resolveLaunch('minimax-acp', { env })).toMatchObject({
+      command: 'mcode',
+      args: ['acp'],
+      installed: false,
+      source: 'missing',
+    });
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(mcode, '');
+    chmodSync(mcode, 0o755);
+    expect(resolveLaunch('minimax-acp', { env })).toMatchObject({
+      command: mcode,
+      args: ['acp'],
+      installed: true,
+      source: 'path',
+    });
+    expect(resolveLaunch('minimax-acp', { env: MOCK, packaged: false }).args.slice(-5)).toEqual([
+      'acp',
+      '--as',
+      'minimax',
+      '--backend',
+      'minimax-acp',
+    ]);
+  });
+
+  it('signs in to MiniMax with `mcode login`, keeping the launch override’s options', () => {
+    expect(harnessLogin('minimax-acp')).toEqual(['mcode', 'login', '--region', 'global']);
+    expect(harnessLogin('minimax-acp', { command: '/x/mcode', args: ['acp', '--profile', 'work'] })).toEqual([
+      '/x/mcode',
+      '--profile',
+      'work',
+      'login',
+      '--region',
+      'global',
+    ]);
+  });
+
+  it('uses the same MiniMax profile when asking its terminal for plan usage', async () => {
+    const dir = await tempDir();
+    const mcode = path.join(dir, 'mcode');
+    writeFileSync(mcode, '');
+    expect(resolveAccountLaunch('minimax', `"${mcode}" acp --profile acp`, { PATH: dir })).toMatchObject({
+      command: mcode,
+      args: ['--profile', 'acp', '/usage'],
+      installed: true,
+    });
+    expect(resolveAccountLaunch('minimax', undefined, MOCK)).toBeNull();
   });
 });
 

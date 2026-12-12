@@ -40,6 +40,7 @@ const BACKEND: Record<BackendId, { label: string; cmd: string; usage: string }> 
     usage: 'Token counts only, no limits',
   },
   'kimi-acp': { label: 'ACP · kimi acp', cmd: 'kimi acp', usage: 'No usage data reported' },
+  'minimax-acp': { label: 'ACP · mcode acp', cmd: 'mcode acp', usage: 'Plan limits and session context' },
 };
 
 function loginText(a: AgentBackendInfo | undefined): string {

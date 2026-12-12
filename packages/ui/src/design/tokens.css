@@ -38,7 +38,7 @@ html[data-theme=dark]{
   --code-bg:#00000033;
   --track:#ffffff14;
   --ok:#3ed598;--cold:#8fb4ff;
-  --p-cl:#ff9270;--p-cx:#b9a2ff;--p-gm:#74abff;--p-km:#bfe878;
+  --p-cl:#ff9270;--p-cx:#b9a2ff;--p-gm:#74abff;--p-km:#bfe878;--p-mx:#ff88ac;
   --paper:#f7f8fa;--paper-tx:#1b1f2a;
 }
 html[data-theme=light]{
@@ -69,7 +69,7 @@ html[data-theme=light]{
   --code-bg:#f6f7fc;
   --track:#e6e8f3;
   --ok:#1aa86b;--cold:#3a62c9;
-  --p-cl:#922f10;--p-cx:#4b30b8;--p-gm:#174fb3;--p-km:#3c6508;
+  --p-cl:#922f10;--p-cx:#4b30b8;--p-gm:#174fb3;--p-km:#3c6508;--p-mx:#9b2451;
   --paper:#ffffff;--paper-tx:#1b1f2a;
 }
 

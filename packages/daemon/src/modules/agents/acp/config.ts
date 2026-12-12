@@ -16,6 +16,7 @@ export class SessionConfig {
   #sessionId: () => string;
   #configOptions: AcpConfigOption[] = [];
   #modes: string[] = [];
+  #sessionMode: string | undefined;
   /** How this CLI switches model: a config option id, `set_model` (unstable `models` field), or not at all. */
   #modelVia: { configId: string } | 'set_model' | null = null;
   #model: string | undefined;
@@ -32,11 +33,33 @@ export class SessionConfig {
 
   /** Advertised native mode ids (modes or mode config option). */
   get modes(): string[] {
-    return this.#modes;
+    const permission = this.#permissionOption;
+    if (!permission?.options) return this.#modes;
+    return [
+      ...this.#modes.filter((mode) => mode !== 'default'),
+      ...permission.options.flatMap((o) => ('group' in o ? o.options.map((x) => x.value) : [o.value])),
+    ];
+  }
+
+  get #permissionOption(): AcpConfigOption | undefined {
+    const id = this.#backend.profile.permissionConfigId;
+    return id ? this.#configOptions.find((option) => option.id === id) : undefined;
+  }
+
+  /** Report a session-mode notification using the permission choice for MiniMax's Default mode. */
+  reportMode(native: string | undefined) {
+    this.#sessionMode = native;
+    const current =
+      this.#backend.profile.permissionConfigId && native === 'default'
+        ? this.#permissionOption?.currentValue
+        : native;
+    const row = this.#backend.profile.modes.find((m) => m.native === current);
+    if (row) this.#sink.info({ mode: row.mode });
   }
 
   /** What session/new, load or resume returned. */
   read(setup: AcpSessionSetup) {
+    this.#sessionMode = setup.modes?.currentModeId ?? undefined;
     if (setup.configOptions) this.#configOptions = setup.configOptions;
     this.#readModel(setup);
     this.#readEffort(setup);
@@ -106,7 +129,8 @@ export class SessionConfig {
     const native = nativeMode(this.#backend.profile, mode);
     if (!native) throw new RpcFailure('unsupported', `${this.#backend.id} has no ${mode} mode`);
     const modeOpt = this.#configOptions.find((o) => o.category === 'mode' && o.type !== 'boolean');
-    if (this.#modes.length && !this.#modes.includes(native)) {
+    const advertised = this.modes;
+    if (advertised.length && !advertised.includes(native)) {
       if (initial) {
         this.#sink.item(
           'append',
@@ -115,6 +139,10 @@ export class SessionConfig {
         return;
       }
       throw new RpcFailure('unsupported', `this CLI version does not offer "${native}"`);
+    }
+    if (this.#backend.profile.permissionConfigId) {
+      await this.#setSeparateModes(native);
+      return;
     }
     if (modeOpt) {
       if (modeOpt.currentValue === native) return;
@@ -136,6 +164,23 @@ export class SessionConfig {
     }
     if (this.#modes.length || !initial) {
       await this.#peer.request('session/set_mode', { sessionId: this.#sessionId(), modeId: native });
+    }
+  }
+
+  async #setSeparateModes(native: string): Promise<void> {
+    const permission = this.#permissionOption;
+    const sessionMode = native === 'plan' ? 'plan' : 'default';
+    const wantedPermission = native === 'plan' ? 'default' : native;
+    if (permission && permission.currentValue !== wantedPermission) {
+      const { configOptions } = await this.#peer.request<{ configOptions: AcpConfigOption[] }>(
+        'session/set_config_option',
+        { sessionId: this.#sessionId(), configId: permission.id, value: wantedPermission },
+      );
+      this.#configOptions = configOptions;
+    }
+    if (this.#sessionMode !== sessionMode) {
+      await this.#peer.request('session/set_mode', { sessionId: this.#sessionId(), modeId: sessionMode });
+      this.#sessionMode = sessionMode;
     }
   }
 

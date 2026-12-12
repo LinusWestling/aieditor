@@ -1,7 +1,7 @@
 /**
  * mock-agent: dev/QA stand-in for the agent CLIs (ARCHITECTURE §7).
  *
- *   mock-agent acp --as claude|codex|gemini|kimi [--backend <BackendId>] [--login]
+ *   mock-agent acp --as <provider> [--backend <BackendId>] [--login]
  *   mock-agent claude-tui [claude flags]          fake interactive claude (PTY)
  *   mock-agent fake-hub                           stand-in hub MCP server (stdio)
  *   mock-agent scenarios                          list scenario names
@@ -29,8 +29,8 @@ async function main(argv: string[]): Promise<void> {
   }
   if (cmd === 'acp') {
     const persona = personaFor(arg(argv, '--as') ?? '', arg(argv, '--backend'));
-    if (argv.includes('--login')) {
-      // Terminal login method: what the CLI's own `--login` flow does, minus the browser.
+    if (argv.includes('--login') || (persona.provider === 'minimax' && argv.includes('login'))) {
+      // Terminal login method without the browser.
       const agent = new MockAcpAgent({ persona, input: process.stdin, output: process.stdout });
       agent.signIn();
       process.stdout.write(`Signed in to ${persona.agentInfo.title} (mock). You can close this terminal.\n`);
@@ -53,9 +53,7 @@ async function main(argv: string[]): Promise<void> {
     await runClaudeTui(argv.slice(1));
     return;
   }
-  process.stderr.write(
-    'usage: mock-agent acp --as claude|codex|gemini|kimi [--backend <id>] | claude-tui | scenarios\n',
-  );
+  process.stderr.write('usage: mock-agent acp --as <provider> [--backend <id>] | claude-tui | scenarios\n');
   process.exit(2);
 }
 

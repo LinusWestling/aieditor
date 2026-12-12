@@ -239,6 +239,7 @@ The app modes are **Ask all · Accept edits (default) · Plan · Yolo**. They ar
 | gemini-cli-acp | `default` | `autoEdit` | `plan` | `yolo` | `web_fetch` unasked; privileged modes refused in untrusted folders |
 | antigravity-acp | Allow/Deny default † | `accept-edits` † | † | † | sandboxed shell unasked; open deny-rule bug (#2339) |
 | kimi-acp | n/a (no stricter mode than `default`) | `default` | `plan` | `yolo` | web fetch/search and `Agent` unasked; Windows edits prompt (daemon may auto-answer `allow_once` for in-repo edits) |
+| minimax-acp | `default` | `auto` | `plan` | `bypassPermissions` | Process-local permission option plus a separate Default/Plan session mode. Auto can approve other tool calls. |
 
 † = unverified over ACP; read modes from config options at runtime and fall back to the greyed state. The table lives in code as `ModeMapping[]` per backend in `agents.list` (W2), shown in `st-approvals` and `ag-mode`.
 
@@ -254,6 +255,7 @@ Only what a CLI reports is shown. A missing value is `null`, which shows as "n/a
 | gemini-cli-acp | no | yes (token counts) | API key: from usage metadata × price table → **no**, D35 forbids estimating; show tokens only | |
 | antigravity-acp | unknown | unknown | n/a | show n/a until verified |
 | kimi-acp | no | yes (its local `/usage`, run quietly after each turn: harness `usageCommand`) | n/a | no ACP `usage_update`; `/usage` needs no model call. Plan limits are not sent over ACP; they are read from `kimi web` (usage module README). (2026-12-10) |
+| minimax-acp | yes (interactive `mcode /usage` in a private PTY) | yes (`usage_update`) | n/a for subscription | Account quota uses the TUI’s whole percentages and rounded reset countdowns (D49). |
 
 `limitHit` drives `ag-limit` (countdown) and the one-click `hub.handoff` offer (D35, never automatic). The warn threshold defaults to 90% (`settings.usageWarnPct`).
 
@@ -265,10 +267,10 @@ The owner cannot sign in to any provider yet, and the definition of done include
 - **A real ACP v1 agent process over stdio.** The daemon launches it exactly like `codex-acp` or `kimi acp`, through the same backend code. Only the command differs.
   - It answers `initialize` (incl. `auth/status`), `session/new|load|list|resume`, `session/prompt`, `session/cancel` and `session/set_mode` / config options.
   - It speaks to the client only through ACP: `session/update`, `session/request_permission`, sub-agent sessions.
-- **Personas.** `mock-agent acp --as claude|codex|gemini|kimi [--backend <BackendId>]` copies that CLI's quirks from the research, so the per-agent UI differences show up. Each persona has:
+- **Personas.** `mock-agent acp --as claude|codex|gemini|kimi|minimax [--backend <BackendId>]` copies that CLI's quirks from the research, so the per-agent UI differences show up. Each persona has:
   - its mode ids and the gaps from §5: Codex has no plan mode, Kimi has no stricter mode than default, Antigravity's modes are marked †
   - its auth methods
-  - nested sub-agents only as Claude and Codex; flat as Gemini and Kimi
+  - nested sub-agents only as Claude and Codex; flat as Gemini, Kimi and MiniMax
   - its usage channel from §6: rate windows as Codex, context only as Kimi (from `/usage`), token-only as Gemini CLI
 - **Scenarios** are data files (`packages/mock-agent/scenarios/*.json`): scripted, realistic sessions following the wireframes' `tide-table` story.
   - The default scenario runs when a prompt has no tag. `#scenario:<name>` anywhere in a prompt picks another, and the tag is stripped before the turn is echoed.

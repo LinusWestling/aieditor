@@ -1,4 +1,10 @@
-import type { ChatItem, PermissionRequest, ProviderId, SessionSummary } from '@aieditor/shared';
+import {
+  type ChatItem,
+  type PermissionRequest,
+  PROVIDER_IDS,
+  type ProviderId,
+  type SessionSummary,
+} from '@aieditor/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { useNow } from '../../design/hooks/useNow.ts';
@@ -7,15 +13,7 @@ import { useApp } from '../../state/app.tsx';
 import { buildTree, subCounts } from '../sessions/list.ts';
 import { ActivityView } from './ActivityView.tsx';
 import { type UsageSnapshot, useUsage } from './data.ts';
-import {
-  fmtMoney,
-  fmtReset,
-  fmtTokens,
-  highestPct,
-  primaryWindow,
-  roundPct,
-  weeklyWindow,
-} from './format.ts';
+import { fmtMoney, fmtReset, fmtTokens, highestPct, roundPct, stripWindows } from './format.ts';
 import { HandoffConfirm, useHandoff } from './handoff.tsx';
 import {
   cacheInfo,
@@ -33,8 +31,6 @@ import {
 } from './statusbar.ts';
 import { CacheMeter, CacheTip, RingMeter, Row, Tip } from './stripParts.tsx';
 import { UsagePanel } from './UsagePanel.tsx';
-
-const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
 interface Props {
   /** The session whose composer this sits above. */
@@ -120,7 +116,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
 
   if (!snap.loaded) return null;
 
-  const others = ORDER.filter((p) => p !== prov);
+  const others = PROVIDER_IDS.filter((p) => p !== prov);
   const handoffTarget = others.find((p) => {
     const o = snap.usage.find((x) => x.provider === p);
     return o?.login.status === 'signed-in' && !o.limitHit;
@@ -129,9 +125,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
   const toggle = () => setOpen((o) => !o);
   const planHandoff = () => sessionId && handoffTarget && handoff.request(sessionId, handoffTarget);
 
-  const pw = primaryWindow(u);
-  const wk = weeklyWindow(u);
-  const windows = [pw, wk].filter((w): w is NonNullable<typeof pw> => Boolean(w && w.usedPct !== null));
+  const windows = stripWindows(u);
   const ctxPct = ctx?.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : null;
   const spendOnly = windows.length === 0 && u?.spend;
   const showWarn = warn && dismissed !== warnKey && !working;

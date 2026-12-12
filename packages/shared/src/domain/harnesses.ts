@@ -20,9 +20,10 @@ export interface HarnessSpec {
   binDirs?: string[];
   /**
    * Sign-in when the agent does not advertise a terminal auth method: a full argv, or args appended to
-   * the resolved launch command (`agy acp --login`). Absent: no CLI sign-in (API key only).
+   * the resolved launch command (`agy acp --login`). `drop` is a leading server arg the sign-in does without
+   * (`mcode login`, not `mcode acp login`). Absent: no CLI sign-in (API key only).
    */
-  login?: { argv: string[] } | { launchArgs: string[] };
+  login?: { argv: string[] } | { launchArgs: string[]; drop?: string };
   /**
    * Sign-in check for an agent whose ACP has no `auth/status`: run `[command, ...args]` (command = the
    * resolved launch binary); signed in when stdout matches.
@@ -85,6 +86,21 @@ export const HARNESSES: Record<BackendId, HarnessSpec> = {
     // No usage_update over ACP; `/usage` answers locally: "Context: 1234 / 1048576 tokens (0%)".
     usageCommand: { prompt: '/usage', context: /Context:\s*(?<used>[\d,]+)\s*\/\s*(?<size>[\d,]+)/ },
   },
+  'minimax-acp': {
+    name: 'MiniMax Code CLI',
+    launch: { command: 'mcode', args: ['acp'] },
+    install: {
+      argv: npm(
+        '@minimax-ai/code@latest',
+        '--registry=https://registry.npmjs.org/',
+        '--ignore-scripts=false',
+        '--include=optional',
+        '--allow-scripts=@minimax-ai/code,better-sqlite3',
+      ),
+    },
+    binDirs: ['.minimax-code/bin'],
+    login: { launchArgs: ['login', '--region', 'global'], drop: 'acp' },
+  },
 };
 
 /** The install as one line for display and copying. */
@@ -103,5 +119,6 @@ export function harnessLogin(
   if (!l) return undefined;
   if ('argv' in l) return [...l.argv];
   const base = launch ?? HARNESSES[id].launch;
-  return [base.command, ...base.args, ...l.launchArgs];
+  const args = l.drop && base.args[0] === l.drop ? base.args.slice(1) : base.args;
+  return [base.command, ...args, ...l.launchArgs];
 }

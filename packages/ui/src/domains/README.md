@@ -28,4 +28,6 @@ lives in a screen, move it into its domain.
 | `terminal` | — | — | `XtermView` |
 | `onboarding` | `useChecklist` (`data.ts`: live facts + dismiss) | `logic.ts`: `checklist` (steps done, next), `STARTER_TASKS` | `GettingStarted` (+`onboarding.css`) |
 
+Agent settings, onboarding and the composer use the shared provider and harness registry, including MiniMax Code.
+
 Adding a domain: create `domains/<name>/` with `data.ts` and/or `logic.ts` (+ test), add a row here.

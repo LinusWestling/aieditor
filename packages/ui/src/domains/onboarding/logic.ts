@@ -33,7 +33,7 @@ const COPY: Record<StepId, { title: string; hint: string; action: string; option
   repo: { title: 'Open a project', hint: 'Agents work on your code right where it is.', action: 'Open' },
   agent: {
     title: 'Connect an agent',
-    hint: 'Claude Code, Codex, Gemini or Kimi. Each keeps its own sign-in.',
+    hint: 'Claude Code, Codex, Gemini, Kimi Code or MiniMax Code. Each keeps its own sign-in.',
     action: 'Connect',
   },
   task: {

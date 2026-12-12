@@ -15,6 +15,7 @@ export interface SessionRecord {
   updatedAt: string;
   modeId: string;
   model: string;
+  effort?: string;
   turn: number;
   /** session/update payloads in order, replayed by session/load. */
   history: Record<string, unknown>[];

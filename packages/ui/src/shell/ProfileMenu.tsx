@@ -1,6 +1,7 @@
 import {
   type AgentBackendInfo,
   APP_NAME,
+  PROVIDER_IDS,
   PROVIDERS,
   type ProviderId,
   type ThemePref,
@@ -34,8 +35,6 @@ import { desktop, hint } from '../state/desktop.ts';
 import { overlays } from '../state/overlays.ts';
 import { useUpdate } from '../state/update.ts';
 import { ProviderCard } from './ProviderCard.tsx';
-
-const ORDER: ProviderId[] = ['claude', 'codex', 'gemini', 'kimi'];
 
 /** The one backend that speaks for a provider: the one in use, else any signed in, else the one to fix. */
 function pickBackend(
@@ -140,7 +139,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const rows = ORDER.map((p) => ({ p, ...agentOf(p) }));
+  const rows = PROVIDER_IDS.map((p) => ({ p, ...agentOf(p) }));
   const ready = rows.filter((r) => r.state !== 'missing');
   const missing = rows.filter((r) => r.state === 'missing');
   const skillWarn = (skills ?? []).filter((s) => s.claude === 'missing').length;

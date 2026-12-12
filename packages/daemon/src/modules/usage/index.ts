@@ -18,15 +18,15 @@ export { type Clock, UsageStore } from './store.ts';
  * Per-provider usage/limits readers (D30, D35). Report only what a CLI reports; unavailable → available:false (n/a).
  *
  * Owner: W7. Methods: usage.snapshot, usage.refresh. Event: usage.updated. See README.md.
- * The daemon has no module stop hook: watchers and timers are unref'd so the module never keeps the
- * process alive, and `stopUsage()` releases them for whoever wants an explicit shutdown (tests).
+ * Shutdown stops the watchers and waits for active account probes to finish.
  */
 const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
-const running = new Set<() => void>();
+const running = new Set<() => Promise<void>>();
 
-export function stopUsage(): void {
-  for (const stop of running) stop();
+export async function stopUsage(): Promise<void> {
+  const stopped = [...running].map((stop) => stop());
   running.clear();
+  await Promise.all(stopped);
 }
 
 export function registerUsage(
@@ -48,11 +48,16 @@ export function registerUsage(
           keepLimit: true,
         },
       ),
+    async () => {
+      await store.refreshLogin();
+      return store.build('minimax').login.status === 'signed-in';
+    },
   );
 
   ctx.sessions.setUsageListener((session, raw) => {
-    // A turn of Codex or Kimi moved the account's numbers.
-    if (session.provider === 'codex' || session.provider === 'kimi') void account.read(session.provider);
+    // A turn may have moved the account's numbers.
+    if (session.provider === 'codex' || session.provider === 'kimi' || session.provider === 'minimax')
+      void account.read(session.provider);
     const report = readAcpUsage(raw, session.backend);
     if (report)
       store.report({ sessionId: session.id, provider: session.provider, backend: session.backend }, report);
@@ -72,10 +77,10 @@ export function registerUsage(
   void watcher.start().catch((e) => ctx.log.warn('usage: status-line watcher failed', { error: String(e) }));
   void store.refreshLogin();
 
-  running.add(() => {
+  running.add(async () => {
     offBus();
-    account.stop();
     watcher.stop();
+    await account.stop();
     store.dispose();
   });
 

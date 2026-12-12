@@ -6,6 +6,9 @@ import { skillKey, useInstructions, useSkills } from '../../domains/agents/knowl
 import { useApp } from '../../state/app.tsx';
 import { groupSkills, othersRead } from './skillGroups.ts';
 
+const SHARED_SKILL_PROVIDERS = ['codex', 'gemini', 'kimi', 'minimax'] as const;
+const SKILL_TABLE_COLUMNS = SHARED_SKILL_PROVIDERS.length + 4;
+
 /** st-skills (D26): one shared skills folder, a link per skill for Claude, `allowed-tools` flagged, AGENTS.md canonical. */
 export function SkillsSettings() {
   const { repo } = useApp();
@@ -35,22 +38,18 @@ export function SkillsSettings() {
               <th>
                 <Avatar provider="claude" size="s" />
               </th>
-              <th>
-                <Avatar provider="codex" size="s" />
-              </th>
-              <th>
-                <Avatar provider="gemini" size="s" />
-              </th>
-              <th>
-                <Avatar provider="kimi" size="s" />
-              </th>
+              {SHARED_SKILL_PROVIDERS.map((provider) => (
+                <th key={provider}>
+                  <Avatar provider={provider} size="s" />
+                </th>
+              ))}
               <th />
             </tr>
           </thead>
           <tbody>
             {skills?.length === 0 && (
               <tr>
-                <td colSpan={7} className="t3">
+                <td colSpan={SKILL_TABLE_COLUMNS} className="t3">
                   No skills yet. To add one, create a folder for it in{' '}
                   <span className="mono">~/.agents/skills</span>
                   {repo ? (
@@ -74,8 +73,8 @@ export function SkillsSettings() {
       </div>
       <div className="t3 xs">
         A skill that declares allowed-tools can let Claude run them without asking, so it is flagged. Codex,
-        Gemini and Kimi read <span className="mono">.agents/skills</span> directly; only Claude needs a link
-        per skill.
+        Gemini, Kimi and MiniMax read <span className="mono">.agents/skills</span> directly; only Claude needs
+        a link per skill.
       </div>
       <div className="sh3">Instructions</div>
       {!repo && <div className="t3 sm">Open a repository to see its instruction files.</div>}
@@ -164,8 +163,8 @@ function SkillRow({ s, busy, link }: { s: SkillInfo; busy: boolean; link: Link }
           </button>
         )}
       </td>
-      {[0, 1, 2].map((i) => (
-        <td key={i} className={read ? 't2' : 't3'}>
+      {SHARED_SKILL_PROVIDERS.map((provider) => (
+        <td key={provider} className={read ? 't2' : 't3'}>
           {read ? 'reads' : '–'}
         </td>
       ))}
@@ -212,7 +211,7 @@ function PluginRows({
   return (
     <>
       <tr className="sk-grp">
-        <td colSpan={7}>
+        <td colSpan={SKILL_TABLE_COLUMNS}>
           <button
             type="button"
             aria-expanded={open}

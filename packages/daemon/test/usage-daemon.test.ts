@@ -24,13 +24,13 @@ describe('usage over the daemon WebSocket', () => {
     vi.spyOn(d.ctx.sessions, 'probeAll').mockResolvedValue([]);
   });
   afterAll(async () => {
-    stopUsage();
+    await stopUsage();
     await d.stop();
     vi.unstubAllEnvs();
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  it('snapshot lists four providers as n/a, then a status-line drop file shows up once its session exists', async () => {
+  it('snapshot lists providers as n/a, then a status-line drop file shows up once its session exists', async () => {
     const c = await connect(d.url, { token: TOKEN });
     // Requests sent before the handshake completes are not answered.
     expect(await c.next()).toMatchObject({ type: 'welcome' });
@@ -43,6 +43,7 @@ describe('usage over the daemon WebSocket', () => {
       ['codex', false],
       ['gemini', false],
       ['kimi', false],
+      ['minimax', false],
     ]);
 
     // Session created through the registry; the file arrives as the shim would write it.

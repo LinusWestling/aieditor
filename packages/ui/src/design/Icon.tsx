@@ -14,13 +14,13 @@ export function Icon({ name, size }: { name: string; size?: 's' | 'l' }) {
   );
 }
 
-const hues = { claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km' } as const;
+const hues = { claude: 'cl', codex: 'cx', gemini: 'gm', kimi: 'km', minimax: 'mx' } as const;
 export const providerHue = (provider: ProviderId) => hues[provider];
 export const providerVar = (provider: ProviderId) => `var(--p-${providerHue(provider)})`;
 
-/** Provider monogram (CC, Cx, Gm, Km) with its hue. */
+/** Provider monogram with its hue. */
 export function Avatar({ provider, size }: { provider: ProviderId; size?: 's' | 'l' | 'xl' }) {
   const cls = providerHue(provider);
-  const mono = { claude: 'CC', codex: 'Cx', gemini: 'Gm', kimi: 'Km' }[provider];
+  const mono = { claude: 'CC', codex: 'Cx', gemini: 'Gm', kimi: 'Km', minimax: 'Mx' }[provider];
   return <span className={`av ${cls}${size ? ` ${size}` : ''}`}>{mono}</span>;
 }

@@ -1,6 +1,6 @@
 /** Agent providers, backends, approval modes and the session model (D4, D5, D22, D32–D34). */
 
-export const PROVIDER_IDS = ['claude', 'codex', 'gemini', 'kimi'] as const;
+export const PROVIDER_IDS = ['claude', 'codex', 'gemini', 'kimi', 'minimax'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /**
@@ -15,6 +15,7 @@ export const BACKEND_IDS = [
   'antigravity-acp',
   'gemini-cli-acp',
   'kimi-acp',
+  'minimax-acp',
 ] as const;
 export type BackendId = (typeof BACKEND_IDS)[number];
 
@@ -23,6 +24,7 @@ export const PROVIDERS: Record<ProviderId, { label: string; monogram: string; ba
   codex: { label: 'Codex', monogram: 'Cx', backends: ['codex-acp'] },
   gemini: { label: 'Gemini', monogram: 'Gm', backends: ['antigravity-acp', 'gemini-cli-acp'] },
   kimi: { label: 'Kimi Code', monogram: 'Km', backends: ['kimi-acp'] },
+  minimax: { label: 'MiniMax Code', monogram: 'Mx', backends: ['minimax-acp'] },
 };
 
 export const BACKEND_PROVIDER: Record<BackendId, ProviderId> = {
@@ -32,6 +34,7 @@ export const BACKEND_PROVIDER: Record<BackendId, ProviderId> = {
   'antigravity-acp': 'gemini',
   'gemini-cli-acp': 'gemini',
   'kimi-acp': 'kimi',
+  'minimax-acp': 'minimax',
 };
 
 /** App-level approval modes (D34). Default: accept-edits. */

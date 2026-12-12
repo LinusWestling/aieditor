@@ -168,5 +168,7 @@ export function defaultBackend(provider: ProviderId): BackendId {
       return 'antigravity-acp';
     case 'kimi':
       return 'kimi-acp';
+    case 'minimax':
+      return 'minimax-acp';
   }
 }
