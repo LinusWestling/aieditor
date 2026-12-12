@@ -1,13 +1,12 @@
 # modules/usage (W7)
 
-Usage and limits per provider (D30, D35, ARCHITECTURE §6). Only what a CLI reports is shown; a missing
-value is omitted or `null` and nothing is estimated.
+Usage and limits per provider (D30, D35, ARCHITECTURE §6). A missing value is omitted or `null`. MiniMax reset times are derived from the CLI’s rounded countdowns.
 
 | File | Role |
 |---|---|
 | `claude-statusline.ts` | `parseClaudeStatusLine(json)` and `claudeStatusLineSetting({ sessionId, dataDir, cwd? })` for W3's `--settings` file |
 | `statuslineShim.ts` | `STATUSLINE_SHIM_SOURCE` (the `usage-statusline.mjs` wrapper, as a string so it survives bundling) and `ensureShim(dataDir)` |
-| `account.ts` | `AccountUsage`: Codex and Kimi plan limits, asked from each CLI (see below) |
+| `account.ts` | `AccountUsage`: Codex, Kimi and MiniMax plan limits, asked from each CLI (see below) |
 | `claude-watcher.ts` | watches `<dataDir>/usage/claude/<sessionId>.json` drop files |
 | `acp.ts` | `readAcpUsage(raw, backend)`: tolerant readers for `BackendSink.usage(raw)` |
 | `envelope.ts` | `usageEnvelopeSchema` / `UsageEnvelope`: the generic envelope below |
@@ -20,18 +19,21 @@ W3 merges `claudeStatusLineSetting(...)` as `statusLine` into the session's `--s
 Claude's JSON to the drop dir first and then runs the user's own `statusLine` (read-only, Claude's precedence,
 5 s timeout), relaying its stdout and exit code. See ARCHITECTURE §6.
 
-## Account limits (Codex, Kimi)
+## Account limits
 
 Neither CLI sends plan limits over ACP, so `account.ts` starts one short-lived process per read:
 `codex app-server` (`account/rateLimits/read`) and `kimi web --json --port 0` (loopback server with a
 one-run token, `GET /api/v1/oauth/usage`). No model call; the CLI uses its own login. Reads start with the
-first `usage.snapshot`, repeat every 5 minutes, follow a turn of that provider and the Refresh button.
+first `usage.snapshot`, repeat every 2 minutes, follow a turn of that provider and the Refresh button.
 Commands come from `resolveAccountLaunch` (agents/launch.ts); mock mode has none.
 
-MiniMax Code reports context limits and usage through ACP `usage_update`. Its ACP `/usage` is a session
-report. Account quota is available through `/status` or `/usage` in the interactive terminal, and the
-[Token Plan quota API](https://platform.minimax.io/subscribe/token-plan) requires a separate subscription key.
-Cadre shows context from ACP and leaves plan windows unavailable.
+MiniMax Code reports session context through ACP `usage_update`. For account quota, Cadre starts
+`mcode /usage` in a private PTY once it has confirmed the CLI is installed and signed in. The interactive
+[usage panel](https://github.com/MiniMax-AI/minimax-code/blob/main/packages/tui/src/tui/controller/product/feature-flow.ts)
+refreshes quota using its own login, with no model call. The TUI supplies whole remaining percentages
+and rounded reset countdowns for its 5-hour and weekly windows. Cadre converts those to used percentages
+and uses the countdown’s upper bound for the reset time. The poller shares in-flight reads and shuts down
+the PTY when it has a result, times out or the daemon stops.
 
 ## Raw shapes `readAcpUsage` accepts
 

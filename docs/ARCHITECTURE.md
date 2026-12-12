@@ -255,7 +255,7 @@ Only what a CLI reports is shown. A missing value is `null`, which shows as "n/a
 | gemini-cli-acp | no | yes (token counts) | API key: from usage metadata × price table → **no**, D35 forbids estimating; show tokens only | |
 | antigravity-acp | unknown | unknown | n/a | show n/a until verified |
 | kimi-acp | no | yes (its local `/usage`, run quietly after each turn: harness `usageCommand`) | n/a | no ACP `usage_update`; `/usage` needs no model call. Plan limits are not sent over ACP; they are read from `kimi web` (usage module README). (2026-12-10) |
-| minimax-acp | no | yes (`usage_update`) | n/a for subscription | Plan limits are shown in the interactive MiniMax Code terminal (`/status` or `/usage`). |
+| minimax-acp | yes (interactive `mcode /usage` in a private PTY) | yes (`usage_update`) | n/a for subscription | Account quota uses the TUI’s whole percentages and rounded reset countdowns (D49). |
 
 `limitHit` drives `ag-limit` (countdown) and the one-click `hub.handoff` offer (D35, never automatic). The warn threshold defaults to 90% (`settings.usageWarnPct`).
 

@@ -1,0 +1,13 @@
+╭─ Usage ───────────────────────────────────────────────────────────────────────────────╮
+│ Usage                                                                    Account only │
+│ This session                                                                           │
+│ No token activity yet.                                                                 │
+│ Context                                                                                │
+│ Waiting for a context snapshot.                                                        │
+│ Account                                                                                │
+│ Plan                                                                          Pro     │
+│ Credits                                                                      2,000    │
+│ 5-hour  ▰▰▰▰▰▱▱▱▱▱                                          19% left · resets in 2h 8m │
+│ Weekly  ▱▱▱▱▱▱▱▱▱▱                                            0% left · resets in 4d 3h │
+│ Video   ▰▰▱▱▱▱▱▱▱▱                                            1/5 left · resets in 3d 3h │
+╰──────────────────────────────────────────────────────────────────────────── Esc close ─╯

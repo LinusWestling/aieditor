@@ -36,8 +36,7 @@ const UNAVAILABLE: Record<ProviderId, string> = {
   codex: 'Codex has not reported usage yet.',
   gemini: 'Gemini reports token counts only, and none have arrived yet.',
   kimi: 'Kimi Code has not reported usage yet.',
-  minimax:
-    'MiniMax Code reports session context after a response. Plan limits are in MiniMax Code (/status).',
+  minimax: 'MiniMax Code has not reported plan limits or session context yet.',
 };
 
 /** Latest data of one source for one session (fields merge: a report only replaces what it carries). */

@@ -82,8 +82,12 @@ export function primaryWindow(u: ProviderUsage | undefined): UsageWindow | undef
   return w.find((x) => x.id === 'session') ?? w[0];
 }
 
-export function weeklyWindow(u: ProviderUsage | undefined): UsageWindow | undefined {
-  return u?.windows.find((x) => x.id === 'weekly' && x.usedPct !== null);
+/** The strip leads with the short window when the plan has one. A weekly-only plan shows one meter. */
+export function stripWindows(u: ProviderUsage | undefined): UsageWindow[] {
+  const primary = primaryWindow(u);
+  if (!primary) return [];
+  const weekly = u?.windows.find((x) => x.id === 'weekly' && x.usedPct !== null);
+  return weekly && weekly.id !== primary.id ? [primary, weekly] : [primary];
 }
 
 /** Highest reported percentage across windows of all providers (the profile ring, sh-profile). */

@@ -13,15 +13,7 @@ import { useApp } from '../../state/app.tsx';
 import { buildTree, subCounts } from '../sessions/list.ts';
 import { ActivityView } from './ActivityView.tsx';
 import { type UsageSnapshot, useUsage } from './data.ts';
-import {
-  fmtMoney,
-  fmtReset,
-  fmtTokens,
-  highestPct,
-  primaryWindow,
-  roundPct,
-  weeklyWindow,
-} from './format.ts';
+import { fmtMoney, fmtReset, fmtTokens, highestPct, roundPct, stripWindows } from './format.ts';
 import { HandoffConfirm, useHandoff } from './handoff.tsx';
 import {
   cacheInfo,
@@ -133,9 +125,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
   const toggle = () => setOpen((o) => !o);
   const planHandoff = () => sessionId && handoffTarget && handoff.request(sessionId, handoffTarget);
 
-  const pw = primaryWindow(u);
-  const wk = weeklyWindow(u);
-  const windows = [pw, wk].filter((w): w is NonNullable<typeof pw> => Boolean(w && w.usedPct !== null));
+  const windows = stripWindows(u);
   const ctxPct = ctx?.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : null;
   const spendOnly = windows.length === 0 && u?.spend;
   const showWarn = warn && dismissed !== warnKey && !working;

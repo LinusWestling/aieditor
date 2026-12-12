@@ -5,6 +5,7 @@ import { type BackendId, envVar, HARNESSES, harnessLogin, installLine } from '@a
 import { describe, expect, it } from 'vitest';
 import {
   MockAgentsRefused,
+  resolveAccountLaunch,
   resolveLaunch,
   splitCommand,
   unwrapCmdShim,
@@ -94,6 +95,18 @@ describe('resolveLaunch: real CLIs', () => {
       '--backend',
       'minimax-acp',
     ]);
+  });
+
+  it('uses the same MiniMax profile when asking its terminal for plan usage', async () => {
+    const dir = await tempDir();
+    const mcode = path.join(dir, 'mcode');
+    writeFileSync(mcode, '');
+    expect(resolveAccountLaunch('minimax', `"${mcode}" acp --profile acp`, { PATH: dir })).toMatchObject({
+      command: mcode,
+      args: ['--profile', 'acp', '/usage'],
+      installed: true,
+    });
+    expect(resolveAccountLaunch('minimax', undefined, MOCK)).toBeNull();
   });
 });
 

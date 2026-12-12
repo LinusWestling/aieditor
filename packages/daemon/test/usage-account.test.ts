@@ -41,7 +41,7 @@ describe('account limits for Codex and Kimi', () => {
     };
     const launches = { codex: await script('codex', CODEX), kimi: await script('kimi', KIMI) };
     const t = await testContext();
-    registerUsage(t.router, t.ctx, { accountLaunch: (p) => launches[p] });
+    registerUsage(t.router, t.ctx, { accountLaunch: (p) => (p === 'minimax' ? null : launches[p]) });
     try {
       const res = await t.call('usage.refresh');
       expect(res.ok).toBe(true);
@@ -57,7 +57,7 @@ describe('account limits for Codex and Kimi', () => {
         ['monthly', 12.4],
       ]);
     } finally {
-      stopUsage();
+      await stopUsage();
     }
   });
 });
