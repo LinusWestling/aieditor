@@ -47,6 +47,7 @@ export interface HubDeps {
   bus: EventBus;
   log: Logger;
   limits: () => HubLimits;
+  providerCap?: (provider: ProviderId) => number | undefined;
   worktrees: HubWorktrees;
   /** Archive a hub child once it has finished its task (settings `hub.autoArchive`). Default true. */
   autoArchive?: () => boolean;
@@ -87,6 +88,8 @@ export class HubService {
     this.#offBus = deps.bus.onAny((topic, data) => {
       if (topic === 'session.updated' || topic === 'session.created') {
         this.#reports.sessionChanged(data as SessionSummary);
+      } else if (topic === 'settings.changed') {
+        this.#spawns.slotsChanged();
       } else if (topic === 'session.removed') {
         this.sessionGone((data as { sessionId: string }).sessionId);
       }
@@ -213,6 +216,7 @@ export class HubService {
       );
     }
     await this.#d.sessions.archive(t.id, true);
+    this.#spawns.slotsChanged();
     this.#d.log.info('archived by hub tool', { caller: caller.id, target: t.id });
     return { archived: true as const, session_id: t.id, count: tree.filter((s) => !s.archived).length };
   }
