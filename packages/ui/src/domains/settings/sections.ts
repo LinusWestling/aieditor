@@ -8,3 +8,16 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number][0];
+
+/** Read a Settings deep link, ignoring unknown section names. */
+export function settingsSection(search: string): SettingsSection | null {
+  const section = new URLSearchParams(search).get('settings');
+  return SETTINGS_SECTIONS.find(([id]) => id === section)?.[0] ?? null;
+}
+
+export function settingsUrl(url: URL, section: SettingsSection | null): URL {
+  const next = new URL(url);
+  if (section) next.searchParams.set('settings', section);
+  else next.searchParams.delete('settings');
+  return next;
+}

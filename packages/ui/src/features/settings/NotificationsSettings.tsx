@@ -1,3 +1,4 @@
+import { APP_NAME } from '@aieditor/shared';
 import { useDevices } from '../../domains/remote/data.ts';
 import { NotificationTriggers } from '../../domains/remote/NotificationTriggers.tsx';
 import { overlays } from '../../state/overlays.ts';
@@ -7,7 +8,7 @@ export function NotificationsSettings() {
   return (
     <>
       <div className="card pad stack gap-2">
-        <b className="sm">When Cadre sends a push alert</b>
+        <b className="sm">When {APP_NAME} sends a push alert</b>
         <NotificationTriggers />
       </div>
       <div className="card pad stack gap-2">

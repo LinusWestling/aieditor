@@ -18,7 +18,7 @@ export function groupSkills<T extends GroupableSkill>(
   return { own, plugins };
 }
 
-/** Codex, Gemini and Kimi read `.agents/skills`; Claude-only skills (its own folder, plugins) they don't. */
+/** Codex, Gemini, Kimi and MiniMax read `.agents/skills`; Claude-only skills (its own folder, plugins) they don't. */
 export const othersRead = (s: GroupableSkill): boolean => !s.source;
 
 /** Shared skill folders can be linked; loose Markdown and Claude-owned skills cannot. */

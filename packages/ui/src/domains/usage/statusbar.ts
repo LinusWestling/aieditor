@@ -27,9 +27,6 @@ export function meterTone(
   return p >= bad ? 'bad' : p >= warn ? 'warn' : 'ok';
 }
 
-/** The reset time is shown inline next to a window only once it is amber or red. */
-export const showsResetInline = (pct: number | null | undefined): boolean => meterTone(pct) !== 'ok';
-
 /** Short label for a window: the 5-hour and weekly windows read "5h" / "7d", others keep a short form of their own. */
 export function windowShort(w: { id: string; label: string }): string {
   if (w.id === 'session') return '5h';

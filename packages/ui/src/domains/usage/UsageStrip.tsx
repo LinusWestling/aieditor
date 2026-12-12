@@ -24,7 +24,6 @@ import {
   meterTone,
   planProgress,
   rereadWarning,
-  showsResetInline,
   turnStart,
   windowShort,
   withChildren,
@@ -126,6 +125,7 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
   const planHandoff = () => sessionId && handoffTarget && handoff.request(sessionId, handoffTarget);
 
   const windows = stripWindows(u);
+  const warnPct = snap.settings?.usageWarnPct ?? 90;
   const ctxPct = ctx?.limitTokens ? Math.min(100, (ctx.usedTokens / ctx.limitTokens) * 100) : null;
   const spendOnly = windows.length === 0 && u?.spend;
   const showWarn = warn && dismissed !== warnKey && !working;
@@ -208,13 +208,14 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
               <div className="sb-grp" data-testid="usage-rate">
                 {windows.map((w) => {
                   const pct = w.usedPct as number;
+                  const tone = meterTone(pct, warnPct, 100);
                   return (
                     <RingMeter
                       key={w.id}
                       pct={pct}
-                      tone={meterTone(pct)}
+                      tone={tone}
                       label={windowShort(w)}
-                      extra={showsResetInline(pct) && w.resetsAt ? fmtReset(w.resetsAt) : undefined}
+                      extra={tone !== 'ok' && w.resetsAt ? fmtReset(w.resetsAt) : undefined}
                       onClick={toggle}
                       testid={`meter-${w.id}`}
                       aria={`${w.label} limit ${roundPct(pct)}% used`}

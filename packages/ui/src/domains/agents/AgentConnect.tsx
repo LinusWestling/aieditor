@@ -195,7 +195,7 @@ export function useConnect(recheck: (refreshModels?: boolean) => Promise<AgentBa
   return { checking, waiting, check, signIn, install, stopWaiting: stop, copy };
 }
 
-/** The buttons for one backend, by state. `compact` is for the profile menu. */
+/** The buttons for one backend, by state. */
 export function ConnectButtons({
   info,
   connect,
@@ -203,7 +203,7 @@ export function ConnectButtons({
 }: {
   info: AgentBackendInfo | undefined;
   connect: ReturnType<typeof useConnect>;
-  /** No per-row Re-check (the profile menu has one for every agent). */
+  /** Hide the shared Re-check action when the surrounding view already provides it. */
   compact?: boolean;
 }) {
   const { api } = useApp();

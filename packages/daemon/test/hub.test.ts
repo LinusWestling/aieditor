@@ -722,12 +722,14 @@ describe('hub MCP server through the stdio shim', () => {
     expect((await c.tool('archive_session', { session_id: parent.id })).isError).toBe(true);
   });
 
-  it('archiving an idle hub child immediately frees a provider slot for a queued spawn', async () => {
+  it('archiving a finished hub child immediately frees a provider slot for a queued spawn', async () => {
     const r = await rig();
     await r.ctx.settings.patch({ providerConcurrency: { gemini: 1 }, hub: { autoArchive: false } });
     const parent = await r.session({ autoDelegate: true });
     const otherParent = await r.session({ autoDelegate: true });
     const child = await r.session({ parentId: parent.id, origin: 'hub', provider: 'gemini' });
+    await r.rt.service.callTool(child.id, 'report_to_parent', { text: 'Finished', done: true });
+    expect(r.sessions.get(child.id)?.archived).toBeFalsy();
     const queued = await r.rt.service.callTool(otherParent.id, 'spawn_session', {
       provider: 'gemini',
       title: 'Next',

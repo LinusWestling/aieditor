@@ -12,7 +12,14 @@ import { Avatar, Icon } from '../../design/Icon.tsx';
 import { useAgentList, useAgents, useModels } from '../../domains/agents/data.ts';
 import { backendsFor, initialEffort, modelChoices, pickBackend } from '../../domains/agents/launch.ts';
 import { useHiddenModels } from '../../domains/agents/modelPrefs.ts';
-import { type DraftPreset, draftDefaults, draftProvider } from '../../domains/agents/picks.ts';
+import {
+  type DraftPreset,
+  draftDefaults,
+  draftProvider,
+  lastPickFor,
+  rememberBackend,
+  rememberPick,
+} from '../../domains/agents/picks.ts';
 import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
 import { useSettings } from '../../domains/settings/data.ts';
 import { useUsage } from '../../domains/usage/data.ts';
@@ -50,13 +57,14 @@ export function NewSession({
   const pick =
     prov ??
     (agents ? draftProvider(agents, settings?.defaultProvider) : (settings?.defaultProvider ?? 'claude'));
-  const backends = backendsFor(pick, agents);
-  const backend = pickBackend(pick, agents, be);
+  const last = lastPickFor(pick);
+  const backends = backendsFor(pick, agents, settings);
+  const backend = pickBackend(pick, agents, be ?? last.backend ?? null, settings);
   const info = backend ? byBackend.get(backend) : undefined;
   const models = useModels(info);
   const { hidden } = useHiddenModels(pick, backend);
-  const defaults = draftDefaults({}, info, settings, hidden);
-  const model = mdl ?? defaults.model ?? '';
+  const defaults = draftDefaults(last, info, settings, hidden);
+  const model = (mdl !== null && !hidden.has(mdl) ? mdl : defaults.model) ?? '';
   const efforts = info?.efforts?.length ? info.efforts : undefined;
   const effort = efforts
     ? eff !== null && efforts.includes(eff)
@@ -75,17 +83,19 @@ export function NewSession({
     setEff(null);
   };
   const [start, busy] = useAction(async () => {
-    if (!repo) return;
+    if (!repo || !backend) return;
     const s = await api.call('session.create', {
       repoId: repo.id,
       provider: pick,
-      ...(backend ? { backend } : {}),
+      backend,
       worktree: wt ? 'new' : 'main',
       mode,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
     });
+    rememberBackend(pick, backend);
+    rememberPick(pick, model || undefined, effort || undefined);
     nav.chat(s.id, true);
   });
   const yolo = mode === 'yolo';
@@ -102,6 +112,7 @@ export function NewSession({
               <button
                 type="button"
                 key={p}
+                disabled={backendsFor(p, agents, settings).length === 0}
                 className={`opt pc l${pick === p ? ' on' : ''}`}
                 onClick={() => choose(p)}
               >
@@ -223,7 +234,7 @@ export function NewSession({
           <button
             type="button"
             className={`btn lg block${yolo ? ' danger fillb' : ' pri'}`}
-            disabled={busy || !repo}
+            disabled={busy || !repo || !backend}
             onClick={() => void start()}
           >
             {yolo && <Icon name="bolt" size="s" />}

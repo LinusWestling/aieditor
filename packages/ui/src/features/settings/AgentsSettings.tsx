@@ -1,5 +1,6 @@
 import {
   type AgentBackendInfo,
+  APP_NAME,
   BACKEND_PROVIDER,
   type BackendId,
   HARNESSES,
@@ -54,7 +55,7 @@ function Harness({
             {info?.version ? ` · ${info.version}` : ''}
           </div>
         </div>
-        <ConnectButtons info={info} connect={connect} compact />
+        <ConnectButtons info={info} connect={connect} />
         <div className="row gap-1">
           <span className="xs t2">Use backend</span>
           <Toggle
@@ -67,7 +68,7 @@ function Harness({
       </div>
       {info?.login.status === 'signed-out' && info.installed && id === 'claude-acp' && (
         <div className="t3 xs">
-          Set ANTHROPIC_API_KEY in the environment Cadre launches this harness from, then re-check.
+          Set ANTHROPIC_API_KEY in the environment {APP_NAME} launches this harness from, then re-check.
         </div>
       )}
       <div className="row wrap gap-2">
@@ -75,6 +76,7 @@ function Harness({
           Default model
           <select
             className="in"
+            aria-label="Default model"
             value={model}
             disabled={!settings}
             onChange={(e) => {
@@ -95,6 +97,7 @@ function Harness({
             Default effort
             <select
               className="in"
+              aria-label="Default effort"
               value={effort}
               disabled={!settings}
               onChange={(e) => void save({ defaultEffort: e.currentTarget.value || undefined })}
