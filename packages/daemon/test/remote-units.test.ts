@@ -290,18 +290,6 @@ describe('push notifier', () => {
       op: 'append',
       item: { kind: 'agent', id: 'output', at: req.createdAt, text: 'Output' },
     });
-    const spawn = {
-      id: 'sp-1',
-      parentSessionId: session.id,
-      provider: 'codex',
-      title: 't',
-      task: 'x',
-      worktree: 'new',
-      depth: 1,
-      autoApprovable: false,
-      createdAt: req.createdAt,
-    } as SpawnRequest;
-    bus.emit('hub.spawnRequested', spawn);
     bus.emit('usage.updated', {
       provider: 'claude',
       backend: 'claude-native',
@@ -314,6 +302,38 @@ describe('push notifier', () => {
     });
     await new Promise((r) => setImmediate(r));
     expect(bodies).toHaveLength(4);
+
+    const spawn: SpawnRequest = {
+      id: 'sp-1',
+      parentSessionId: session.id,
+      provider: 'codex',
+      title: 't',
+      task: 'x',
+      worktree: 'new',
+      depth: 1,
+      autoApprovable: false,
+      createdAt: req.createdAt,
+      state: 'pending',
+    };
+    bus.emit('hub.spawnRequested', { ...spawn, state: 'queued' });
+    await new Promise((r) => setImmediate(r));
+    expect(bodies).toHaveLength(4);
+
+    bus.emit('hub.spawnRequested', spawn);
+    bus.emit('hub.spawnRequested', { ...spawn, runningChildren: 2 });
+    await new Promise((r) => setImmediate(r));
+    expect(bodies).toHaveLength(5);
+    expect(JSON.parse(decrypt(bodies[4] as Buffer, priv, auth).toString())).toMatchObject({
+      notification: {
+        title: 'Spawn request · tide-table',
+        navigate: 'https://studio-mac.tail1234.ts.net/?session=s1',
+      },
+    });
+
+    bus.emit('hub.spawnResolved', { requestId: spawn.id, approved: false, by: 'desktop' });
+    bus.emit('hub.spawnRequested', spawn);
+    await new Promise((r) => setImmediate(r));
+    expect(bodies).toHaveLength(6);
 
     status = 410;
     bus.emit('permission.requested', { ...req, id: 'req-gone' });

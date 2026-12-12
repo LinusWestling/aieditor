@@ -1,4 +1,11 @@
-import { APP_NAME, type PermissionRequest, PROVIDERS, type SessionSummary } from '@aieditor/shared';
+import {
+  APP_NAME,
+  type PermissionRequest,
+  PROVIDERS,
+  type SessionSummary,
+  type SpawnRequest,
+  type SpawnResolution,
+} from '@aieditor/shared';
 import type { EventBus } from '../../core/events.ts';
 import type { Logger } from '../../core/log.ts';
 import type { Devices } from './devices.ts';
@@ -43,6 +50,16 @@ export function approvalNote(req: PermissionRequest, s: SessionSummary | undefin
   };
 }
 
+function spawnNote(req: SpawnRequest, parent: SessionSummary | undefined, repo: string): PushNote {
+  return {
+    title: `Spawn request · ${repo}`,
+    body: `${label(parent?.provider)} wants to start a ${PROVIDERS[req.provider].label} session.`,
+    path: `/?session=${encodeURIComponent(req.parentSessionId)}`,
+    topic: req.id,
+    ttl: 600,
+  };
+}
+
 function finishedNote(s: SessionSummary, repo: string): PushNote {
   return {
     title: `Session finished · ${repo}`,
@@ -80,10 +97,11 @@ export interface NotifierDeps {
   connectedDeviceIds: () => Set<string>;
 }
 
-/** Sends pushes for permission requests and completed top-level turns (D7). */
+/** Sends pushes for approval requests and completed top-level turns (D7). */
 export class PushNotifier {
   #d: NotifierDeps;
   #sessions = new Map<string, SessionSummary>();
+  #spawnsSent = new Set<string>();
   #off: () => void;
 
   constructor(deps: NotifierDeps) {
@@ -122,6 +140,18 @@ export class PushNotifier {
         void this.#send(approvalNote(r, s, s ? d.repoName(s.repoId) : APP_NAME));
         break;
       }
+      case 'hub.spawnRequested': {
+        const r = data as SpawnRequest;
+        // Pending cards can be re-emitted as capacity changes. Queued spawns start automatically.
+        if (r.state === 'queued' || this.#spawnsSent.has(r.id)) break;
+        this.#spawnsSent.add(r.id);
+        const parent = this.#sessions.get(r.parentSessionId);
+        void this.#send(spawnNote(r, parent, parent ? d.repoName(parent.repoId) : APP_NAME));
+        break;
+      }
+      case 'hub.spawnResolved':
+        this.#spawnsSent.delete((data as SpawnResolution).requestId);
+        break;
     }
   }
 
