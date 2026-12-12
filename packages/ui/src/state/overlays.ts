@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
 /** Which full-window page or overlay the shell shows besides the three tabs. W7 owns it. */
-export type SettingsPage = 'agents' | 'approvals' | 'skills' | 'remote';
+import type { SettingsSection } from '../domains/settings/sections.ts';
 
 export interface Overlays {
-  settings: SettingsPage | null;
+  settings: SettingsSection | null;
+  pairing: boolean;
   palette: boolean;
   quit: boolean;
   update: boolean;
@@ -12,7 +13,14 @@ export interface Overlays {
   onboarding: boolean;
 }
 
-let state: Overlays = { settings: null, palette: false, quit: false, update: false, onboarding: false };
+let state: Overlays = {
+  settings: null,
+  pairing: false,
+  palette: false,
+  quit: false,
+  update: false,
+  onboarding: false,
+};
 const subs = new Set<() => void>();
 
 function set(patch: Partial<Overlays>): void {
@@ -21,7 +29,9 @@ function set(patch: Partial<Overlays>): void {
 }
 
 export const overlays = {
-  openSettings: (page: SettingsPage = 'agents') => set({ settings: page, palette: false }),
+  openSettings: (page: SettingsSection = 'agents') => set({ settings: page, pairing: false, palette: false }),
+  openPairing: () => set({ settings: 'remote', pairing: true, palette: false }),
+  closePairing: () => set({ pairing: false }),
   closeSettings: () => set({ settings: null }),
   setPalette: (open: boolean) => set({ palette: open }),
   setQuit: (open: boolean) => set({ quit: open, palette: false }),

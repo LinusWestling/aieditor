@@ -9,9 +9,10 @@ import { useState } from 'react';
 import { useAction } from '../../api/action.ts';
 import { Checkbox } from '../../design/controls.tsx';
 import { Avatar, Icon } from '../../design/Icon.tsx';
-import { useAgents, useModels } from '../../domains/agents/data.ts';
+import { useAgentList, useAgents, useModels } from '../../domains/agents/data.ts';
 import { backendsFor, initialEffort, modelChoices, pickBackend } from '../../domains/agents/launch.ts';
-import { type DraftPreset, draftProvider } from '../../domains/agents/picks.ts';
+import { useHiddenModels } from '../../domains/agents/modelPrefs.ts';
+import { type DraftPreset, draftDefaults, draftProvider } from '../../domains/agents/picks.ts';
 import { MODE_ORDER, MODES } from '../../domains/sessions/logic.ts';
 import { useSettings } from '../../domains/settings/data.ts';
 import { useUsage } from '../../domains/usage/data.ts';
@@ -32,7 +33,8 @@ export function NewSession({
   preset?: DraftPreset | undefined;
 }) {
   const { api, repo } = useApp();
-  const { agents, byBackend } = useAgents();
+  const { byBackend } = useAgents();
+  const { agents } = useAgentList();
   const { usage } = useUsage();
   const { settings } = useSettings();
   // Every provider stays pickable: the daemon says why a start fails (not installed, signed out).
@@ -52,12 +54,14 @@ export function NewSession({
   const backend = pickBackend(pick, agents, be);
   const info = backend ? byBackend.get(backend) : undefined;
   const models = useModels(info);
-  const model = mdl ?? settings?.defaultModels[pick] ?? '';
+  const { hidden } = useHiddenModels(pick, backend);
+  const defaults = draftDefaults({}, info, settings, hidden);
+  const model = mdl ?? defaults.model ?? '';
   const efforts = info?.efforts?.length ? info.efforts : undefined;
   const effort = efforts
     ? eff !== null && efforts.includes(eff)
       ? eff
-      : initialEffort(efforts, settings?.defaultEfforts[pick])
+      : initialEffort(efforts, defaults.effort)
     : '';
   // Permission mode: the user's pick, else the computer's default for this backend (Settings → Approvals).
   // A mode the harness does not have (its `native` is null) can't be picked.
@@ -104,7 +108,7 @@ export function NewSession({
                 <Avatar provider={p} size="l" />
                 <div className="min0">
                   <b className="sm">{PROVIDERS[p].label}</b>
-                  <div className="t3 xs ell">{providerLine(p, agents, usage)}</div>
+                  <div className="t3 xs ell">{providerLine(p, agents ?? undefined, usage)}</div>
                 </div>
               </button>
             ))}
@@ -141,7 +145,10 @@ export function NewSession({
                 value={model}
                 onChange={(e) => setMdl(e.target.value)}
               >
-                {modelChoices(models, model).map((m) => (
+                {modelChoices(
+                  models?.filter((m) => !hidden.has(m.id)),
+                  model,
+                ).map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>

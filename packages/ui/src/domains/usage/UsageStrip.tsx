@@ -12,8 +12,8 @@ import { Icon } from '../../design/Icon.tsx';
 import { useApp } from '../../state/app.tsx';
 import { buildTree, subCounts } from '../sessions/list.ts';
 import { ActivityView } from './ActivityView.tsx';
-import { type UsageSnapshot, useUsage } from './data.ts';
-import { fmtMoney, fmtReset, fmtTokens, highestPct, roundPct, stripWindows } from './format.ts';
+import { useUsage } from './data.ts';
+import { fmtMoney, fmtReset, fmtTokens, roundPct, stripWindows } from './format.ts';
 import { HandoffConfirm, useHandoff } from './handoff.tsx';
 import {
   cacheInfo,
@@ -303,11 +303,4 @@ export function UsageStrip({ sessionId, provider, items = [], files = 0, perms =
       <HandoffConfirm handoff={handoff} />
     </>
   );
-}
-
-/** The highest percentage over all providers, for the profile ring (sh-profile, ag-near-limit). */
-export function useHighestUsage(): { pct: number; warn: boolean; snap: UsageSnapshot } {
-  const snap = useUsage();
-  const pct = highestPct(snap.usage);
-  return { pct, warn: pct >= (snap.settings?.usageWarnPct ?? 90), snap };
 }
